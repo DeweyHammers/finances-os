@@ -58,6 +58,11 @@ import {
   arrayMove,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import {
+  unifiedGroupRows,
+  moveGroupRow,
+  insertGroupItem,
+} from "./group-row-order";
 import { useUpdate, useDelete } from "@refinedev/core";
 import { AvailableCell } from "./AvailableCell";
 import { formatMoney } from "../../lib/cents";
@@ -178,32 +183,10 @@ interface BudgetTableProps {
 const groupContainerId = (groupId: string) => `gc:${groupId}`;
 const subsectionContainerId = (subsectionId: string) => `sc:${subsectionId}`;
 
-type GroupRow =
-  | { kind: "item"; id: string; sortOrder: number }
-  | { kind: "subsection"; id: string; sortOrder: number };
-
-// Interleave direct items and subsections into a single ordered row list.
-// Items and subsections share the same sortOrder space at the group level so
-// the user can drag a subsection between two direct items. Ties break with
-// items first — matches how the popover destination list orders things too.
-const unifiedGroupRows = (g: BudgetGroup): GroupRow[] => {
-  const rows: GroupRow[] = [
-    ...g.items.map(
-      (it): GroupRow => ({ kind: "item", id: it.id, sortOrder: it.sortOrder }),
-    ),
-    ...g.subsections.map(
-      (s): GroupRow => ({
-        kind: "subsection",
-        id: s.id,
-        sortOrder: s.sortOrder,
-      }),
-    ),
-  ];
-  return rows.sort((a, b) => {
-    if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
-    return a.kind === "item" ? -1 : 1;
-  });
-};
+// The rows directly under a group (its direct items + its subsections, one
+// shared sortOrder space) are ordered by `group-row-order.ts`. They are drawn
+// and saved by sortOrder, never by the order of `group.items` — so every
+// top-level move goes through those helpers, which renumber sortOrder.
 
 // Locate an item's container: either directly under a group or inside one of
 // its subsections. Used constantly by drag handlers to know where an item is
@@ -322,13 +305,11 @@ const moveItemBetweenContainers = (
   return stripped.map((g) => {
     if (g.id !== target.groupId) return g;
     if (target.kind === "direct") {
-      const overIdx = target.overItemId
-        ? g.items.findIndex((it) => it.id === target.overItemId)
-        : -1;
-      const insertAt = overIdx >= 0 ? overIdx : g.items.length;
-      const next = [...g.items];
-      next.splice(insertAt, 0, placed);
-      return { ...g, items: next };
+      // Top level of a group: the position is the item's sortOrder among the
+      // group's rows (items AND subsections), so insert it there and renumber
+      // — keeping the sortOrder it had in its old container would show it at
+      // an unrelated spot.
+      return insertGroupItem(g, placed, target.overItemId);
     }
     return {
       ...g,
@@ -538,29 +519,9 @@ export const BudgetTable = ({
       // moving up "past" a direct item must renumber both to stay consistent.
       const subGroupId = findSubsectionGroupId(prev, activeIdStr);
       if (subGroupId) {
-        next = prev.map((g) => {
-          if (g.id !== subGroupId) return g;
-          const rows = unifiedGroupRows(g);
-          const oldIdx = rows.findIndex((r) => r.id === activeIdStr);
-          const newIdx = rows.findIndex((r) => r.id === overIdStr);
-          if (oldIdx < 0 || newIdx < 0 || oldIdx === newIdx) return g;
-          const reordered = arrayMove(rows, oldIdx, newIdx);
-          // Rebuild group with renumbered sortOrders for both items and subsections.
-          const itemsById = new Map(g.items.map((it) => [it.id, it]));
-          const subsById = new Map(g.subsections.map((s) => [s.id, s]));
-          const newItems: BudgetItem[] = [];
-          const newSubs: BudgetSubsection[] = [];
-          reordered.forEach((r, idx) => {
-            if (r.kind === "item") {
-              const it = itemsById.get(r.id);
-              if (it) newItems.push({ ...it, sortOrder: idx });
-            } else {
-              const s = subsById.get(r.id);
-              if (s) newSubs.push({ ...s, sortOrder: idx });
-            }
-          });
-          return { ...g, items: newItems, subsections: newSubs };
-        });
+        next = prev.map((g) =>
+          g.id === subGroupId ? moveGroupRow(g, activeIdStr, overIdStr) : g,
+        );
         persistChanges(propsRef.current, next);
         return next;
       }
@@ -587,12 +548,11 @@ export const BudgetTable = ({
         next = prev.map((g) => {
           if (g.id !== target.groupId) return g;
           if (target.kind === "direct") {
-            const oldIdx = g.items.findIndex((i) => i.id === activeIdStr);
-            const newIdx = g.items.findIndex(
-              (i) => i.id === target.overItemId,
-            );
-            if (oldIdx < 0 || newIdx < 0 || oldIdx === newIdx) return g;
-            return { ...g, items: arrayMove(g.items, oldIdx, newIdx) };
+            // Top-level items are drawn and saved by sortOrder (shared with
+            // the group's subsections), so the move has to renumber it.
+            // Re-ordering only the `items` array here changed nothing: the
+            // row snapped back and no write was sent (fixed in 0.8.2).
+            return moveGroupRow(g, activeIdStr, target.overItemId as string);
           }
           return {
             ...g,
