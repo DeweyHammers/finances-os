@@ -309,6 +309,9 @@ A bill can cost something else for a few months: "$50 for three months", or $0 w
 ### Shared tooltip styles (`renderer/lib/tooltip-styles.tsx`)
 Every hover tooltip across the app pulls its shell from `tooltipStyleProps(borderColor)` — dark navy bg, thin colored border + arrow, 150 ms Fade transition. Border color ties the tooltip to its context: **amber (`TOOLTIP_AMBER`)** for warning surfaces (Out-of-sync badge, Sync Plan button), **pay-period color** for card-owned tooltips (BillsOverview split badge, CashFlowOverview income/expenses breakdown). Content typography via `<TooltipTitle color={...}>` (bold accent-colored) + `<TooltipBody>` (0.85 white). The Statistics `MonthlyStackedBars` custom `<Paper>` tooltip follows the same visual language with its border matching the hovered segment's color.
 
+### Plan: a group's top-level rows are ordered by `sortOrder` (Nov 28 2026, 0.8.2)
+The rows directly under a Plan group — its direct items AND its subsections — are one list sharing one `sortOrder` number space, and `BudgetTable` draws and saves that list sorted by `sortOrder` (`unifiedGroupRows`), never by the order of `group.items`. Items INSIDE a subsection are the opposite: ordered by their array, numbered on save. User report, Nov 28 2026: items at a group's top level could not be re-ordered while items in a subsection could — the drop only re-ordered the `items` array, so the row snapped back and no write was sent. The ordering rules now live in `components/budget/group-row-order.ts` (pure): `moveGroupRow` (a drop inside one group, for an item and a subsection alike), `insertGroupItem` (an item arriving from a subsection or another group lands in front of the row it was dropped on; it used to keep the `sortOrder` of the list it left and show up at an unrelated spot) and `applyGroupRowOrder`, each returning the group renumbered 0..n-1. Any new top-level move goes through them. Pinned by `group-row-order.test.ts`; checked by dragging in the demo app (down, up, past a subsection, out of a subsection).
+
 ### Plan: a Bill / Personal item's name is locked (Nov 25 2026, 0.8.1)
 A Plan envelope that comes from a Bill or from Personal entries is synced: the Plan shows the source's live name (`resolveItemDisplay` → `liveName`), never `BudgetCategoryItem.name`. `EditItemModal` (the row's pencil) used to let the user type a new name for those and save it — the write went through and nothing changed on screen. Now (user decision) the name field of a `BILL` / `PERSONAL_NAME` item is disabled with a lock (the info banner above it says where the name is managed; no helper line under the field), there is no Save, and the footer is "Close" + "Open Bills" / "Open Personal" (a shortcut to where the name is managed). Only `CUSTOM` items are renamed there. Pinned by `components/budget/EditItemModal.test.tsx`. Known, unchanged: a Personal item is linked by NAME (`sourcePersonalName`), so renaming the Personal entry itself does not carry the Plan item along.
 
@@ -358,7 +361,7 @@ Add `successNotification: false, errorNotification: false` to any `useList`/`use
 ## Tests
 
 ```
-npm run test          # run all (568 tests as of Nov 25 2026, incl. the local lock-ins; the 28 updater tests went with the feature)
+npm run test          # run all (580 tests as of Nov 28 2026, incl. the local lock-ins; the 28 updater tests went with the feature)
 npm run test:watch    # watch mode
 ```
 
