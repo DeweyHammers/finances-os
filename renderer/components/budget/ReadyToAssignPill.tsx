@@ -15,6 +15,7 @@ import { Box, Button, Typography } from "@mui/material";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
 import { formatMoney } from "../../lib/cents";
+import { describeReadyToAssign } from "../../lib/plan-model";
 
 interface ReadyToAssignPillProps {
   cents: number;
@@ -26,8 +27,8 @@ export const ReadyToAssignPill = ({
   onAssignClick,
 }: ReadyToAssignPillProps) => {
   const pillRef = useRef<HTMLDivElement>(null);
-  const state =
-    cents === 0 ? "balanced" : cents > 0 ? "to-assign" : "over-assigned";
+  // Which of the three states, and its words: shared with the phone app.
+  const { state, label } = describeReadyToAssign(cents);
   const colors = {
     balanced: {
       bg: "rgba(255, 255, 255, 0.05)",
@@ -58,12 +59,6 @@ export const ReadyToAssignPill = ({
     },
   } as const;
   const c = colors[state];
-  const label =
-    state === "balanced"
-      ? "All Money Assigned"
-      : state === "to-assign"
-      ? "Ready to Assign"
-      : "Over-Assigned";
 
   return (
     <Box

@@ -7,6 +7,7 @@
  *   npx tsx scripts/phone-fill-mock.ts                               # schema + the demo tour's FAKE data
  *   npx tsx scripts/phone-fill-mock.ts --cash                        # …plus made-up rows for the Cash tab (see cashExtras)
  *   npx tsx scripts/phone-fill-mock.ts --cash --overview             # …and the Overview tab's made-up household instead of the tour's bills and income (see overviewRows)
+ *   npx tsx scripts/phone-fill-mock.ts --plan                        # …or the Plan tab's made-up household: the Overview's plus envelopes, assignments and a ledger (see planRows)
  *   npx tsx scripts/phone-fill-mock.ts --stamp 5                     # …then stamp another schema version (the "Update needed" state)
  *   npm run phone:dev                                                # connect to http://127.0.0.1:18081, any token
  *
@@ -25,6 +26,7 @@ import { createClient } from "@libsql/client";
 import { dumpDatabase, loadStatements } from "../shared/data";
 import { openLibsql } from "../shared/data/backends/libsql";
 import { FIXTURE_ROWS } from "../phone/src/data/overview.fixture";
+import { PLAN_FIXTURE_ROWS } from "../phone/src/data/plan.fixture";
 
 const args = process.argv.slice(2);
 const argValue = (name: string): string | undefined => {
@@ -35,7 +37,9 @@ const argValue = (name: string): string | undefined => {
 const url = argValue("--url") ?? "http://127.0.0.1:18081";
 const stamp = argValue("--stamp");
 const withCash = args.includes("--cash");
-const withOverview = args.includes("--overview");
+const withPlan = args.includes("--plan");
+// The Plan's household is the Overview's with a Plan on top, so --plan brings it along.
+const withOverview = args.includes("--overview") || withPlan;
 const source = path.resolve("prisma/demo/demo.db");
 /** Statements per request: the same size the desktop uses for its own uploads. */
 const BATCH_SIZE = 200;
@@ -121,6 +125,91 @@ function cashExtras(checkingId: string): { sql: string; args: (string | number |
   return out;
 }
 
+type Statement = { sql: string; args: (string | number | null)[] };
+const ISO_DATE_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+
+/**
+ * One INSERT per row, values stored the way the data layer stores them: a
+ * Boolean as 0 / 1, a DateTime (written in the fixtures as the ISO string the
+ * API returns) as Unix milliseconds.
+ */
+function insertStatements(table: string, rows: Record<string, unknown>[]): Statement[] {
+  return rows.map((row) => {
+    const columns = Object.keys(row);
+    return {
+      sql: `INSERT INTO "${table}" (${columns.map((c) => `"${c}"`).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+      args: columns.map((c) => {
+        const value = row[c];
+        if (typeof value === "boolean") return value ? 1 : 0;
+        if (typeof value === "string" && ISO_DATE_TIME.test(value)) return Date.parse(value);
+        return value as string | number | null;
+      }),
+    };
+  });
+}
+
+/**
+ * The Plan tab's made-up household (`--plan`): phone/src/data/plan.fixture.ts
+ * — the rows the Plan's tests run on — INSTEAD of the tour's Plan, accounts
+ * and transactions, on top of the Overview's household (which --plan brings
+ * along). The fixture's story ends on Nov 18 2026; the rows added here carry
+ * it into December, so that on the real clock (the first pay week of
+ * December 2026 when this was written) the tab still has one of each thing
+ * to look at:
+ *
+ *   Streaming   ⚠ short — $10 of the $15 due Dec 4 (the $6 saved in November counts);
+ *   Vacation    ⚠ extra — November's leftover plus December's $30;
+ *   Game pass   "Not charged · Dec 10";
+ *   Fun money   overspent, a negative amount;
+ *   Rent        paid on the 1st from what November saved: $0.00, no ⚠.
+ */
+function planRows(): Statement[] {
+  const DEC = "2026-12-01T00:00:00.000Z";
+  const noon = (date: string) => `${date}T18:00:00.000Z`;
+  const txn = (id: string, date: string, fields: Record<string, unknown>) => ({
+    id, accountId: "acc-check", date: noon(date), payeeId: null, categoryItemId: null, categoryName: null,
+    memo: null, inflowCents: 0, outflowCents: 0, isAdjustment: false, cleared: true, ...fields,
+  });
+
+  // November, finished: the rent and the streaming pre-save fully funded, the Internet paid.
+  const months = PLAN_FIXTURE_ROWS.BudgetMonth.map((row) =>
+    row.id === "bm-05" ? { ...row, assignedCents: 90000 } : row.id === "bm-06" ? { ...row, assignedCents: 1600 } : row,
+  ).concat([
+    { id: "bm-d1", month: DEC, categoryItemId: "it-stream", assignedCents: 400 },
+    { id: "bm-d2", month: DEC, categoryItemId: "it-vac", assignedCents: 3000 },
+    { id: "bm-d3", month: DEC, categoryItemId: "it-gas", assignedCents: 4000 },
+    { id: "bm-d4", month: DEC, categoryItemId: "it-fun", assignedCents: 3000 },
+  ]);
+  const transactions = PLAN_FIXTURE_ROWS.AccountTransaction.concat([
+    txn("t-n1", "2026-11-20", { categoryItemId: "it-net", outflowCents: 4000 }),
+    txn("t-pay-8", "2026-11-25", { memo: "Income", inflowCents: 70000 }),
+    txn("t-pay-9", "2026-12-02", { memo: "Income", inflowCents: 70000 }),
+    txn("t-d1", "2026-12-01", { categoryItemId: "it-rent", outflowCents: 90000 }),
+    txn("t-d2", "2026-12-03", { categoryItemId: "it-gas", outflowCents: 3200 }),
+    txn("t-d3", "2026-12-04", { categoryItemId: "it-fun", outflowCents: 4500 }),
+  ]);
+  const noCharges = PLAN_FIXTURE_ROWS.BillNoCharge.concat([{ id: "nc-2", billId: "bill-game", dueDateKey: 20261210 }]);
+  // The one bill the Plan's household has on top of the Overview's.
+  const extraBills = PLAN_FIXTURE_ROWS.Bill.filter((bill) => !FIXTURE_ROWS.Bill.some((known) => known.id === bill.id));
+
+  const out: Statement[] = [];
+  // Children before their parents, for the deletes; parents first for the inserts.
+  for (const table of ["BudgetMonth", "AccountTransaction", "BudgetCategoryItem", "BudgetCategorySubsection", "BudgetCategoryGroup", "Account", "BillNoCharge"]) {
+    out.push({ sql: `DELETE FROM "${table}"`, args: [] });
+  }
+  out.push(
+    ...insertStatements("Bill", extraBills),
+    ...insertStatements("BillNoCharge", noCharges),
+    ...insertStatements("Account", PLAN_FIXTURE_ROWS.Account),
+    ...insertStatements("BudgetCategoryGroup", PLAN_FIXTURE_ROWS.BudgetCategoryGroup),
+    ...insertStatements("BudgetCategorySubsection", PLAN_FIXTURE_ROWS.BudgetCategorySubsection),
+    ...insertStatements("BudgetCategoryItem", PLAN_FIXTURE_ROWS.BudgetCategoryItem),
+    ...insertStatements("BudgetMonth", months),
+    ...insertStatements("AccountTransaction", transactions),
+  );
+  return out;
+}
+
 /**
  * The Overview tab's made-up household (`--overview`): the rows of
  * phone/src/data/overview.fixture.ts — the same ones the Overview's tests
@@ -133,24 +222,14 @@ function cashExtras(checkingId: string): { sql: string; args: (string | number |
  * The tour's Plan items that were linked to its bills lose their bill here
  * (the Cash tab then shows the name stored on the item) — this is a mock.
  */
-function overviewRows(): { sql: string; args: (string | number | null)[] }[] {
-  const out: { sql: string; args: (string | number | null)[] }[] = [];
+function overviewRows(): Statement[] {
+  const out: Statement[] = [];
   // Children before their parents, for the deletes; parents first for the inserts.
   for (const table of ["BillSplit", "BillOverride", "BillNoCharge", "IncomeOverride", "Bill", "Income", "Personal", "YearlyCost"]) {
     out.push({ sql: `DELETE FROM "${table}"`, args: [] });
   }
   for (const table of ["Income", "IncomeOverride", "Bill", "BillOverride", "BillSplit", "Personal", "YearlyCost"]) {
-    for (const row of FIXTURE_ROWS[table]) {
-      const columns = Object.keys(row);
-      out.push({
-        sql: `INSERT INTO "${table}" (${columns.map((c) => `"${c}"`).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
-        // Stored as the data layer stores them: a Boolean is 0 / 1.
-        args: columns.map((c) => {
-          const value = row[c];
-          return typeof value === "boolean" ? (value ? 1 : 0) : (value as string | number | null);
-        }),
-      });
-    }
+    out.push(...insertStatements(table, FIXTURE_ROWS[table]));
   }
   // The surplus target lives on the one settings row, which the tour's data may not have yet.
   const target = Number(FIXTURE_ROWS.AppSettings[0].wifeWeeklyTargetCents);
@@ -187,13 +266,19 @@ async function main(): Promise<void> {
       await client.batch(rows, "write");
       overview = rows.length;
     }
+    let plan = 0;
+    if (withPlan) {
+      const rows = planRows();
+      await client.batch(rows, "write");
+      plan = rows.length;
+    }
     if (stamp !== undefined) {
       await client.execute({ sql: 'UPDATE "SchemaVersion" SET "version" = ?', args: [Number(stamp)] });
     }
     const version = await client.execute('SELECT max("version") AS v FROM "SchemaVersion"');
     const rows = dump.tables.reduce((sum, table) => sum + table.rows.length, 0);
     console.log(
-      `✔ ${url} now holds the demo data: ${rows} rows in ${dump.tables.length} tables${extras ? ` + ${extras} made-up Cash rows` : ""}${overview ? "; bills, incomes and personal items replaced by the Overview's test household" : ""}, schema version ${version.rows[0]?.v}.`,
+      `✔ ${url} now holds the demo data: ${rows} rows in ${dump.tables.length} tables${extras ? ` + ${extras} made-up Cash rows` : ""}${overview ? "; bills, incomes and personal items replaced by the Overview's test household" : ""}${plan ? "; Plan, accounts and transactions replaced by the Plan's test household" : ""}, schema version ${version.rows[0]?.v}.`,
     );
   } finally {
     client.close();

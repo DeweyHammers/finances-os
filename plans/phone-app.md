@@ -331,6 +331,79 @@ installed on the user's phone and confirmed the same day ("Looks right").
   arrows and back with a tap on the month's name; open and close a week; a
   split bill's explanation; the "+" not hiding the last row once scrolled.
 
+**Piece 6 status (2026-12-05, branch `phone-plan`, version 0.14.0):** the
+Plan tab is built and checked in the browser against the mock; the trial APK
+(`phone/apk/Finances-OS-phone-0.14.0.apk`, versionCode 14000) is waiting for
+the check on the phone. (Piece 5 merged the same day as PR 45.)
+
+- **One copy of the arithmetic, again.** The Plan page's calculations sat in
+  `BudgetPage.tsx` (the group tree with assigned / activity / the
+  rolled-forward Available, the auto-assign inputs, the current pay week,
+  "payday pending", the payment windows, the paid / not-charged credit, the
+  expected funding, the Sync Plan totals) and in `BudgetTable.tsx` (the ⚠
+  badge and its tooltip sentence, the row types). They moved out UNCHANGED
+  into `renderer/lib/plan-model.ts`; the page calls them from the same memos
+  with the same dependencies and only draws and writes. `buildPlan(rows,
+  today)` runs them in the page's order — that is what the phone calls.
+  `usePaymentCycle`'s rule is `resolvePayCadence` there, and
+  `unifiedGroupRows` moved there too (`group-row-order.ts` imports @dnd-kit,
+  which the phone must not bundle; it re-exports it). No desktop behaviour
+  changed: the local `BudgetPage.lockin` snapshots (amounts, badges, Sync
+  Plan state, the exact Auto-assign writes) did not move. It reaches the
+  installed app with the next `deploy:prod`.
+- **The phone's plumbing**, `phone/src/data/plan.ts`: `usePlan(today)` reads
+  the Plan's groups, subsections and items, EVERY BudgetMonth row and EVERY
+  transaction (Available rolls forward from an envelope's first month, and
+  Ready to Assign counts them all), Bill, Personal, Income, IncomeOverride,
+  BillOverride, BillNoCharge, AppSettings — and the BillSplit rows of two
+  months only, the current one and the one before. Most of those lists are
+  the ones the Cash tab and the Overview already hold (same resource, same
+  query → one cached read). `buildPlanView` then arranges the answer for the
+  screen: per group ONE list of rows (items and subsections in the desktop's
+  order), each envelope with its label, badge and "not charged" note.
+- **The Plan is the current calendar month**, as on the desktop (no picker).
+- **Screen**, `screens/plan/PlanScreen.tsx`: Ready to Assign pinned to the
+  top (the desktop pill's three states and words; beside it the month and
+  the pay week the badges are judged against); one card per group — name,
+  what its envelopes hold together, a ⚠ count while any is out of sync —
+  that opens and closes; inside, one row per envelope: the desktop row's
+  label ("Streaming ($15.00 - 4th)"), "Assigned $…" for this month, and
+  Available as the desktop's coloured pill; a subsection is a small heading
+  with its own total between the rows where the desktop has it. A row with a
+  ⚠ is a button: a tap shows "Out of sync with plan" and the sentence the
+  desktop keeps in the badge's tooltip. A payment marked not charged says
+  "Not charged · Nov 10" in teal (a tap explains it). No Assign, Auto, Sync
+  Plan, Move money, not-charged switch, reorder or add; no groups → "Build
+  your Plan", pointing to the desktop app.
+- **Parity, envelope by envelope** (`data/plan.parity.test.tsx`, 12 tests):
+  the desktop's real Plan page is RENDERED on a fake Refine that returns
+  every row, and read back from the screen — each row's label, its Available
+  pill, whether it carries the ⚠, the tooltip's sentence (hovered), the
+  "not charged" mark, every group's and subsection's total, Ready to Assign.
+  All of it must equal the phone's view, in the same order, on seven days /
+  households: payday with the paycheck recorded, payday morning without it,
+  the BillNoCharge mark taken away, the BillOverride rows taken away, the
+  month's last pay week, before the first payday, and the next month (which
+  needs the month before's BillSplit rows). The fixture
+  (`data/plan.fixture.ts`, the Overview's made-up household plus a Plan) has
+  one envelope per case. Breaking the plumbing on purpose fails it: no
+  month-before BillSplit rows (1 test), no BillOverride rows (6), no
+  BillNoCharge rows (5), only this month's BudgetMonth rows (7).
+  `screens/plan/PlanScreen.test.tsx` (16) then pins that the screen prints
+  that view and behaves as described. 693 tests in the whole suite.
+- **Browser check at 412×915 and 360×640** on `phone-dev-mock` with
+  `npx tsx scripts/phone-fill-mock.ts --plan` (the fixture household INSTEAD
+  of the tour's Plan, accounts and transactions, carried into December so
+  the real clock shows a short envelope, one with extra, a not-charged
+  payment and an overspent one): the pinned bar stays put with the rows
+  passing under it, both explanations open, no sideways scroll, no console
+  errors.
+- **For the phone check:** Ready to Assign and a few envelopes' Available
+  against the desktop's Plan page; the same envelopes carrying the ⚠, and a
+  tap on one against the desktop's tooltip; the order inside a group with a
+  subsection; closing and opening a group; scrolling with the bar staying at
+  the top.
+
 ## Spike results (step 1)
 
 **Against the mock — done 2026-11-09, branch `phone-spike`.**
@@ -680,7 +753,9 @@ user through it if that day comes.
   (port 8891, its own origin and therefore its own saved connection) and the
   mock is filled with `npx tsx scripts/phone-fill-mock.ts --cash` (add
   `--overview` for the Overview tab's made-up household — one of every case
-  it draws — instead of the tour's bills and incomes).
+  it draws — instead of the tour's bills and incomes; `--plan` for the Plan
+  tab's — that household plus envelopes, assignments and a ledger, instead
+  of the tour's Plan, accounts and transactions).
 - **Parity tests** (`phone/src/**/*.test.tsx`, Vitest, generic data): for a
   fixture month the Overview screen shows the same income / bills / surplus
   per week as `OverviewPage`'s numbers from the same functions; the Plan
