@@ -24,7 +24,7 @@
  * it stays up; a save without a connection says so and can be tried again.
  * The gate is only used for the wait before the form's data has arrived.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -65,6 +65,7 @@ import {
 } from "../../data/transaction-form";
 import { useBackHandler } from "../../use-android-back";
 import { CategoryPicker } from "./CategoryPicker";
+import { useKeepFieldVisible } from "./use-keep-field-visible";
 
 const OUTFLOW = "#f43f5e";
 const INFLOW = "#3DBC83";
@@ -99,6 +100,12 @@ export function TransactionScreen() {
   const [error, setError] = useState<string | null>(null);
   /** Save was tapped once: from then on the missing field is named. */
   const [triedToSave, setTriedToSave] = useState(false);
+
+  // The field being typed in stays above the pinned Save bar when the
+  // keyboard opens (the Memo sat behind it — see use-keep-field-visible.ts).
+  const [formEl, setFormEl] = useState<HTMLElement | null>(null);
+  const saveBarRef = useRef<HTMLDivElement>(null);
+  useKeepFieldVisible(formEl, saveBarRef);
 
   // Android's back button closes an open layer before it leaves the form.
   useBackHandler(pickingCategory, () => setPickingCategory(false));
@@ -193,7 +200,7 @@ export function TransactionScreen() {
   };
 
   return (
-    <Box component="form" noValidate onSubmit={(e) => (e.preventDefault(), void save())} sx={{ display: "flex", flexDirection: "column", gap: 2, minHeight: "100%" }}>
+    <Box component="form" ref={setFormEl} noValidate onSubmit={(e) => (e.preventDefault(), void save())} sx={{ display: "flex", flexDirection: "column", gap: 2, minHeight: "100%" }}>
       <ToggleButtonGroup
         exclusive
         fullWidth
@@ -367,6 +374,7 @@ export function TransactionScreen() {
           area's padding, not at its edge, so `bottom: 0` left a 16px strip under the bar where the
           form showed through — seen on the phone as a gap between Save and the keyboard. */}
       <Box
+        ref={saveBarRef}
         sx={{
           position: "sticky",
           bottom: (theme) => `calc(-1 * ${theme.spacing(2)})`,
