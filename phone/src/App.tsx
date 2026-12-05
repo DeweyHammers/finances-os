@@ -6,60 +6,110 @@
  * Navigation rules:
  *   - a tap on a tab REPLACES the current page instead of stacking a new one,
  *     so the back button never walks back through every tab that was visited;
- *   - Settings is opened ON TOP of the tab it was opened from (the gear), so
- *     back returns there;
+ *   - a screen opened FROM a screen is stacked on top of it, with a back
+ *     arrow: Settings (the gear), an account's ledger (Cash → an account) and
+ *     the transaction form (the "+", or a ledger row);
+ *   - the transaction form is full screen: no status line and no tabs under
+ *     it, so the keyboard leaves room for the fields and its Save bar;
  *   - Android's back button: see use-android-back.ts.
  *
  * Routes use the hash (`#/plan`): inside the APK the page is a local file, and
  * there is no server to answer a real path.
  */
 import { Box } from "@mui/material";
-import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
+import { Navigate, Route, Routes, matchPath, useLocation, useNavigate } from "react-router";
+import { AddFab } from "./components/AddFab";
 import { BottomTabs, TABS } from "./components/BottomTabs";
 import { ConnectionGate } from "./components/ConnectionGate";
 import { StatusLine } from "./components/StatusLine";
 import { TopBar } from "./components/TopBar";
+import { useConnectionStatus } from "./data/ConnectionProvider";
+import { useAccounts } from "./data/cash";
 import { SettingsScreen } from "./screens/SettingsScreen";
-import { CashScreen, CostsScreen, OverviewScreen, PlanScreen } from "./screens/tabs";
+import { AccountsScreen } from "./screens/cash/AccountsScreen";
+import { LedgerScreen } from "./screens/cash/LedgerScreen";
+import { TransactionScreen } from "./screens/cash/TransactionScreen";
+import { CostsScreen, OverviewScreen, PlanScreen } from "./screens/tabs";
 import { useAndroidBack } from "./use-android-back";
 
 const SETTINGS_PATH = "/settings";
+const CASH_PATH = "/cash";
+const LEDGER_PATH = "/cash/:accountId";
+const TRANSACTION_PATH = "/transaction/:transactionId";
 
 export function App() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { state } = useConnectionStatus();
+  const accounts = useAccounts();
   useAndroidBack();
 
+  // ── Where are we? ─────────────────────────────────────────────────────────
   const tab = TABS.find((t) => t.path === location.pathname) ?? null;
   const onSettings = location.pathname === SETTINGS_PATH;
-  const openSettings = () => navigate(SETTINGS_PATH);
-  /** Back from Settings: to where it was opened from, or to the start page when it was opened directly. */
-  const leaveSettings = () => (location.key === "default" ? navigate("/", { replace: true }) : navigate(-1));
+  const ledgerAccountId = matchPath(LEDGER_PATH, location.pathname)?.params.accountId ?? null;
+  const transactionId = matchPath(TRANSACTION_PATH, location.pathname)?.params.transactionId ?? null;
+  const onForm = transactionId !== null;
+  const stacked = onSettings || ledgerAccountId !== null || onForm;
 
-  /** A tab's screen, behind the "are we connected?" gate every data screen shares. */
+  const title = onSettings
+    ? "Settings"
+    : onForm
+      ? transactionId === "new"
+        ? "New transaction"
+        : "Edit transaction"
+      : ledgerAccountId
+        ? (accounts.data?.find((a) => a.id === ledgerAccountId)?.name ?? "Account")
+        : (tab?.label ?? "Finances OS");
+
+  const openSettings = () => navigate(SETTINGS_PATH);
+  /**
+   * Back from a stacked screen: to where it was opened from. When the app
+   * was opened directly on it (nothing to go back to), to its parent instead.
+   */
+  const goBack = () => {
+    if (location.key !== "default") return navigate(-1);
+    navigate(ledgerAccountId || onForm ? CASH_PATH : "/", { replace: true });
+  };
+  /** The "+": the Add form, starting on this ledger's account when there is one. */
+  const addTransaction = () => navigate(ledgerAccountId ? `/transaction/new?account=${ledgerAccountId}` : "/transaction/new");
+
+  // The "+" is offered wherever a transaction could be saved right now: on
+  // the tabs and in a ledger, while connected (offline it would only fail).
+  const showFab = state === "connected" && (tab !== null || ledgerAccountId !== null);
+
+  /** A screen behind the "are we connected?" gate every data screen shares. */
   const gated = (screen: React.ReactNode) => <ConnectionGate onOpenSettings={openSettings}>{screen}</ConnectionGate>;
 
   return (
     <Box sx={{ height: "100dvh", display: "flex", flexDirection: "column", bgcolor: "background.default", color: "text.primary" }}>
-      <TopBar
-        title={onSettings ? "Settings" : (tab?.label ?? "Finances OS")}
-        onBack={onSettings ? leaveSettings : undefined}
-        onOpenSettings={onSettings ? undefined : openSettings}
-      />
+      <TopBar title={title} onBack={stacked ? goBack : undefined} onOpenSettings={stacked ? undefined : openSettings} />
 
-      <Box component="main" sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2, py: 2 }}>
-        <Routes>
-          <Route path="/" element={gated(<OverviewScreen />)} />
-          <Route path="/plan" element={gated(<PlanScreen />)} />
-          <Route path="/cash" element={gated(<CashScreen />)} />
-          <Route path="/costs" element={gated(<CostsScreen />)} />
-          <Route path={SETTINGS_PATH} element={<SettingsScreen />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+      <Box sx={{ flex: 1, minHeight: 0, position: "relative", display: "flex" }}>
+        {/* Extra room at the end while the "+" floats over the screen, so the last row scrolls clear of it. */}
+        <Box component="main" sx={{ flex: 1, minWidth: 0, overflowY: "auto", px: 2, pt: 2, pb: showFab ? 11 : 2 }}>
+          <Routes>
+            <Route path="/" element={gated(<OverviewScreen />)} />
+            <Route path="/plan" element={gated(<PlanScreen />)} />
+            <Route path={CASH_PATH} element={gated(<AccountsScreen />)} />
+            <Route path={LEDGER_PATH} element={gated(<LedgerScreen />)} />
+            {/* Not gated: a half-typed form must survive a dropped connection (see TransactionScreen). */}
+            <Route path={TRANSACTION_PATH} element={<TransactionScreen />} />
+            <Route path="/costs" element={gated(<CostsScreen />)} />
+            <Route path={SETTINGS_PATH} element={<SettingsScreen />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Box>
+        {showFab && <AddFab onClick={addTransaction} />}
       </Box>
 
-      <StatusLine onOpenSettings={openSettings} />
-      <BottomTabs current={tab?.path ?? null} onChange={(path) => navigate(path, { replace: true })} />
+      {!onForm && (
+        <>
+          <StatusLine onOpenSettings={openSettings} />
+          {/* A ledger belongs to the Cash tab, which stays lit while it is open. */}
+          <BottomTabs current={tab?.path ?? (ledgerAccountId ? CASH_PATH : null)} onChange={(path) => navigate(path, { replace: true })} />
+        </>
+      )}
     </Box>
   );
 }

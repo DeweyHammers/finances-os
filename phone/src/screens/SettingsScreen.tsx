@@ -19,6 +19,7 @@ import { Capacitor } from "@capacitor/core";
 import { ConnectError } from "../data/connection";
 import { useConnection, useConnectionStatus } from "../data/ConnectionProvider";
 import { describeStatus, explainStatus } from "../data/status-words";
+import { useBackHandler } from "../use-android-back";
 
 /** Below 1.0 the app is an alpha, and says so — the desktop's rule. */
 const isAlpha = (version: string) => /^0\./.test(version);
@@ -116,6 +117,8 @@ function ConnectionCard() {
   const status = useConnectionStatus();
   const [confirmForget, setConfirmForget] = useState(false);
   const [forgetting, setForgetting] = useState(false);
+  // Android's back button closes the confirm before it leaves Settings.
+  useBackHandler(confirmForget, () => !forgetting && setConfirmForget(false));
   const { color, label } = describeStatus(status, Date.now());
 
   async function forget() {

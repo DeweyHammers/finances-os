@@ -1,8 +1,8 @@
 /**
- * tabs.tsx — the four tab screens, as they are in piece 3: placeholders that
- * read a few counts (see ComingScreen). Each one moves to its own file when
- * its real screen is built (Cash in piece 4, Overview in 5, Plan in 6, Costs
- * in 7).
+ * tabs.tsx — the tab screens that are still placeholders reading a few counts
+ * (see ComingScreen). Each one moves to its own file when its real screen is
+ * built: Cash did in piece 4 (screens/cash/), Overview follows in 5, Plan in
+ * 6, Costs in 7.
  */
 import { ComingScreen } from "./ComingScreen";
 
@@ -25,18 +25,6 @@ export function PlanScreen() {
       counts={[
         { label: "Plan groups", resource: "BudgetCategoryGroup" },
         { label: "Plan items", resource: "BudgetCategoryItem" },
-      ]}
-    />
-  );
-}
-
-export function CashScreen() {
-  return (
-    <ComingScreen
-      what="Your accounts with their balances and transactions, and where you log a purchase."
-      counts={[
-        { label: "Accounts", resource: "Account" },
-        { label: "Payees", resource: "Payee" },
       ]}
     />
   );

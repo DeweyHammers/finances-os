@@ -23,13 +23,26 @@ import {
 import SwapHorizIcon from "@mui/icons-material/SwapHoriz";
 import { useList } from "@refinedev/core";
 import { PayeeAutocomplete } from "../payees/PayeeAutocomplete";
-import { toCents, fromCents, formatMoney } from "../../lib/cents";
-import {
-  computeActivity,
-  computeAvailable,
-  monthStart,
-} from "../../lib/budget-utils";
+import { formatMoney } from "../../lib/cents";
 import { resolveItemDisplay } from "../../lib/budget-display";
+import {
+  computeAvailableByItemId,
+  groupCategoryItems,
+  type CategoryPickerSection,
+} from "../../lib/category-picker";
+import { TRANSFER_PREFIX, type TransactionFormState } from "../../lib/transaction-form";
+
+// The form's state shape and its conversions to / from a transaction row are
+// pure and live in lib/transaction-form.ts (the phone app writes rows through
+// the same functions). Re-exported so every existing import keeps working.
+export {
+  TRANSFER_PREFIX,
+  composeTransactionDateIso,
+  emptyTransactionState,
+  stateToValues,
+  valuesToState,
+} from "../../lib/transaction-form";
+export type { TransactionFormState } from "../../lib/transaction-form";
 
 // Color-code the "available" amount shown next to each category in the picker.
 // Red = overspent, green = has funds, dim white = exactly zero.
@@ -37,42 +50,6 @@ const availableColor = (cents: number): string => {
   if (cents < 0) return "#f43f5e";
   if (cents > 0) return "#3DBC83";
   return "rgba(255,255,255,0.45)";
-};
-
-// Sentinel prefix used inside the single Category <TextField select> to
-// distinguish transfer picks ("__transfer:<accountId>") from real category
-// item picks (raw item id). Kept as a constant so any consumer that needs to
-// parse a picked value doesn't have to hardcode the string.
-export const TRANSFER_PREFIX = "__transfer:";
-
-export interface TransactionFormState {
-  date: string;
-  payeeId: string | null;
-  categoryItemId: string | null;
-  // When set, indicates a transfer to another account; uses TRANSFER_PREFIX + accountId.
-  transferAccountId: string | null;
-  memo: string;
-  inflow: string;
-  outflow: string;
-  // Original full ISO when editing, so we can preserve the existing time-of-day
-  // when the user didn't change the date. Undefined for new transactions.
-  originalDateIso?: string;
-}
-
-// Picks the timestamp to persist:
-//  - editing + unchanged date  → keep original ISO (preserves time of entry)
-//  - otherwise (new, or date changed) → use the selected date + current time-of-day,
-//    so newly-added rows sort to the top of same-day rows.
-export const composeTransactionDateIso = (
-  dateInput: string,
-  originalIso?: string,
-): string => {
-  if (dateInput.length > 10) return dateInput;
-  if (originalIso && originalIso.slice(0, 10) === dateInput.slice(0, 10)) {
-    return originalIso;
-  }
-  const nowTime = new Date().toISOString().slice(11);
-  return `${dateInput}T${nowTime}`;
 };
 
 interface TransactionFormFieldsProps {
@@ -150,139 +127,17 @@ export const TransactionFormFields = ({
     (a) => a.id !== accountId && !a.closed,
   );
 
-  // ── Per-category "available" cumulative balance as of the current month ──
-  // Replicates the YNAB "available" calculation used on the Plan page so the
-  // dropdown's right-side number matches what the user sees there. For each
-  // item, walks month-by-month from the earliest assigned month up to today,
-  // rolling forward: available = prior + assigned - activity.
-  const availableByItemId = useMemo(() => {
-    // Target = first day of current month (UTC, aligned to how BudgetMonth stores dates).
-    const target = (() => {
-      const d = new Date();
-      return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
-    })();
-    const map = new Map<string, number>();
-    items.forEach((i) => {
-      // Determine the earliest month to start summing from. If no BudgetMonth
-      // rows exist for this item, start at target so we skip the loop entirely.
-      const dates = allMonths
-        .filter((m) => m.categoryItemId === i.id)
-        .map((m) => new Date(m.month));
-      const earliest =
-        dates.length === 0
-          ? target
-          : (() => {
-              const min = dates.reduce((a, b) => (a < b ? a : b));
-              return min < target ? min : target;
-            })();
-      let cumulative = 0;
-      let cursor = monthStart(earliest);
-      // Roll forward month-by-month accumulating the running available balance.
-      while (cursor.getTime() <= target.getTime()) {
-        const a =
-          allMonths.find(
-            (m) =>
-              m.categoryItemId === i.id &&
-              new Date(m.month).getTime() === cursor.getTime(),
-          )?.assignedCents || 0;
-        const act = computeActivity(allTxns, i.id, cursor);
-        cumulative = computeAvailable({
-          priorAvailable: cumulative,
-          assignedCents: a,
-          activityCents: act,
-        });
-        cursor = new Date(
-          Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 1),
-        );
-      }
-      map.set(i.id, cumulative);
-    });
-    return map;
-  }, [items, allMonths, allTxns]);
-
-  // Build a nested group → rows structure that interleaves direct items and
-  // subsections by sortOrder, so the dropdown matches the Plan order
-  // (Bills → Personal → Extra Costs etc.) instead of the global-sortOrder
-  // scramble.
-  type GroupedRow =
-    | { kind: "item"; item: any }
-    | { kind: "subsection"; subsection: any; items: any[] };
-  interface GroupedSection {
-    groupId: string;
-    groupName: string;
-    rows: GroupedRow[];
-  }
-  const grouped: GroupedSection[] = useMemo(() => {
-    const itemsByGroup = new Map<string, any[]>();
-    const itemsBySub = new Map<string, any[]>();
-    items.forEach((it) => {
-      if (it.subsectionId) {
-        const arr = itemsBySub.get(it.subsectionId) ?? [];
-        arr.push(it);
-        itemsBySub.set(it.subsectionId, arr);
-      } else {
-        const arr = itemsByGroup.get(it.groupId) ?? [];
-        arr.push(it);
-        itemsByGroup.set(it.groupId, arr);
-      }
-    });
-    // Each list is already sorted by sortOrder (asc) because the source query
-    // sorts by sortOrder — but sortOrder is scoped to its container, so we
-    // must re-sort within each container.
-    itemsByGroup.forEach((arr) =>
-      arr.sort((a, b) => a.sortOrder - b.sortOrder),
-    );
-    itemsBySub.forEach((arr) =>
-      arr.sort((a, b) => a.sortOrder - b.sortOrder),
-    );
-
-    const subsByGroup = new Map<string, any[]>();
-    subsections.forEach((s) => {
-      const arr = subsByGroup.get(s.groupId) ?? [];
-      arr.push(s);
-      subsByGroup.set(s.groupId, arr);
-    });
-
-    return groups
-      .map((g) => {
-        const directItems = itemsByGroup.get(g.id) ?? [];
-        const groupSubs = subsByGroup.get(g.id) ?? [];
-        const rows: (GroupedRow & { sortOrder: number })[] = [
-          ...directItems.map((item) => ({
-            kind: "item" as const,
-            item,
-            sortOrder: item.sortOrder,
-          })),
-          ...groupSubs.map((sub) => ({
-            kind: "subsection" as const,
-            subsection: sub,
-            items: itemsBySub.get(sub.id) ?? [],
-            sortOrder: sub.sortOrder,
-          })),
-        ];
-        rows.sort((a, b) => {
-          if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
-          return a.kind === "item" ? -1 : 1;
-        });
-        return {
-          groupId: g.id,
-          groupName: g.name,
-          rows: rows.map(({ sortOrder, ...row }) => {
-            void sortOrder;
-            return row as GroupedRow;
-          }),
-        };
-      })
-      .filter(
-        (g) =>
-          g.rows.length > 0 &&
-          g.rows.some(
-            (r) =>
-              r.kind === "item" ||
-              (r.kind === "subsection" && r.items.length > 0),
-          ),
-      );
-  }, [groups, items, subsections]);
+  // Per-category "available" as of the current month, and the Plan's items
+  // in the Plan's order — both computed by lib/category-picker.ts, shared
+  // with the phone app's category screen.
+  const availableByItemId = useMemo(
+    () => computeAvailableByItemId(items, allMonths, allTxns),
+    [items, allMonths, allTxns],
+  );
+  const grouped: CategoryPickerSection[] = useMemo(
+    () => groupCategoryItems(groups, items, subsections),
+    [groups, items, subsections],
+  );
 
   const resolveItemLabel = (it: any): string =>
     resolveItemDisplay(
@@ -620,83 +475,4 @@ export const TransactionFormFields = ({
       )}
     </Grid>
   );
-};
-
-// Today's date in LOCAL YYYY-MM-DD (not UTC).
-// Using new Date().toISOString().slice(0,10) would show yesterday's date for
-// users east of UTC late at night — this keeps the date field aligned with
-// the user's clock.
-const todayLocalIsoDate = (): string => {
-  const d = new Date();
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
-};
-
-// Initial state used when opening the Add modal (or resetting the Edit modal
-// before data arrives). Everything blank + today's date.
-export const emptyTransactionState = (): TransactionFormState => ({
-  date: todayLocalIsoDate(),
-  payeeId: null,
-  categoryItemId: null,
-  transferAccountId: null,
-  memo: "",
-  inflow: "",
-  outflow: "",
-  originalDateIso: undefined,
-});
-
-// Serialize form state to the Prisma AccountTransaction shape.
-// Always sets isAdjustment=false + cleared=true because the modal only
-// produces user-entered rows (adjustments are created programmatically by
-// Add/Edit Account flows, not here).
-export const stateToValues = (
-  state: TransactionFormState,
-  accountId: string,
-) => ({
-  accountId,
-  date: composeTransactionDateIso(state.date, state.originalDateIso),
-  payeeId: state.payeeId,
-  categoryItemId: state.categoryItemId,
-  memo: state.memo.trim() || null,
-  inflowCents: toCents(state.inflow),
-  outflowCents: toCents(state.outflow),
-  isAdjustment: false,
-  cleared: true,
-});
-
-// Inverse of stateToValues — used by EditTransactionModal to hydrate form
-// state from an existing row. Extra work: when a row looks like a transfer
-// (no category + memo prefixed "Transfer to "), parse the target account name
-// out of the memo and match it to a real account so the picker shows the
-// transfer option instead of "Ready to Assign".
-export const valuesToState = (
-  txn: any,
-  accounts?: { id: string; name: string }[],
-): TransactionFormState => {
-  const originalDateIso =
-    typeof txn.date === "string"
-      ? txn.date
-      : new Date(txn.date).toISOString();
-  const memo = txn.memo || "";
-  let transferAccountId: string | null = null;
-  if (!txn.categoryItemId && accounts?.length && memo.startsWith("Transfer to ")) {
-    // Memo shape: "Transfer to <accountName>" or "Transfer to <accountName>: <userMemo>"
-    // Slice off the "Transfer to " prefix, then split on ": " to isolate the name.
-    const rest = memo.slice("Transfer to ".length);
-    const accountName = rest.includes(": ") ? rest.slice(0, rest.indexOf(": ")) : rest;
-    const match = accounts.find((a) => a.name === accountName);
-    if (match) transferAccountId = match.id;
-  }
-  return {
-    date: originalDateIso.slice(0, 10),
-    payeeId: txn.payeeId || null,
-    categoryItemId: txn.categoryItemId || null,
-    transferAccountId,
-    memo,
-    inflow: txn.inflowCents ? String(fromCents(txn.inflowCents)) : "",
-    outflow: txn.outflowCents ? String(fromCents(txn.outflowCents)) : "",
-    originalDateIso,
-  };
 };
