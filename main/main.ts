@@ -6,7 +6,7 @@ import serve from "electron-serve";
 import { createWindow } from "./helpers/create-window";
 import { startServer, API_PORT } from "./api-server";
 import { cleanupStaleSandbox } from "./sandbox";
-import { initSync } from "./sync";
+import { initSync, hasUnpushedChanges, syncBeforeQuit } from "./sync";
 
 const isProd = process.env.NODE_ENV === "production";
 
@@ -144,7 +144,27 @@ app.on("window-all-closed", () => {
   app.quit();
 });
 
-app.on("before-quit", cleanup);
+// Sync on quit (Dec 2026): when this PC still holds changes the cloud has
+// not seen — a save in the last few seconds, or the automatic Optimize that
+// followed an edit — hold the quit, push once (at most 5 s), then quit for
+// real. Without it the frames wait for the next start, and a transaction the
+// phone app logs in between turns that start's push into a sync conflict
+// (see syncBeforeQuit in main/sync.ts). `quitSyncStarted` lets the second
+// app.quit() through; a local-only install never enters the branch.
+let quitSyncStarted = false;
+app.on("before-quit", (event) => {
+  if (!quitSyncStarted && hasUnpushedChanges()) {
+    quitSyncStarted = true;
+    event.preventDefault();
+    console.log("[Sync] pushing unsent changes before quitting…");
+    void syncBeforeQuit()
+      .then((result) => console.log(`[Sync] before quit: ${result.pushed ? "pushed" : "not pushed — the next start sends them"}`))
+      .catch((e) => console.error("[Sync] before quit failed:", e?.message ?? e))
+      .finally(() => app.quit());
+    return;
+  }
+  cleanup();
+});
 process.on("exit", cleanup);
 
 ipcMain.on("message", (event, arg) => {

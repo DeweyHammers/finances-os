@@ -419,6 +419,12 @@ behind. Since Nov 6 2026 there are more of those than "a save in the last
   frames unpushed until the next start, whose first sync pushes them — the
   conflict, if the phone wrote in between.
 
+**Built 2026-12-05 as desktop 0.11.0 (branch `sync-on-quit`), ahead of the
+phone's first transaction:** `hasUnpushedChanges()` + `syncBeforeQuit()` in
+`main/sync.ts`, the `before-quit` hold in `main/main.ts`, four tests, and the
+phone sentence in the conflict row and both confirm dialogs. It takes effect
+on the PC with the next `npm run deploy:prod`.
+
 **Desktop change (small, in `main/main.ts` + `main/sync.ts`; its own PR with
 piece 4):** on `before-quit`, when sync is configured and
 `pendingChanges > 0`, hold the quit (`event.preventDefault()`), run one

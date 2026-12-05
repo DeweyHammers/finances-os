@@ -265,7 +265,7 @@ export const SyncSection = ({ docsUrl, toast }: SyncSectionProps) => {
           </Alert>
           <Row
             label="Settle the conflict"
-            description="Use the cloud's copy: this PC takes the cloud's data (its own unsent changes go into a backup). Keep this PC's changes: the cloud is replaced with this PC's data (the cloud's rows go into a backup) and every other device gets it on its next sync."
+            description="Use the cloud's copy: this PC takes the cloud's data (its own unsent changes go into a backup). This is the answer that keeps transactions added in the phone app. Keep this PC's changes: the cloud is replaced with this PC's data (the cloud's rows go into a backup) and every other device gets it on its next sync."
           >
             <Button
               {...button}
@@ -492,8 +492,8 @@ export const SyncSection = ({ docsUrl, toast }: SyncSectionProps) => {
         <DialogContent>
           <DialogContentText>
             {confirmResolve === "cloud"
-              ? `This PC fetches your cloud database again and shows its data. The ${pending > 0 ? pendingText : "changes"} made here that never reached the cloud are not sent; they are saved as a backup beside the database first, so nothing is lost.`
-              : "The cloud database's rows are replaced with this PC's data, and every other device takes it on its next sync. What the cloud holds now is saved as a backup beside the database first, so nothing is lost."}
+              ? `This PC fetches your cloud database again and shows its data. The ${pending > 0 ? pendingText : "changes"} made here that never reached the cloud are not sent; they are saved as a backup beside the database first, so nothing is lost. Transactions you added in the phone app are in the cloud, so they are kept.`
+              : "The cloud database's rows are replaced with this PC's data, and every other device takes it on its next sync. What the cloud holds now is saved as a backup beside the database first, so nothing is lost. Transactions added in the phone app since this PC last synced are part of what is replaced: they leave the cloud and remain only in that backup."}
           </DialogContentText>
         </DialogContent>
         <DialogActions>
