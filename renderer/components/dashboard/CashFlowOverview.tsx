@@ -18,17 +18,9 @@
 
 import { FC } from "react";
 import { Box, Grid, Typography, Paper, Tooltip } from "@mui/material";
-import {
-  getPayPeriodsForMonth,
-  getBillPeriodKey,
-  getBillAllocationCentsForPeriod,
-  computeSplitPersonalAllocations,
-  monthKeyOf,
-  getIncomePaymentsForPeriod,
-  withLegacyIncomeFallback,
-  BillSplitRecord,
-  PayPeriod,
-} from "../../lib/pay-period-utils";
+import { BillSplitRecord, PayPeriod } from "../../lib/pay-period-utils";
+// The numbers of this section (shared with the phone app's Overview screen).
+import { computeCashFlow, type IncomeLine } from "../../lib/overview-model";
 import {
   TooltipBody,
   TooltipTitle,
@@ -49,14 +41,6 @@ interface CashFlowOverviewProps {
   splits?: BillSplitRecord[];
 }
 
-/** One income's paycheck in a pay week, as the card and its tooltip show it. */
-interface IncomeLine {
-  name: string;
-  amount: number;
-  /** Set when this paycheck has a per-week override: "32 hrs", or "Custom" when no hours were entered. */
-  customLabel?: string;
-}
-
 export const CashFlowOverview: FC<CashFlowOverviewProps> = ({
   settings,
   bills,
@@ -70,122 +54,21 @@ export const CashFlowOverview: FC<CashFlowOverviewProps> = ({
 }) => {
   if (!settings) return null;
 
-  const payWeekday: number =
-    settings.payDay != null ? Number(settings.payDay) : 2;
-  const biWeekly = settings.paymentCycle === "BI_WEEKLY";
-
-  const today = new Date();
-  const year = viewYear ?? today.getFullYear();
-  const month = viewMonth ?? today.getMonth();
-
-  const periods = getPayPeriodsForMonth(year, month, payWeekday, today, biWeekly);
-  const monthKey = monthKeyOf(year, month);
-
-
-  // Fallback: if no explicit Income records exist, synthesize a single source
-  // from AppSettings so first-run users still see numbers instead of $0.
-  const allSources = withLegacyIncomeFallback(incomes, settings);
-
-  // Which income sources fire inside this pay period (shared helper — handles
-  // bi-weekly payWeekOffset so two bi-weekly incomes can sit on opposite
-  // weeks). Kept in DOLLARS here because it feeds the per-source tooltip.
-  // A paycheck with a per-week override pays the override's amount instead of
-  // the income's regular one (same shared helper the Plan and Optimize use).
-  const getIncomeBreakdown = (period: PayPeriod): IncomeLine[] =>
-    getIncomePaymentsForPeriod(
-      allSources,
-      period,
-      year,
-      month,
-      { payDay: payWeekday, paymentCycle: settings.paymentCycle },
-      incomeOverrides,
-    ).map(({ source, amount, override }) => {
-      const line: IncomeLine = { name: source.name ?? "Income", amount };
-      if (override) {
-        const hours = Number(override.hours);
-        line.customLabel = override.hours != null && Number.isFinite(hours) ? `${hours} hrs` : "Custom";
-      }
-      return line;
-    });
-
-  // Bills per period, summing split allocations when present.
-  const billsPerPeriodDollars = periods.map((period) =>
-    bills.reduce(
-      (acc, b) =>
-        acc +
-        getBillAllocationCentsForPeriod(
-          b.id,
-          Number(b.dueDate),
-          Number(b.amount) || 0,
-          periods,
-          monthKey,
-          splits,
-          period.key,
-          // A payment with a temporary amount counts at that amount.
-          billOverrides,
-        ) /
-          100,
-      0,
-    ),
-  );
-
-  // Fixed personal (excluding split-across-weeks) per period.
-  const fixedPersonalPerPeriodDollars = periods.map((period) => {
-    return personalBills
-      .filter((b) => {
-        if (b.splitAcrossWeeks) return false;
-        if (b.repeatWeekly) return true;
-        const key =
-          b.weekOfMonth != null
-            ? `P${b.weekOfMonth}`
-            : getBillPeriodKey(Number(b.dueDate), periods);
-        return key === period.key;
-      })
-      .reduce((acc, p) => acc + (Number(p.amount) || 0), 0);
+  // Income, expenses and surplus per pay week — the rows of the AllowanceCard
+  // grid: lib/overview-model.ts (moved there unchanged in Dec 2026, so the
+  // phone app's Overview shows the same numbers).
+  const { periods, periodData, totalAllowance } = computeCashFlow({
+    settings,
+    bills,
+    personalBills,
+    incomes,
+    incomeOverrides,
+    billOverrides,
+    viewYear,
+    viewMonth,
+    splits,
+    today: new Date(),
   });
-
-  // Income per period (also used as room input for split distribution).
-  const incomePerPeriodDollars = periods.map((period) =>
-    getIncomeBreakdown(period).reduce((s, x) => s + x.amount, 0),
-  );
-
-  // Distribute each split personal proportionally across weeks so the surplus
-  // target still clears in each week. Default target = $300/wk (30000c).
-  const targetSurplusCents = Number(settings?.wifeWeeklyTargetCents ?? 30000);
-  const splitPersonals = personalBills.filter((p) => p.splitAcrossWeeks);
-  const splitAlloc = computeSplitPersonalAllocations({
-    periods,
-    incomePerPeriodCents: incomePerPeriodDollars.map((d) => Math.round(d * 100)),
-    fixedPersonalPerPeriodCents: fixedPersonalPerPeriodDollars.map((d) => Math.round(d * 100)),
-    billsPerPeriodCents: billsPerPeriodDollars.map((d) => Math.round(d * 100)),
-    targetSurplusCents,
-    splits: splitPersonals.map((p) => ({ id: p.id, amount: Number(p.amount) || 0 })),
-  });
-
-  // ── Aggregate per-period rows for the AllowanceCard grid ──
-  // Order matters: split allocations from computeSplitPersonalAllocations
-  // must be added on top of the fixed personal baseline used as input to
-  // that same function, so the two never double-count the same dollar.
-  const periodData = periods.map((period, i) => {
-    const incomeSources = getIncomeBreakdown(period);
-    const income = incomePerPeriodDollars[i];
-    const splitDollars = splitAlloc.totalSplitPerPeriod[i] / 100;
-    const personal = fixedPersonalPerPeriodDollars[i] + splitDollars;
-    const expenses = billsPerPeriodDollars[i] + personal;
-    return {
-      period,
-      income,
-      expenses,
-      allowance: income - expenses,
-      incomeSources,
-      expensesBreakdown: { bills: billsPerPeriodDollars[i], personal },
-    };
-  });
-
-  const totalAllowance = periodData.reduce(
-    (acc, curr) => acc + curr.allowance,
-    0,
-  );
 
   // Big-number display: the dollar sign, integer part and decimal use
   // different font sizes/weights so the amount reads at a glance. Split

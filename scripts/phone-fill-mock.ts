@@ -6,6 +6,7 @@
  *   npx tsx tests/helpers/libsql-sync-server-child.ts --port 18081   # the mock (launch.json → sync-mock)
  *   npx tsx scripts/phone-fill-mock.ts                               # schema + the demo tour's FAKE data
  *   npx tsx scripts/phone-fill-mock.ts --cash                        # …plus made-up rows for the Cash tab (see cashExtras)
+ *   npx tsx scripts/phone-fill-mock.ts --cash --overview             # …and the Overview tab's made-up household instead of the tour's bills and income (see overviewRows)
  *   npx tsx scripts/phone-fill-mock.ts --stamp 5                     # …then stamp another schema version (the "Update needed" state)
  *   npm run phone:dev                                                # connect to http://127.0.0.1:18081, any token
  *
@@ -23,6 +24,7 @@ import path from "node:path";
 import { createClient } from "@libsql/client";
 import { dumpDatabase, loadStatements } from "../shared/data";
 import { openLibsql } from "../shared/data/backends/libsql";
+import { FIXTURE_ROWS } from "../phone/src/data/overview.fixture";
 
 const args = process.argv.slice(2);
 const argValue = (name: string): string | undefined => {
@@ -33,6 +35,7 @@ const argValue = (name: string): string | undefined => {
 const url = argValue("--url") ?? "http://127.0.0.1:18081";
 const stamp = argValue("--stamp");
 const withCash = args.includes("--cash");
+const withOverview = args.includes("--overview");
 const source = path.resolve("prisma/demo/demo.db");
 /** Statements per request: the same size the desktop uses for its own uploads. */
 const BATCH_SIZE = 200;
@@ -118,6 +121,44 @@ function cashExtras(checkingId: string): { sql: string; args: (string | number |
   return out;
 }
 
+/**
+ * The Overview tab's made-up household (`--overview`): the rows of
+ * phone/src/data/overview.fixture.ts — the same ones the Overview's tests
+ * run on — INSTEAD of the tour's bills, incomes, personal items and plan
+ * rows. It has one of every case the tab draws (a split bill, a slice saved
+ * ahead, a skipped bill, a temporary amount and a temporary $0, a 32-hour
+ * week, a second income, a week the income cannot cover) across Oct – Dec
+ * 2026, so they can be looked at in the browser on the real clock.
+ *
+ * The tour's Plan items that were linked to its bills lose their bill here
+ * (the Cash tab then shows the name stored on the item) — this is a mock.
+ */
+function overviewRows(): { sql: string; args: (string | number | null)[] }[] {
+  const out: { sql: string; args: (string | number | null)[] }[] = [];
+  // Children before their parents, for the deletes; parents first for the inserts.
+  for (const table of ["BillSplit", "BillOverride", "BillNoCharge", "IncomeOverride", "Bill", "Income", "Personal", "YearlyCost"]) {
+    out.push({ sql: `DELETE FROM "${table}"`, args: [] });
+  }
+  for (const table of ["Income", "IncomeOverride", "Bill", "BillOverride", "BillSplit", "Personal", "YearlyCost"]) {
+    for (const row of FIXTURE_ROWS[table]) {
+      const columns = Object.keys(row);
+      out.push({
+        sql: `INSERT INTO "${table}" (${columns.map((c) => `"${c}"`).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+        // Stored as the data layer stores them: a Boolean is 0 / 1.
+        args: columns.map((c) => {
+          const value = row[c];
+          return typeof value === "boolean" ? (value ? 1 : 0) : (value as string | number | null);
+        }),
+      });
+    }
+  }
+  // The surplus target lives on the one settings row, which the tour's data may not have yet.
+  const target = Number(FIXTURE_ROWS.AppSettings[0].wifeWeeklyTargetCents);
+  out.push({ sql: 'INSERT OR IGNORE INTO "AppSettings" ("id") VALUES (?)', args: ["global"] });
+  out.push({ sql: 'UPDATE "AppSettings" SET "wifeWeeklyTargetCents" = ? WHERE "id" = ?', args: [target, "global"] });
+  return out;
+}
+
 async function main(): Promise<void> {
   // The demo database is only read (query_only): the dump is taken in memory.
   const demo = openLibsql(source, { readOnly: true });
@@ -131,6 +172,7 @@ async function main(): Promise<void> {
       await client.batch(statements.slice(i, i + BATCH_SIZE), "write");
     }
     let extras = 0;
+    let overview = 0;
     if (withCash) {
       const checking = await client.execute({ sql: 'SELECT "id" FROM "Account" WHERE lower("name") = ? LIMIT 1', args: ["checking"] });
       const checkingId = checking.rows[0]?.id;
@@ -139,13 +181,19 @@ async function main(): Promise<void> {
       for (let i = 0; i < rows.length; i += BATCH_SIZE) await client.batch(rows.slice(i, i + BATCH_SIZE), "write");
       extras = rows.length;
     }
+    if (withOverview) {
+      const rows = overviewRows();
+      // One batch = one transaction: the household is swapped whole or not at all.
+      await client.batch(rows, "write");
+      overview = rows.length;
+    }
     if (stamp !== undefined) {
       await client.execute({ sql: 'UPDATE "SchemaVersion" SET "version" = ?', args: [Number(stamp)] });
     }
     const version = await client.execute('SELECT max("version") AS v FROM "SchemaVersion"');
     const rows = dump.tables.reduce((sum, table) => sum + table.rows.length, 0);
     console.log(
-      `✔ ${url} now holds the demo data: ${rows} rows in ${dump.tables.length} tables${extras ? ` + ${extras} made-up Cash rows` : ""}, schema version ${version.rows[0]?.v}.`,
+      `✔ ${url} now holds the demo data: ${rows} rows in ${dump.tables.length} tables${extras ? ` + ${extras} made-up Cash rows` : ""}${overview ? "; bills, incomes and personal items replaced by the Overview's test household" : ""}, schema version ${version.rows[0]?.v}.`,
     );
   } finally {
     client.close();

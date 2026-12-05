@@ -55,12 +55,16 @@ import { CashFlowOverview } from "./CashFlowOverview";
 import { SurplusTargetPill } from "./SurplusTargetPill";
 import { SHORT_MONTHS } from "../../lib/constants";
 import { useRouter } from "next/navigation";
+import { BillSplitRecord } from "../../lib/pay-period-utils";
+// The three summary tiles' totals and the settings the sections read (shared
+// with the phone app's Overview screen).
 import {
-  getPayPeriodsForMonth,
-  billAmountForMonth,
-  billMonthKey,
-  BillSplitRecord,
-} from "../../lib/pay-period-utils";
+  billsMonthlyTotal,
+  effectiveOverviewSettings,
+  personalMonthlyTotal,
+  viewPayWeekCount,
+  yearlyCostsTotal,
+} from "../../lib/overview-model";
 // The horizon constant (the success toast reads it).
 import { OPTIMIZE_HORIZON_MONTHS } from "../../lib/optimize-plan";
 // Everything Optimize shares with the automatic re-plan (lib/auto-optimize.tsx):
@@ -242,37 +246,21 @@ export function OverviewPage() {
   //     header total so the top-of-page number and the section header agree).
   //   - Yearly:   raw annual total = sum of YearlyCost amounts. Left in yearly
   //     units so the label ("YEAR") tells the user this is annual, not monthly.
-  const currentViewPayWeekCount = useMemo(() => {
-    if (!primaryIncome) return 4;
-    const payWeekday = Number(primaryIncome.payDay);
-    const biWeekly = primaryIncome.paymentCycle === "BI_WEEKLY";
-    return getPayPeriodsForMonth(viewYear, viewMonth, payWeekday, today, biWeekly).length;
-  }, [primaryIncome, viewYear, viewMonth]);
+  // The arithmetic is in lib/overview-model.ts (moved there unchanged in Dec
+  // 2026 — the phone app's Overview shows the same three numbers).
+  const currentViewPayWeekCount = useMemo(
+    () => viewPayWeekCount(primaryIncome, viewYear, viewMonth, today),
+    [primaryIncome, viewYear, viewMonth],
+  );
   const summaryBillsMonthly = useMemo(
-    () => {
-      const viewedMonth = billMonthKey(viewYear, viewMonth);
-      return bills.reduce(
-        (acc: number, b: any) => acc + billAmountForMonth(String(b.id), Number(b.amount) || 0, viewedMonth, billOverrides),
-        0,
-      );
-    },
+    () => billsMonthlyTotal(bills, billOverrides, viewYear, viewMonth),
     [bills, billOverrides, viewYear, viewMonth],
   );
   const summaryPersonalMonthly = useMemo(
-    () =>
-      personalBills.reduce((acc: number, p: any) => {
-        const amount = Number(p.amount) || 0;
-        // repeatWeekly personals (Gas, Spending) fire every pay week — scale
-        // to a monthly figure using the current view's period count.
-        if (p.repeatWeekly) return acc + amount * currentViewPayWeekCount;
-        return acc + amount;
-      }, 0),
+    () => personalMonthlyTotal(personalBills, currentViewPayWeekCount),
     [personalBills, currentViewPayWeekCount],
   );
-  const summaryYearlyTotal = useMemo(
-    () => yearlyCosts.reduce((acc: number, y: any) => acc + (Number(y.amount) || 0), 0),
-    [yearlyCosts],
-  );
+  const summaryYearlyTotal = useMemo(() => yearlyCostsTotal(yearlyCosts), [yearlyCosts]);
 
   // Detect legacy BillSplit rows (occurrenceCoord=0) — these were written by
   // the pre-multi-occurrence algorithm and need to be re-optimized so
@@ -497,12 +485,7 @@ export function OverviewPage() {
   // treat pay cycle as a settings prop even though it actually lives on
   // the Income record now. Legacy: paymentCycle/payDay/w2Amount used to
   // live on AppSettings; these props preserve that surface.
-  const effectiveSettings = {
-    ...settings,
-    paymentCycle: primaryIncome.paymentCycle,
-    payDay: primaryIncome.payDay,
-    w2Amount: primaryIncome.amount,
-  };
+  const effectiveSettings = effectiveOverviewSettings(settings, primaryIncome);
 
   return (
     // Page gutters + section gaps tighten below `md` (the sider breakpoint) so
