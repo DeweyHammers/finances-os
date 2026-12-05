@@ -1,0 +1,8 @@
+<!--
+  The adaptive icon's background layer: the app's canvas colour.
+  One of the phone app's icon / splash SOURCES (see phone/assets/README.md).
+  The drawing is the app's logo, resources/icon.svg, without its rounded tile.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024">
+  <rect width="512" height="512" fill="#0f172a" />
+</svg>

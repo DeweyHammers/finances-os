@@ -13,7 +13,7 @@
  *     it, so the keyboard leaves room for the fields and its Save bar;
  *   - Android's back button: see use-android-back.ts.
  *
- * Routes use the hash (`#/plan`): inside the APK the page is a local file, and
+ * Routes use the hash (`#/cash`): inside the APK the page is a local file, and
  * there is no server to answer a real path.
  */
 import { Box } from "@mui/material";
@@ -31,7 +31,7 @@ import { LedgerScreen } from "./screens/cash/LedgerScreen";
 import { TransactionScreen } from "./screens/cash/TransactionScreen";
 import { OverviewScreen } from "./screens/overview/OverviewScreen";
 import { PlanScreen } from "./screens/plan/PlanScreen";
-import { CostsScreen } from "./screens/tabs";
+import { CostsScreen } from "./screens/costs/CostsScreen";
 import { useAndroidBack } from "./use-android-back";
 
 const SETTINGS_PATH = "/settings";
@@ -91,8 +91,9 @@ export function App() {
         {/* Extra room at the end while the "+" floats over the screen, so the last row scrolls clear of it. */}
         <Box component="main" sx={{ flex: 1, minWidth: 0, overflowY: "auto", px: 2, pt: 2, pb: showFab ? 11 : 2 }}>
           <Routes>
-            <Route path="/" element={gated(<OverviewScreen />)} />
-            <Route path="/plan" element={gated(<PlanScreen />)} />
+            {/* The start page is the Plan (see BottomTabs). Any unknown path — the old "#/plan" too — ends there. */}
+            <Route path="/" element={gated(<PlanScreen />)} />
+            <Route path="/overview" element={gated(<OverviewScreen />)} />
             <Route path={CASH_PATH} element={gated(<AccountsScreen />)} />
             <Route path={LEDGER_PATH} element={gated(<LedgerScreen />)} />
             {/* Not gated: a half-typed form must survive a dropped connection (see TransactionScreen). */}

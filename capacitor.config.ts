@@ -25,6 +25,24 @@ const config: CapacitorConfig = {
   webDir: "phone/dist",
   android: {
     path: "phone/android",
+    // The WebView's own colour until the page has painted: the app's canvas
+    // (`background.default` of the theme, `@color/canvas` in the Android
+    // project's colors.xml). Without it a start flashes white.
+    backgroundColor: "#0f172a",
+  },
+  plugins: {
+    // Capacitor's built-in handling of the status bar and the navigation bar.
+    SystemBars: {
+      // "DARK" = the bars sit on a dark ground, so their clock and icons are
+      // drawn LIGHT. The default follows the phone's light / dark mode, and a
+      // phone in light mode then gets a dark clock on the app's dark top bar.
+      // The app has one look, so it is fixed. (The bar's COLOUR is the page's
+      // own: the app draws edge to edge and the top bar reaches under it.)
+      style: "DARK",
+      // phone/index.html says viewport-fit=cover. Telling the plugin up
+      // front spares the first frames a padded, then un-padded page.
+      initialViewportFitValueHint: "cover",
+    },
   },
 };
 
