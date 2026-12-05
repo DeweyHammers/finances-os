@@ -501,6 +501,25 @@ the app to the background. Checked in the browser; shipped as 0.15.1 with the
 rest of piece 7. "Screens" below still numbers the Overview first — its
 descriptions are unchanged, only the order and the start page moved.
 
+**After piece 7: the field being typed in stays above Save (2026-12-05,
+branch `phone-memo-keyboard`, version 0.15.2).** User report from the phone
+with 0.15.1: tapping Memo in the transaction form opens the keyboard, and the
+keyboard plus the Save bar cover the field until the page is scrolled by
+hand. Cause: the WebView scrolls a focused field into the scrolling area, but
+the Save bar is sticky ON TOP of that area's bottom edge, so a field low on
+the form lands exactly behind it. Fix: `screens/cash/use-keep-field-visible.ts`
+— while a text field of the form has the focus, on the focus itself and on
+every change of the page's size (window, visual viewport, and the scrolling
+area's own height through a ResizeObserver: the keyboard opening is one of
+those), it scrolls `main` just far enough for the field's whole box to sit
+12px clear of the bar. A field that is already clear is not moved; date
+fields and the bar's own button are left alone. 11 tests
+(`use-keep-field-visible.test.tsx`); checked in the browser by typing in Memo
+and then shrinking the page to 412×500, ×380 and ×360 (the field ends 12px
+above the bar each time) and by moving the focus to Memo in the short page.
+The keyboard itself can only be checked on the phone: **the user confirmed
+it there with the 0.15.2 APK the same day ("Works").**
+
 ## Spike results (step 1)
 
 **Against the mock — done 2026-11-09, branch `phone-spike`.**
