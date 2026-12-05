@@ -17,10 +17,10 @@ import { useOne, useList } from "@refinedev/core";
 import {
   getCycleOptionsForPaymentCycle,
   getCyclesForPaymentCycle,
-  normalizePaymentCycle,
   PaymentCycle,
   CycleOption,
 } from "./cycle-utils";
+import { resolvePayCadence } from "./plan-model";
 
 interface UsePaymentCycleResult {
   paymentCycle: PaymentCycle;
@@ -53,13 +53,9 @@ export const usePaymentCycle = (): UsePaymentCycleResult => {
   const settings = settingsQuery.data?.data as any;
 
   // Primary income's cycle/payDay drives the app; fall back to AppSettings
-  // for backward compat when no income records exist yet.
-  const rawCycle =
-    primaryIncome?.paymentCycle ?? settings?.paymentCycle;
-  const paymentCycle = normalizePaymentCycle(rawCycle);
-  // payDay is 0..6 (Sun..Sat). Default 3 = Wednesday, matching the app's
-  // historical default before the Income table was introduced.
-  const payDay = Number(primaryIncome?.payDay ?? settings?.payDay ?? 3);
+  // for backward compat when no income records exist yet. The rule itself is
+  // resolvePayCadence (lib/plan-model.ts), which the phone app calls too.
+  const { paymentCycle, payDay } = resolvePayCadence(primaryIncome, settings);
 
   return {
     paymentCycle,

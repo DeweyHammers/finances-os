@@ -30,35 +30,13 @@ interface GroupRows<I extends OrderedRow, S extends OrderedRow> {
   subsections: S[];
 }
 
-export type GroupRow =
-  | { kind: "item"; id: string; sortOrder: number }
-  | { kind: "subsection"; id: string; sortOrder: number };
-
-/**
- * Interleave direct items and subsections into a single ordered row list.
- * Ties break with items first — matches how the popover destination list
- * orders things too.
- */
-export const unifiedGroupRows = <I extends OrderedRow, S extends OrderedRow>(
-  g: GroupRows<I, S>,
-): GroupRow[] => {
-  const rows: GroupRow[] = [
-    ...g.items.map(
-      (it): GroupRow => ({ kind: "item", id: it.id, sortOrder: it.sortOrder }),
-    ),
-    ...g.subsections.map(
-      (s): GroupRow => ({
-        kind: "subsection",
-        id: s.id,
-        sortOrder: s.sortOrder,
-      }),
-    ),
-  ];
-  return rows.sort((a, b) => {
-    if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
-    return a.kind === "item" ? -1 : 1;
-  });
-};
+// The row list itself (items and subsections interleaved by sortOrder) is in
+// lib/plan-model.ts, where the phone app's Plan screen reads it too — this
+// file imports @dnd-kit, which the phone must not pull in. Re-exported so
+// the table and the tests keep importing it from here.
+import { unifiedGroupRows, type GroupRow } from "../../lib/plan-model";
+export { unifiedGroupRows };
+export type { GroupRow };
 
 /**
  * Rebuild a group so its rows follow `ordered`: every item and subsection

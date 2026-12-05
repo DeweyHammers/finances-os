@@ -68,7 +68,21 @@ import { AvailableCell } from "./AvailableCell";
 import { formatMoney } from "../../lib/cents";
 import { resolveItemDisplay } from "../../lib/budget-display";
 import { PayPeriod } from "../../lib/pay-period-utils";
-import { evaluatePlanSync } from "../../lib/budget-utils";
+// The Plan's row types and the ⚠ badge's rule live in lib/plan-model.ts,
+// shared with the phone app's Plan screen.
+import {
+  describePlanSync,
+  groupAvailableCents,
+  subsectionAvailableCents,
+  notChargedNote,
+  NOT_CHARGED_EXPLANATION,
+} from "../../lib/plan-model";
+import type {
+  BillPaymentRef,
+  BudgetItem,
+  BudgetSubsection,
+  BudgetGroup,
+} from "../../lib/plan-model";
 import {
   TOOLTIP_AMBER,
   TooltipBody,
@@ -76,78 +90,8 @@ import {
   tooltipStyleProps,
 } from "../../lib/tooltip-styles";
 
-/** One payment (occurrence) of a bill inside the Plan's current view. */
-export interface BillPaymentRef {
-  /** The payment's real due date as a YYYYMMDD number — the BillNoCharge key. */
-  dueDateKey: number;
-  /** "Nov 20" */
-  label: string;
-  /** The user marked it as not being charged (a free month). */
-  notCharged: boolean;
-  /** Id of the BillNoCharge row when marked — what un-marking deletes. */
-  noChargeId?: string;
-}
-
-export interface BudgetItem {
-  id: string;
-  groupId: string;
-  subsectionId?: string | null;
-  name: string;
-  sortOrder: number;
-  sourceType: string;
-  sourceBillId?: string | null;
-  sourcePersonalName?: string | null;
-  customAmountCents?: number | null;
-  customCycle?: string | null;
-  assignedCents: number;
-  activityCents: number;
-  availableCents: number;
-  /** Cents the plan expects to be assigned by the end of the current pay
-   * week. Any mismatch beyond the $1 tolerance (over OR under) triggers the
-   * out-of-sync badge in BudgetItemRow. Computed by BudgetPage; optional so
-   * callers that don't need the badge don't have to provide it. */
-  expectedAssignedCents?: number;
-  /** Cents the plan expected through the PREVIOUS pay week (one period back
-   * from current). Used to suppress under-fund alerts when the previous
-   * period's target was already met — that shortfall is just "the new pay
-   * week hasn't been assigned yet" (typical on payday morning) rather than
-   * real drift from an Overview change. When previous is 0 (start of month)
-   * or unset, the suppression naturally applies and no warning fires. */
-  expectedAssignedThroughPreviousCents?: number;
-  /** For BILL envelopes: the subset of this month's activity that falls
-   * inside the bill's per-occurrence grace windows (a week before the due
-   * date until the next occurrence's window opens, `getBillPaymentWindow`).
-   * Used in place
-   * of raw `activityCents` when computing
-   * whether the envelope is funded — a payment for the PREVIOUS month's
-   * occurrence that happens to land in this calendar month is excluded.
-   * Undefined for non-BILL envelopes (they fall back to `activityCents`). */
-  activityInBillGraceWindowCents?: number;
-  /** For BILL envelopes: the bill's payments in this view, each with whether
-   * it is marked "not charged". Feeds the row's MoneyOff menu. A marked
-   * payment is already credited inside `activityInBillGraceWindowCents`. */
-  billPayments?: BillPaymentRef[];
-  /** True when today's pay week has started but its paycheck ("Income"
-   * memo) hasn't been recorded yet. Under-funding is then only judged
-   * against the previous pay week's target. See `evaluatePlanSync`. */
-  paydayPending?: boolean;
-}
-
-export interface BudgetSubsection {
-  id: string;
-  groupId: string;
-  name: string;
-  sortOrder: number;
-  items: BudgetItem[];
-}
-
-export interface BudgetGroup {
-  id: string;
-  name: string;
-  sortOrder: number;
-  items: BudgetItem[];
-  subsections: BudgetSubsection[];
-}
+// Re-exported so the files that import these from here keep working.
+export type { BillPaymentRef, BudgetItem, BudgetSubsection, BudgetGroup };
 
 export interface BillRef {
   id: string;
@@ -678,10 +622,7 @@ export const BudgetTable = ({
               ...group.items,
               ...group.subsections.flatMap((s) => s.items),
             ];
-            const totals = allGroupItems.reduce(
-              (acc, it) => ({ available: acc.available + it.availableCents }),
-              { available: 0 },
-            );
+            const totals = { available: groupAvailableCents(group) };
             const open = isOpen(group.id);
             const groupHasContent =
               allGroupItems.length > 0 || group.subsections.length > 0;
@@ -997,10 +938,7 @@ const SubsectionBlock = ({
   };
 
   const itemIds = subsection.items.map((it) => it.id);
-  const subTotal = subsection.items.reduce(
-    (acc, it) => acc + it.availableCents,
-    0,
-  );
+  const subTotal = subsectionAvailableCents(subsection);
 
   return (
     <Box ref={setSortableRef} style={style} sx={{ mt: 0.5 }}>
@@ -1260,35 +1198,9 @@ const BudgetItemRow = ({
   // with the Sync Plan button so the two can never disagree. Payday gating:
   // until this week's paycheck ("Income" memo) is recorded, under-funding is
   // only judged against the PREVIOUS pay week's target.
-  const sync = evaluatePlanSync({
-    sourceType: item.sourceType,
-    expectedFullCents: item.expectedAssignedCents ?? 0,
-    expectedPreviousFullCents: item.expectedAssignedThroughPreviousCents ?? 0,
-    graceActivityCents: item.activityInBillGraceWindowCents,
-    availableCents: item.availableCents,
-    activityCents: item.activityCents,
-    paydayPending: item.paydayPending ?? false,
-  });
-  const expected = sync.targetCents;
-  const fundedCents = sync.fundedCents;
-  const isOverfunded = sync.isOverfunded;
-  const outOfSyncCents = Math.abs(sync.diffCents);
-  const showOutOfSync = sync.isOverfunded || sync.isUnderfunded;
-  // Find the last-started pay week for the tooltip label — matches the
-  // period BudgetPage used when computing `expected` (last period whose
-  // startDay is ≤ today.getDate()). Falls back to a neutral phrase when
-  // no pay week has started yet or periods is empty.
-  // When the comparison is against the previous pay week (payday pending),
-  // label that week instead so the tooltip numbers line up.
-  const currentPayWeekLabel = (() => {
-    const today = new Date();
-    let matchIdx = -1;
-    periods.forEach((p, i) => {
-      if (p.startDay <= today.getDate()) matchIdx = i;
-    });
-    const idx = sync.targetIsPreviousWeek ? matchIdx - 1 : matchIdx;
-    return periods[idx]?.label ?? "this pay week";
-  })();
+  // describePlanSync also picks the pay week the comparison is against (the
+  // previous one while payday is pending) and words the tooltip's sentence.
+  const { showOutOfSync, sentence: outOfSyncSentence } = describePlanSync(item, periods, new Date());
 
   return (
     <Box
@@ -1343,7 +1255,7 @@ const BudgetItemRow = ({
               <>
                 <TooltipTitle color={TOOLTIP_AMBER}>Out of sync with plan</TooltipTitle>
                 <TooltipBody>
-                  Plan expects {formatMoney(expected)} funded by {currentPayWeekLabel} — currently {formatMoney(fundedCents)} funded. {isOverfunded ? `Extra ${formatMoney(outOfSyncCents)} can be moved elsewhere.` : `Short ${formatMoney(outOfSyncCents)}.`}
+                  {outOfSyncSentence}
                 </TooltipBody>
               </>
             }
@@ -1368,10 +1280,10 @@ const BudgetItemRow = ({
                 markedPayments.length > 0 ? (
                   <>
                     <TooltipTitle color={NO_CHARGE_COLOR}>
-                      Not charged · {markedPayments.map((p) => p.label).join(", ")}
+                      {notChargedNote(item)}
                     </TooltipTitle>
                     <TooltipBody>
-                      Marked as a payment you are not being charged for, so the plan is not saving for it. Click to change.
+                      {NOT_CHARGED_EXPLANATION} Click to change.
                     </TooltipBody>
                   </>
                 ) : (

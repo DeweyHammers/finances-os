@@ -57,45 +57,36 @@ import {
   AssignMoneyPopover,
   AssignTargetOption,
 } from "./AssignMoneyPopover";
-import {
-  computeActivity,
-  computeAvailable,
-  evaluatePlanSync,
-  creditBillOccurrenceCents,
-  getBillPaymentWindow,
-  hasPaycheckForPeriod,
-  computeReadyToAssign,
-  computeExpectedAssignedThroughPeriod,
-  monthStart,
-  resolveAutoAssignAmountForPeriod,
-} from "../../lib/budget-utils";
+import { computeReadyToAssign, resolveAutoAssignAmountForPeriod } from "../../lib/budget-utils";
 import { resolveItemDisplay } from "../../lib/budget-display";
 import { usePaymentCycle } from "../../lib/usePaymentCycle";
 // Shared "$D,DDD.CC" formatter — toasts/tooltips below used to inline
 // toLocaleString({ style: "currency" }), which renders identically in en-US.
 import { formatMoney } from "../../lib/cents";
+import { getPayPeriodsForMonth, PayPeriod } from "../../lib/pay-period-utils";
+// The Plan's calculations live in lib/plan-model.ts (moved out of this file
+// unchanged, Dec 2026) so the phone app's Plan screen runs the very same
+// code. This page fetches, calls them from its memos, draws and writes —
+// change a rule THERE, never by computing here again.
 import {
-  getPayPeriodsForMonth,
-  clampDayToMonth,
-  computeSplitPersonalAllocations,
-  getBillAllocationCentsForPeriod,
-  getBillAllocationsForBill,
-  getBillOccurrencesInView,
-  getBillPeriodKey,
-  billAmountInView,
-  monthKeyOf,
-  computeIncomePerPeriodCents,
-  withLegacyIncomeFallback,
-  BillSplitRecord,
-  PayPeriod,
-} from "../../lib/pay-period-utils";
+  planMonthOf,
+  clampBillsToView,
+  planDisplayBills,
+  findPlanAssignment,
+  buildPlanGroups,
+  computeAutoAssignInputs,
+  currentPayWeekIndex,
+  isPaydayPending,
+  billPaymentWindowsPerBill,
+  noChargeIdsByKey,
+  enrichPlanGroups,
+  flattenPlanItems,
+  computePlanSyncTotals,
+} from "../../lib/plan-model";
 
 // UTC-anchored first-of-month — canonical key for BudgetMonth records so
 // timezone shifts never bump an assignment into the "next" month.
-const startOfThisMonth = () => {
-  const d = new Date();
-  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), 1));
-};
+const startOfThisMonth = () => planMonthOf(new Date());
 
 export const BudgetPage = () => {
   const month = useMemo(() => startOfThisMonth(), []);
@@ -236,172 +227,50 @@ export const BudgetPage = () => {
   // "<billId>:<dueDateKey>" → the BillNoCharge row's id, for every payment
   // marked as not charged. The id is what un-marking deletes.
   const noChargeRows = noChargesQuery.data?.data as any[] | undefined;
-  const noChargeIdByKey = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const r of noChargeRows ?? []) map.set(`${r.billId}:${Number(r.dueDateKey)}`, String(r.id));
-    return map;
-  }, [noChargeRows]);
+  const noChargeIdByKey = useMemo(() => noChargeIdsByKey(noChargeRows), [noChargeRows]);
   const settings = (settingsQuery.data?.data as any) || {};
 
   const viewYear = month.getUTCFullYear();
   const viewMonth = month.getUTCMonth();
-  // Clamp dueDate to the actual last day of the current month. A bill dated
-  // the 31st in a 30-day month becomes the 30th here — prevents "phantom
-  // Oct 1" firings that would come from raw day-31 arithmetic.
-  const clampedBills = bills.map((b: any) => ({
-    ...b,
-    dueDate: clampDayToMonth(Number(b.dueDate), viewYear, viewMonth),
-  }));
+  // Due dates clamped to this month's last day (the 31st → the 30th).
+  const clampedBills = clampBillsToView(bills, viewYear, viewMonth);
 
   // The same bills for LABELS only ("Car loan ($50.00 - 5th)"): each at what
-  // the payment this view is still saving for costs (billAmountInView), so an
-  // envelope collecting for a payment with a temporary amount does not show
-  // the regular one beside a smaller target. That payment can be NEXT month's:
-  // a bill due the 1st is saved for in the previous month's last pay week.
-  // Never used for the math — that needs the regular amount plus the override
-  // rows (a view can hold two payments that cost different amounts).
-  const displayBills = clampedBills.map((b: any) => ({
-    ...b,
-    amount: billAmountInView(
-      String(b.id),
-      Number(b.dueDate),
-      Number(b.amount),
-      periods,
-      viewYear,
-      viewMonth,
-      billOverrides,
-      new Date(),
-    ),
-  }));
+  // the payment this view is still saving for costs — see planDisplayBills.
+  // Never used for the math.
+  const displayBills = planDisplayBills(clampedBills, periods, viewYear, viewMonth, billOverrides, new Date());
 
   const monthIso = month.toISOString();
 
-  const getAssignment = (itemId: string, m: Date) => {
-    const key = m.toISOString();
-    return allMonths.find(
-      (a) => a.categoryItemId === itemId && a.month === key,
-    );
-  };
-
-  // Cumulative Available = sum of (assigned - activity) from the item's
-  // earliest recorded month through `target`. YNAB semantics: unspent money
-  // rolls forward month over month rather than resetting each month. We
-  // walk month-by-month rather than aggregating in SQL because activity is
-  // computed from the flat transaction list per month.
-  const computeAvailableChain = (itemId: string, target: Date): number => {
-    let cumulative = 0;
-    const earliest = (() => {
-      const dates = allMonths
-        .filter((m) => m.categoryItemId === itemId)
-        .map((m) => new Date(m.month));
-      if (dates.length === 0) return target;
-      const min = dates.reduce((a, b) => (a < b ? a : b));
-      return min < target ? min : target;
-    })();
-    let cursor = monthStart(earliest);
-    while (cursor.getTime() <= target.getTime()) {
-      const a =
-        allMonths.find(
-          (m) =>
-            m.categoryItemId === itemId &&
-            new Date(m.month).getTime() === cursor.getTime(),
-        )?.assignedCents || 0;
-      const act = computeActivity(allTxns, itemId, cursor);
-      cumulative = computeAvailable({
-        priorAvailable: cumulative,
-        assignedCents: a,
-        activityCents: act,
-      });
-      cursor = new Date(
-        Date.UTC(
-          cursor.getUTCFullYear(),
-          cursor.getUTCMonth() + 1,
-          1,
-        ),
-      );
-    }
-    return cumulative;
-  };
+  const getAssignment = (itemId: string, m: Date) => findPlanAssignment(allMonths, itemId, m);
 
   // ── Group hierarchy assembly ──
-  // Convert flat rows from Refine into the shape BudgetTable expects: groups
-  // with direct items and subsections, each item enriched with assigned /
-  // activity / available cents plus a display name resolved from its source.
-  const groups: BudgetGroup[] = useMemo(() => {
-    const toItem = (i: any): BudgetItem => {
-      const assigned = getAssignment(i.id, month)?.assignedCents || 0;
-      const activity = computeActivity(allTxns, i.id, month);
-      const available = computeAvailableChain(i.id, month);
-      const { liveName } = resolveItemDisplay(
-        {
-          name: i.name,
-          sourceType: i.sourceType,
-          sourceBillId: i.sourceBillId,
-          sourcePersonalName: i.sourcePersonalName,
-          customCycle: i.customCycle,
-        },
+  // Flat rows → the shape BudgetTable expects: groups with direct items and
+  // subsections, each item with assigned / activity / available cents (the
+  // cumulative, rolled-forward Available) and its source's live name.
+  const groups: BudgetGroup[] = useMemo(
+    () =>
+      buildPlanGroups({
+        allGroups,
+        allItems,
+        allSubsections,
+        allMonths,
+        allTxns,
         bills,
         personals,
-      );
-      return {
-        id: i.id,
-        groupId: i.groupId,
-        subsectionId: i.subsectionId ?? null,
-        name: liveName,
-        sortOrder: i.sortOrder,
-        sourceType: i.sourceType,
-        sourceBillId: i.sourceBillId,
-        sourcePersonalName: i.sourcePersonalName,
-        customAmountCents: i.customAmountCents,
-        customCycle: i.customCycle,
-        assignedCents: assigned,
-        activityCents: activity,
-        availableCents: available,
-      };
-    };
-
-    return allGroups
-      .map((g): BudgetGroup => {
-        const groupItems = allItems
-          .filter((i) => i.groupId === g.id)
-          .sort((a, b) => a.sortOrder - b.sortOrder);
-
-        const directItems = groupItems
-          .filter((i) => !i.subsectionId)
-          .map(toItem);
-
-        const subsections: BudgetSubsection[] = allSubsections
-          .filter((s) => s.groupId === g.id)
-          .sort((a, b) => a.sortOrder - b.sortOrder)
-          .map((s) => ({
-            id: s.id,
-            groupId: s.groupId,
-            name: s.name,
-            sortOrder: s.sortOrder,
-            items: groupItems
-              .filter((i) => i.subsectionId === s.id)
-              .map(toItem),
-          }));
-
-        return {
-          id: g.id,
-          name: g.name,
-          sortOrder: g.sortOrder,
-          items: directItems,
-          subsections,
-        };
-      })
-      .sort((a, b) => a.sortOrder - b.sortOrder);
-  }, [
-    allGroups,
-    allItems,
-    allSubsections,
-    allMonths,
-    allTxns,
-    bills,
-    personals,
-    monthIso,
-  ]);
+        month,
+      }),
+    [
+      allGroups,
+      allItems,
+      allSubsections,
+      allMonths,
+      allTxns,
+      bills,
+      personals,
+      monthIso,
+    ],
+  );
 
   // ── Auto-assign inputs (shared) ──
   // Consolidated in one memo so both the underfunded-badge computation and
@@ -409,141 +278,45 @@ export const BudgetPage = () => {
   // per-period split-personal slice arrays. Duplicating this logic in two
   // places would drift silently — anything that changes the auto-assign
   // resolution must change the badge threshold too.
-  const autoAssignInputs = useMemo(() => {
-    const billRefs = clampedBills.map((b: any) => ({
-      id: b.id,
-      amount: Number(b.amount),
-      dueDate: Number(b.dueDate),
-    }));
-    const personalRefs = personals.map((p: any) => ({
-      name: p.name,
-      amount: Number(p.amount),
-      dueDate:
-        p.dueDate != null
-          ? clampDayToMonth(Number(p.dueDate), viewYear, viewMonth)
-          : undefined,
-      weekOfMonth: p.weekOfMonth ?? null,
-      repeatWeekly: Boolean(p.repeatWeekly),
-      splitAcrossWeeks: Boolean(p.splitAcrossWeeks),
-    }));
-    const mk = monthKeyOf(viewYear, viewMonth);
-    const splits: BillSplitRecord[] = splitRowsRaw.map((r: any) => ({
-      billId: String(r.billId),
-      monthKey: String(r.monthKey),
-      weekIndex: Number(r.weekIndex),
-      amountCents: Number(r.amountCents),
-      occurrenceCoord: Number(r.occurrenceCoord ?? 0),
-    }));
-
-    // Income landing in each pay week (shared helper in pay-period-utils).
-    // With no Income rows yet, fall back to the legacy AppSettings cadence so
-    // first-run users still get numbers. Sources without their own cadence
-    // inherit payDay from usePaymentCycle and the cycle from the primary
-    // income, then AppSettings.
-    const primaryIncome = incomes.find((i: any) => i.isPrimary);
-    const incomePerPeriodCents = computeIncomePerPeriodCents(
-      withLegacyIncomeFallback(incomes, settings),
+  const autoAssignInputs = useMemo(
+    () =>
+      computeAutoAssignInputs({
+        clampedBills,
+        personals,
+        splitRowsRaw,
+        periods,
+        incomes,
+        incomeOverrides,
+        billOverrides,
+        settings,
+        viewYear,
+        viewMonth,
+        payDay,
+      }),
+    [
+      clampedBills,
+      personals,
+      splitRowsRaw,
       periods,
+      incomes,
+      incomeOverrides,
+      billOverrides,
+      settings,
       viewYear,
       viewMonth,
-      {
-        payDay,
-        paymentCycle: primaryIncome?.paymentCycle ?? settings.paymentCycle,
-      },
-      incomeOverrides,
-    );
-    const fixedPersonalPerPeriodCents = periods.map((p) =>
-      personalRefs
-        .filter((pb) => {
-          if (pb.splitAcrossWeeks) return false;
-          if (pb.repeatWeekly) return true;
-          const key =
-            pb.weekOfMonth != null
-              ? `P${pb.weekOfMonth}`
-              : getBillPeriodKey(Number(pb.dueDate ?? 1), periods);
-          return key === p.key;
-        })
-        .reduce(
-          (acc, pb) => acc + Math.round((Number(pb.amount) || 0) * 100),
-          0,
-        ),
-    );
-    const billsPerPeriodCents = periods.map((p) =>
-      billRefs.reduce(
-        (acc, b) =>
-          acc +
-          getBillAllocationCentsForPeriod(
-            b.id,
-            Number(b.dueDate),
-            Number(b.amount),
-            periods,
-            mk,
-            splits,
-            p.key,
-            billOverrides,
-          ),
-        0,
-      ),
-    );
-    const targetSurplusCents = Number(settings?.wifeWeeklyTargetCents ?? 30000);
-    const splitPersonalRefs = personalRefs.filter((pb) => pb.splitAcrossWeeks);
-    const splitAlloc = computeSplitPersonalAllocations({
-      periods,
-      incomePerPeriodCents,
-      fixedPersonalPerPeriodCents,
-      billsPerPeriodCents,
-      targetSurplusCents,
-      splits: splitPersonalRefs.map((pb) => ({
-        id: pb.name,
-        amount: Number(pb.amount) || 0,
-      })),
-    });
-    // Full per-period slice arrays keyed by personal name — the badge helper
-    // needs to see slices through each period as it walks 0..currentIdx.
-    const splitAllocationsByPersonalNameThroughPeriod: Record<string, number[]> = {};
-    splitPersonalRefs.forEach((pb) => {
-      splitAllocationsByPersonalNameThroughPeriod[pb.name] =
-        splitAlloc.perSplitPerPeriod.get(pb.name) ?? [];
-    });
-    return {
-      billRefs,
-      personalRefs,
-      splits,
-      monthKey: mk,
-      splitAllocationsByPersonalNameThroughPeriod,
-      billOverrides,
-    };
-  }, [
-    clampedBills,
-    personals,
-    splitRowsRaw,
-    periods,
-    incomes,
-    incomeOverrides,
-    billOverrides,
-    settings,
-    viewYear,
-    viewMonth,
-    payDay,
-  ]);
+      payDay,
+    ],
+  );
 
   // ── Current pay-week index ──
   // The last period whose startDay is on or before today's day-of-month. -1
   // when today is before the month's first payday (no pay week has started
   // yet, so no envelope should be flagged as underfunded). Because the Plan
   // is pinned to startOfThisMonth, "today" and "the view's month" match.
-  const currentPayWeekIdx = useMemo(() => {
-    const today = new Date();
-    const isSameMonth =
-      today.getFullYear() === viewYear && today.getMonth() === viewMonth;
-    if (!isSameMonth) return periods.length - 1;
-    const dom = today.getDate();
-    let idx = -1;
-    periods.forEach((p, i) => {
-      if (p.startDay <= dom) idx = i;
-    });
-    return idx;
-  }, [periods, viewYear, viewMonth]);
+  const currentPayWeekIdx = useMemo(
+    () => currentPayWeekIndex(periods, viewYear, viewMonth, new Date()),
+    [periods, viewYear, viewMonth],
+  );
 
   // ── Payday pending ──
   // True when today is inside the current pay week but that week's paycheck
@@ -552,76 +325,20 @@ export const BudgetPage = () => {
   // EARLIER pay weeks should have funded — this week's slices can't be
   // funded before the money arrives, so warning about them on payday
   // morning is just noise. See `evaluatePlanSync`.
-  const paydayPending = useMemo(() => {
-    if (currentPayWeekIdx < 0) return false;
-    const today = new Date();
-    const isSameMonth =
-      today.getFullYear() === viewYear && today.getMonth() === viewMonth;
-    if (!isSameMonth) return false;
-    const pad = (n: number) => String(n).padStart(2, "0");
-    const periodStartISO = `${viewYear}-${pad(viewMonth + 1)}-${pad(periods[currentPayWeekIdx].startDay)}`;
-    const todayISO = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
-    return !hasPaycheckForPeriod({ transactions: allTxns, periodStartISO, todayISO });
-  }, [currentPayWeekIdx, periods, viewYear, viewMonth, allTxns]);
+  const paydayPending = useMemo(
+    () => isPaydayPending({ currentPayWeekIdx, periods, viewYear, viewMonth, allTxns, today: new Date() }),
+    [currentPayWeekIdx, periods, viewYear, viewMonth, allTxns],
+  );
 
   // ── Bill payment grace windows ──
-  // For each bill, enumerate its occurrences in this view and compute a real-
-  // calendar window per occurrence: from a week BEFORE the due date
-  // (BILL_EARLY_PAYMENT_DAYS) until the next occurrence's window opens
-  // (getBillPaymentWindow in lib/budget-utils.ts). A transaction dated
-  // inside any of these windows is considered payment for that occurrence.
-  // The window exists because charges rarely post on the due date itself — a
-  // Sep 1 charge for a bill due Aug 31 should still be attributed to Aug's
-  // envelope, not September's. It ran only 5 days until Nov 13 2026, when a
-  // vendor's glitch charged a bill due the 6th on the 13th and the envelope
-  // showed "Out of sync with plan"; a late payment now counts for its
-  // occurrence until the next one takes over. And it opened ON the due date
-  // until Nov 25 2026, when a bill due the 26th (Thanksgiving) was charged on
-  // the 24th: the payment counted for October's occurrence, so Auto-assign
-  // funded November's a second time and the envelope then read out of sync.
-  //
-  // Windows are per-occurrence (a bill firing twice in a view gets two
-  // separate windows), so multi-occurrence bills (e.g. one due the 1st in the Sept view)
-  // (Sep 1 + Oct 1) attribute payments to the right occurrence.
-  // Windows are stored as YYYY-MM-DD string ranges (inclusive) so grace-window
-  // membership is a pure calendar-date comparison against the DATE PART of the
-  // txn's ISO. Using local-time Date objects here + parsing txn.date with
-  // `new Date(...)` mixed timezones and mis-classified txns dated on the due
-  // date itself (e.g. txn "2026-09-04T01:57Z" is midnight-plus in UTC, so it
-  // was Sep 3 late night in PDT — comparison against local-midnight Sep 4
-  // start excluded it and the underfunded badge would fire even though the
-  // envelope was fully funded and paid).
-  // Each window also carries its occurrence `coord` so the enrich pass can
-  // look up that occurrence's planned (split) amount, `dueDate` — the real
-  // due date, which is NOT the window's start any more — and `dueDateKey`,
-  // the same date as a YYYYMMDD number, the key a "not charged" mark
-  // (BillNoCharge) is saved under.
-  type BillPaymentWindow = { start: string; end: string; dueDate: string; coord: number; dueDateKey: number };
-  const graceWindowsPerBill: Record<string, BillPaymentWindow[]> = useMemo(() => {
-    const result: Record<string, BillPaymentWindow[]> = {};
-    for (const bill of clampedBills) {
-      const occurrences = getBillOccurrencesInView(Number(bill.dueDate), periods);
-      // The bill's own due day, before it was clamped to this view's month:
-      // the window's end depends on when the bill is due NEXT month (a bill
-      // due the 31st fires Sep 30 here but Oct 31 next).
-      const ownDueDay = Number(
-        bills.find((b: any) => b.id === bill.id)?.dueDate ?? bill.dueDate,
-      );
-      result[bill.id] = occurrences.map((o) => ({
-        // start = a week before the real due date, end = the day before the
-        // next occurrence's window opens, dueDate = the real due date and
-        // dueDateKey = that date as a number ("2026-11-20" → 20261120).
-        ...getBillPaymentWindow({
-          billDueDay: ownDueDay,
-          occurrenceCoord: o.coord,
-          viewYear,
-          viewMonth,
-        }),
-        coord: o.coord,
-      }));
-    }
-    return result;
-  }, [bills, clampedBills, periods, viewYear, viewMonth]);
+  // Per bill, one real-calendar window per occurrence in this view: from a
+  // week before the due date until the next occurrence's window opens. A
+  // transaction dated inside a window pays that occurrence. The rule and its
+  // history are on billPaymentWindowsPerBill / getBillPaymentWindow.
+  const graceWindowsPerBill = useMemo(
+    () => billPaymentWindowsPerBill({ bills, clampedBills, periods, viewYear, viewMonth }),
+    [bills, clampedBills, periods, viewYear, viewMonth],
+  );
 
   // ── Enrich items with expectedAssignedCents + activityInBillGraceWindowCents ──
   // Second pass over the group tree: for every item, compute (a) the plan's
@@ -631,168 +348,27 @@ export const BudgetPage = () => {
   // warning icon when funded (available + grace-window activity) lags
   // expected. Done as a separate pass so `groups` (heavier deps) doesn't
   // have to re-run when only period math changes.
-  const groupsWithExpected: BudgetGroup[] = useMemo(() => {
-    const enrich = (it: BudgetItem): BudgetItem => {
-      // For BILL envelopes, sum only the txns landing in a grace window —
-      // this excludes spillover payments for the PREVIOUS month's occurrence
-      // that happen to land in this calendar month (e.g. Aug 1 payment of a
-      // bill due Jul 31 should not count as Aug's envelope activity).
-      //
-      // Paid occurrence = settled: once a window has ANY net outflow, that
-      // occurrence is credited with its full PLANNED amount (the sum of its
-      // BillSplit rows, or bill.amount when unsplit) regardless of what was
-      // actually charged. This handles both directions of estimate drift:
-      //   - Overpay (charged $96.66 vs a $96 plan) → credited $96, so
-      //     the overpayment doesn't silently eat into another firing's
-      //     "still-to-save" target (e.g. the Oct 5 forward-extension).
-      //   - Underpay (a bill planned $80.50, charged $79.60) → credited
-      //     $80.50, so the $0.90 difference doesn't show as a phantom
-      //     "under-funded" warning. The plan split lives in a locked past
-      //     week, so updating the bill amount + re-optimizing can't fix it.
-      //     Leftover change in the envelope then flags as OVER-funded, which
-      //     is the correct nudge to move it elsewhere.
-      // The Sync-Plan target reflects the Overview plan verbatim; real
-      // over/under charges are a checking-account matter, not envelope-level
-      // bookkeeping.
-      //
-      // Not charged = settled too (Nov 12 2026): a payment the user marked as
-      // not being charged — a free month — is credited with its planned
-      // amount exactly like a paid one, so the badge, Sync Plan and
-      // Auto-assign all stop expecting money for it. The rule itself is
-      // creditBillOccurrenceCents (lib/budget-utils.ts).
-      let activityInBillGraceWindowCents: number | undefined = undefined;
-      // This view's payments of the bill, for the row's "Not charged" menu.
-      let billPayments: BudgetItem["billPayments"] = undefined;
-      if (it.sourceType === "BILL" && it.sourceBillId) {
-        const windows = graceWindowsPerBill[it.sourceBillId] ?? [];
-        const bill = clampedBills.find((b: any) => b.id === it.sourceBillId);
-        // Planned cents per occurrence coord, straight from the same
-        // allocation helper the expected-through-period math uses.
-        const plannedCentsByCoord = new Map<number, number>();
-        if (bill) {
-          for (const a of getBillAllocationsForBill(
-            bill.id,
-            Number(bill.dueDate),
-            Number(bill.amount),
-            periods,
-            autoAssignInputs.monthKey,
-            autoAssignInputs.splits,
-            // A payment with a temporary amount is planned — and so credited
-            // when paid — at that amount.
-            autoAssignInputs.billOverrides,
-          )) {
-            // A first-week occurrence's plan includes what the previous
-            // month pre-saved for it (same envelope), so a paid firing is
-            // credited with the whole bill, not just this month's slice.
-            // Pre-save rows for NEXT month's firing have coords past this
-            // view's last period and never match a grace window here.
-            plannedCentsByCoord.set(
-              a.occurrenceCoord,
-              (plannedCentsByCoord.get(a.occurrenceCoord) ?? 0) + a.amountCents + a.priorViewSavedCents,
-            );
-          }
-        }
-        const itemTxns = allTxns.filter((t: any) => t.categoryItemId === it.id);
-        const toDateStr = (t: any): string =>
-          // Compare on the ISO date part (YYYY-MM-DD) — the calendar date
-          // the user picked in the txn form. Parsing to a Date and comparing
-          // against local-midnight bounds silently drops txns whose UTC time
-          // straddles local midnight (see graceWindowsPerBill comment).
-          typeof t.date === "string"
-            ? t.date.slice(0, 10)
-            : new Date(t.date).toISOString().slice(0, 10);
-        activityInBillGraceWindowCents = windows.reduce((sum, w) => {
-          const rawWindowActivity = itemTxns
-            .filter((t: any) => {
-              const dateStr = toDateStr(t);
-              return dateStr >= w.start && dateStr <= w.end;
-            })
-            .reduce(
-              (s: number, t: any) => s + (t.outflowCents || 0) - (t.inflowCents || 0),
-              0,
-            );
-          // Only real payments (positive net outflow) and payments marked
-          // "not charged" snap to the plan. Zero (unpaid) and negative net
-          // (refunds > payments) pass through.
-          return (
-            sum +
-            creditBillOccurrenceCents({
-              windowActivityCents: rawWindowActivity,
-              plannedCents: plannedCentsByCoord.get(w.coord),
-              notCharged: noChargeIdByKey.has(`${it.sourceBillId}:${w.dueDateKey}`),
-            })
-          );
-        }, 0);
-        billPayments = windows.map((w) => {
-          // The DUE date, not the window's start (which is a week earlier).
-          const [y, m, d] = w.dueDate.split("-").map(Number);
-          const noChargeId = noChargeIdByKey.get(`${it.sourceBillId}:${w.dueDateKey}`);
-          return {
-            dueDateKey: w.dueDateKey,
-            // "Nov 20" — with the month, since a view can hold next month's firing too.
-            label: `${new Date(y, m - 1, d).toLocaleString("default", { month: "short" })} ${d}`,
-            notCharged: noChargeId !== undefined,
-            noChargeId,
-          };
-        });
-      }
-      // Compute expected cumulative through BOTH the current and previous
-      // pay weeks. The previous-period value is what powers the payday-
-      // suppression heuristic in BudgetItemRow / syncPlan: if the previous
-      // week's target is already met, an under-fund shortfall against the
-      // current week is treated as "haven't done today's payday budgeting
-      // yet" rather than real drift, and the warning is silenced.
-      const commonInputs = {
-        item: {
-          id: it.id,
-          sourceType: it.sourceType as "BILL" | "PERSONAL_NAME" | "CUSTOM",
-          sourceBillId: it.sourceBillId,
-          sourcePersonalName: it.sourcePersonalName,
-          customAmountCents: it.customAmountCents,
-          customCycle: it.customCycle,
-        },
+  // The rules (paid occurrence = settled, not charged = settled, the payday
+  // gating inputs) are documented on enrichPlanGroups.
+  const groupsWithExpected: BudgetGroup[] = useMemo(
+    () =>
+      enrichPlanGroups({
+        groups,
+        autoAssignInputs,
+        currentPayWeekIdx,
         periods,
-        bills: autoAssignInputs.billRefs,
-        personals: autoAssignInputs.personalRefs,
-        splits: autoAssignInputs.splits,
-        monthKey: autoAssignInputs.monthKey,
-        splitAllocationsByPersonalNameThroughPeriod:
-          autoAssignInputs.splitAllocationsByPersonalNameThroughPeriod,
-        billOverrides: autoAssignInputs.billOverrides,
-      };
-      return {
-        ...it,
-        expectedAssignedCents: computeExpectedAssignedThroughPeriod({
-          ...commonInputs,
-          throughPeriodIdx: currentPayWeekIdx,
-        }),
-        expectedAssignedThroughPreviousCents:
-          computeExpectedAssignedThroughPeriod({
-            ...commonInputs,
-            // At currentPayWeekIdx = 0 (start of month, no previous period
-            // in view), the helper returns 0 for negative indices — which
-            // makes previousMet naturally true and correctly suppresses
-            // stale warnings for the first pay week too.
-            throughPeriodIdx: currentPayWeekIdx - 1,
-          }),
-        activityInBillGraceWindowCents,
-        billPayments,
+        graceWindowsPerBill,
+        allTxns,
+        clampedBills,
         paydayPending,
-      };
-    };
-    return groups.map((g) => ({
-      ...g,
-      items: g.items.map(enrich),
-      subsections: g.subsections.map((s) => ({ ...s, items: s.items.map(enrich) })),
-    }));
-  }, [groups, autoAssignInputs, currentPayWeekIdx, periods, graceWindowsPerBill, allTxns, clampedBills, paydayPending, noChargeIdByKey]);
+        noChargeIdByKey,
+      }),
+    [groups, autoAssignInputs, currentPayWeekIdx, periods, graceWindowsPerBill, allTxns, clampedBills, paydayPending, noChargeIdByKey],
+  );
 
   // Flatten every item (direct + subsectioned) for lookups by id — used by
   // handleMoveMoney, handleManualAssign, and handleAutoAssign.
-  const allFlatItems = groupsWithExpected.flatMap((g) => [
-    ...g.items,
-    ...g.subsections.flatMap((s) => s.items),
-  ]);
+  const allFlatItems = flattenPlanItems(groupsWithExpected);
 
   const readyToAssign = useMemo(
     () =>
@@ -1081,48 +657,10 @@ export const BudgetPage = () => {
   //
   // Zero tolerance — envelope funding is integer cents throughout, so any
   // non-zero diff is real drift. Overview plan is the source of truth.
-  const syncPlan = useMemo(() => {
-    const perItem: Array<{ itemId: string; deltaCents: number }> = [];
-    let overTotalCents = 0;
-    let underTotalCents = 0;
-    allFlatItems.forEach((it) => {
-      // Shared with BudgetItemRow's badge — see evaluatePlanSync. The button
-      // only picks up over-funding and real drift (short of EARLIER pay
-      // weeks' targets). Shortfalls that exist only because this week's
-      // slice hasn't been assigned yet are Auto-assign's job, so they never
-      // surface the Sync Plan button.
-      const r = evaluatePlanSync({
-        sourceType: it.sourceType,
-        expectedFullCents: it.expectedAssignedCents ?? 0,
-        expectedPreviousFullCents: it.expectedAssignedThroughPreviousCents ?? 0,
-        graceActivityCents: it.activityInBillGraceWindowCents,
-        availableCents: it.availableCents,
-        activityCents: it.activityCents,
-        paydayPending: it.paydayPending ?? false,
-      });
-      if (!r.needsSync || r.syncDeltaCents === 0) return;
-      // delta = how much to ADD to assignedCents.
-      // negative → over-funded → pull back to RTA
-      // positive → drift → fill from RTA
-      perItem.push({ itemId: it.id, deltaCents: r.syncDeltaCents });
-      if (r.syncDeltaCents < 0) overTotalCents += -r.syncDeltaCents;
-      else underTotalCents += r.syncDeltaCents;
-    });
-    const canSync = readyToAssign + overTotalCents >= underTotalCents;
-    // Shortfall shown in the disabled-button tooltip — never negative.
-    const shortfallCents = Math.max(
-      0,
-      underTotalCents - overTotalCents - readyToAssign,
-    );
-    return {
-      perItem,
-      overTotalCents,
-      underTotalCents,
-      canSync,
-      shortfallCents,
-      hasWork: perItem.length > 0,
-    };
-  }, [allFlatItems, readyToAssign]);
+  const syncPlan = useMemo(
+    () => computePlanSyncTotals(allFlatItems, readyToAssign),
+    [allFlatItems, readyToAssign],
+  );
 
   // Apply every sync delta in one batch. Fire-and-forget mutations — Refine
   // + Prisma handle them independently, and the derived RTA re-computes once

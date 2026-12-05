@@ -20,7 +20,8 @@ import {
 import { useList } from "./queries";
 import type { AccountRow, PayeeRow, TransactionRow } from "./transaction-form";
 
-const BY_SORT_ORDER = { _sort: "sortOrder", _order: "asc" } as const;
+/** The Plan's own order. Exported so every screen asks with the SAME query object shape (one cached list). */
+export const BY_SORT_ORDER = { _sort: "sortOrder", _order: "asc" } as const;
 const NEWEST_FIRST = { _sort: "date", _order: "desc" } as const;
 
 export const useAccounts = () => useList<AccountRow & Record<string, unknown>>("Account", BY_SORT_ORDER);
