@@ -191,8 +191,9 @@ padding, and the saved values surviving an app restart.
 **Piece 4 status (2026-12-05, branch `phone-cash`, version 0.12.0):** the Cash
 tab and the transaction form are built and checked in the browser against the
 mock; the trial APK (`phone/apk/Finances-OS-phone-0.12.0.apk`, versionCode
-12000) is waiting for the user's phone check, and nothing is committed until
-then. The desktop half (sync on quit) merged first as PR 43 (0.11.0).
+12000) went to the user's phone, one finding was fixed as 0.12.1 (below), and
+the piece merged as PR 44. The desktop half (sync on quit) merged first as
+PR 43 (0.11.0).
 
 - **Screens.** `screens/cash/AccountsScreen.tsx` (open accounts with their
   balances and a total; a closed account is hidden) → `LedgerScreen.tsx`
@@ -261,6 +262,74 @@ then. The desktop half (sync on quit) merged first as PR 43 (0.11.0).
   covering Save. The desktop needs 0.11.0+ installed (`npm run deploy:prod`)
   for sync on quit — without it a phone write made while the PC holds
   unpushed changes is still the conflict the dialog explains.
+
+**Piece 5 status (2026-12-05, branch `phone-overview`, version 0.13.0):** the
+Overview tab is built and checked in the browser against the mock; the trial
+APK (`phone/apk/Finances-OS-phone-0.13.0.apk`, versionCode 13000) was
+installed on the user's phone and confirmed the same day ("Looks right").
+
+- **One copy of the arithmetic.** The desktop Overview's calculations sat
+  inside its components. They moved out UNCHANGED into
+  `renderer/lib/overview-model.ts` (`computeCashFlow`, `resolvePeriodBills`,
+  `describeAllocatedBill` — a bill card's "Due 5th" / "Split · Oct 4th" /
+  "Saved $74.60" / "Usually $65.00" lines and the split badge's sentence —
+  `computePersonalWeeks`, the three summary totals,
+  `effectiveOverviewSettings`); `CashFlowOverview`, `BillsOverview`,
+  `PersonalOverview` and `OverviewPage` call them and only draw. No desktop
+  behaviour changed: the local lock-in snapshots of the Overview did not
+  move. It reaches the installed app with the next `deploy:prod`.
+- **The phone's plumbing**, `phone/src/data/overview.ts`: `useOverview(picked,
+  today)` reads Bill, BillOverride, Personal, YearlyCost, AppSettings, Income
+  and IncomeOverride whole, and the BillSplit rows of only TWO months — the
+  viewed one and the one before (which may have saved ahead for this month's
+  first pay week); the desktop loads all 36 planned months. `buildOverview`
+  hands them to the shared functions and regroups the answers by pay week.
+  Nine separate list reads, no batch (the one stall seen in the spike was
+  after a batch of reads).
+- **It opens on the month of today's pay week, not the calendar month**
+  (`monthOfCurrentPayWeek`). A pay week belongs to its payday's month, so on
+  the first days of a month, before that month's first payday, today's week
+  is the LAST one of the previous month's view. The desktop opens on the
+  calendar month and then shows no "NOW" week; the phone's promise is "the
+  current pay week first". The picker's line under the month says "Current
+  month", "Current pay week" (that case) or "Tap for today".
+- **Screen**, `screens/overview/OverviewScreen.tsx` + `WeekCard.tsx`: month
+  picker (‹ November 2026 ›, a tap on the name goes back to today); the three
+  summary numbers in one row with "Surplus this month" under them; "THIS PAY
+  WEEK" = the current week, open; "OTHER PAY WEEKS" in calendar order, each
+  one line (dates, "Income $780 · Expenses $405" in whole dollars as on the
+  desktop's cards, the surplus), a tap opens one. Open, a week lists its
+  paychecks (amber "32 hrs" / "Custom" for a per-week override, also beside
+  the dates), expenses by kind, the bill rows with the desktop's lines
+  (skipped and not-charged ones dimmed) and the personal rows. A tap on a
+  SPLIT bill shows the sentence the desktop keeps in the split badge's
+  tooltip. No Optimize, no stale alert, no surplus-target editor. No primary
+  income → a message pointing to the desktop's Income page.
+- **Parity, pay week by pay week** (`data/overview.parity.test.tsx`, 22
+  tests): the desktop's three sections are RENDERED with every BillSplit row
+  and read back as text; for each pay week of Oct, Nov and Dec 2026 that
+  text must be exactly what the phone's model says (income, expenses,
+  surplus; every bill card word for word; every personal card). The fixture
+  (`data/overview.fixture.ts`, a made-up household) has an IncomeOverride and
+  a BillOverride case, a split, a slice saved ahead, a skipped bill, a
+  temporary $0, a second income and a week with a negative surplus. Breaking
+  the plumbing on purpose (dropping `occurrenceCoord`, not passing the
+  override rows) fails it. `screens/overview/OverviewScreen.test.tsx` (17)
+  then pins that the screen prints that model and behaves as described.
+  665 tests in the whole suite.
+- **Browser check at 412×915, 360×640** on `phone-dev-mock` with
+  `npx tsx scripts/phone-fill-mock.ts --cash --overview` (`--overview` swaps
+  the tour's bills and incomes for the fixture household, so every case is
+  on screen on the real clock): December (current, pay week 1 open, a split
+  with last month's savings, a "Custom" paycheck, a temporary amount, a red
+  shortfall week), November (the 32-hour week, skipped, not charged, three
+  split slices), January; no sideways scroll, no console errors. First look
+  found the closed line wrapping ("… · 32 / hrs"): it now shows whole
+  dollars and the hours label sits beside the dates.
+- **For the phone check:** the numbers of this pay week against the desktop's
+  Overview (income, expenses, surplus, each bill); another month through the
+  arrows and back with a tap on the month's name; open and close a week; a
+  split bill's explanation; the "+" not hiding the last row once scrolled.
 
 ## Spike results (step 1)
 
@@ -609,7 +678,9 @@ user through it if that day comes.
   or token into the browser check**; the real database is for the phone.
   Since piece 4 the page can WRITE, so the check runs on `phone-dev-mock`
   (port 8891, its own origin and therefore its own saved connection) and the
-  mock is filled with `npx tsx scripts/phone-fill-mock.ts --cash`.
+  mock is filled with `npx tsx scripts/phone-fill-mock.ts --cash` (add
+  `--overview` for the Overview tab's made-up household — one of every case
+  it draws — instead of the tour's bills and incomes).
 - **Parity tests** (`phone/src/**/*.test.tsx`, Vitest, generic data): for a
   fixture month the Overview screen shows the same income / bills / surplus
   per week as `OverviewPage`'s numbers from the same functions; the Plan

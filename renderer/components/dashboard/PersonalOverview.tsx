@@ -10,6 +10,9 @@
  *      `computeSplitPersonalAllocations` so surplus-target headroom is honored
  *      each pay week (the split's share shrinks in weeks with heavy bills).
  *
+ * The arithmetic lives in lib/overview-model.ts (`computePersonalWeeks`),
+ * shared with the phone app; this component only draws.
+ *
  * Read-only presenter. Needs `bills` + `incomes` in addition to
  * `personalBills` because split distribution depends on per-week room
  * (income − bills − fixed personal). `splits` are the BillSplit rows so
@@ -20,17 +23,14 @@ import { Box, Grid, Typography, Paper } from "@mui/material";
 import { SummarySection } from "./SummarySection";
 import { DashboardCard } from "./DashboardCard";
 import PersonIcon from "@mui/icons-material/Person";
+import { BillSplitRecord, PayPeriod } from "../../lib/pay-period-utils";
+// Which personal items land in which pay week (shared with the phone app's Overview screen).
 import {
-  getPayPeriodsForMonth,
-  getBillPeriodKey,
-  getBillAllocationCentsForPeriod,
-  getBillOccurrenceInPeriod,
-  computeSplitPersonalAllocations,
-  monthKeyOf,
-  computeIncomePerPeriodCents,
-  BillSplitRecord,
-  PayPeriod,
-} from "../../lib/pay-period-utils";
+  computePersonalWeeks,
+  personalCardSubtitle,
+  splitPersonalSubtitle,
+  type PersonalWeek,
+} from "../../lib/overview-model";
 
 interface PersonalBill {
   id: string;
@@ -69,131 +69,28 @@ export const PersonalOverview: React.FC<PersonalOverviewProps> = ({
 }) => {
   if (!settings) return null;
 
-  const payWeekday: number =
-    settings.payDay != null ? Number(settings.payDay) : 2;
-  const biWeekly = settings.paymentCycle === "BI_WEEKLY";
-
-  const today = new Date();
-  const year = viewYear ?? today.getFullYear();
-  const month = viewMonth ?? today.getMonth();
-  const periods = getPayPeriodsForMonth(year, month, payWeekday, today, biWeekly);
-  const monthKey = monthKeyOf(year, month);
-
-  // ── Partition personals by allocation strategy ──
-  // fixed = single-week or repeat-weekly items (amount displayed as-is).
-  // split = monthly amount that needs to be sliced across pay weeks.
-  const fixedPersonals = personalBills.filter((p) => !p.splitAcrossWeeks);
-  const splitPersonals = personalBills.filter((p) => p.splitAcrossWeeks);
-
-  // ── Room-per-period inputs for split distribution ──
-  // These three arrays (income, bills, fixed personal) feed
-  // computeSplitPersonalAllocations so it can compute what's left after fixed
-  // obligations in each week and keep the surplus target satisfied.
-  // Income: shared helper; sources without their own cadence inherit the
-  // (primary-income-derived) settings cadence. No legacy w2 fallback here.
-  const incomePerPeriodCents = computeIncomePerPeriodCents(
+  // The cards of each pay week — fixed items in display order, this week's
+  // slices of the split items, the week's subtotal: lib/overview-model.ts
+  // (moved there unchanged in Dec 2026, so the phone app's Overview shows the
+  // same cards). Split distribution needs the week's room (income − bills −
+  // fixed personal), which is why bills, incomes and splits are passed along.
+  const { periods, weeks, activePeriods } = computePersonalWeeks<PersonalBill>({
+    personalBills,
+    bills,
     incomes,
-    periods,
-    year,
-    month,
-    { payDay: payWeekday, paymentCycle: settings.paymentCycle },
     incomeOverrides,
-  );
-
-  const billsPerPeriodCents = periods.map((period) =>
-    bills.reduce(
-      (acc, b) =>
-        acc +
-        getBillAllocationCentsForPeriod(
-          b.id,
-          Number(b.dueDate),
-          Number(b.amount) || 0,
-          periods,
-          monthKey,
-          splits,
-          period.key,
-          billOverrides,
-        ),
-      0,
-    ),
-  );
-
-  const fixedPersonalPerPeriodCents = periods.map((period) =>
-    fixedPersonals
-      .filter((b) => {
-        if (b.repeatWeekly) return true;
-        const key =
-          b.weekOfMonth != null
-            ? `P${b.weekOfMonth}`
-            : getBillPeriodKey(Number(b.dueDate), periods);
-        return key === period.key;
-      })
-      .reduce((acc, p) => acc + Math.round((Number(p.amount) || 0) * 100), 0),
-  );
-
-  const targetSurplusCents = Number(settings?.wifeWeeklyTargetCents ?? 30000);
-
-  const splitAlloc = computeSplitPersonalAllocations({
-    periods,
-    incomePerPeriodCents,
-    fixedPersonalPerPeriodCents,
-    billsPerPeriodCents,
-    targetSurplusCents,
-    splits: splitPersonals.map((p) => ({ id: p.id, amount: Number(p.amount) || 0 })),
+    billOverrides,
+    settings,
+    viewYear,
+    viewMonth,
+    splits,
+    today: new Date(),
   });
 
-  // Two ways to bind a fixed personal to a pay week:
-  //   - explicit `weekOfMonth` (user override, always wins) → `P{n}`
-  //   - fallback to natural attribution by `dueDate` via `getBillPeriodKey`
-  //     which handles forward-extension across the view boundary.
-  const getFixedPeriodKey = (b: PersonalBill) => {
-    if (b.weekOfMonth != null) return `P${b.weekOfMonth}`;
-    return getBillPeriodKey(Number(b.dueDate), periods);
-  };
-
-  const getPeriodFixedBills = (period: PayPeriod) =>
-    fixedPersonals.filter(
-      (b) => b.repeatWeekly || getFixedPeriodKey(b) === period.key,
-    );
-
-  // Drop zero-cent split slices — a split can legitimately allocate $0 to a
-  // week if all room is consumed by bills, and rendering a $0 card is noise.
-  const getPeriodSplitAllocations = (_period: PayPeriod, i: number) =>
-    splitPersonals
-      .map((sp) => {
-        const cents = splitAlloc.perSplitPerPeriod.get(sp.id)?.[i] ?? 0;
-        return { bill: sp, cents };
-      })
-      .filter((x) => x.cents > 0);
-
-  const activePeriods = periods.filter(
-    (p, i) =>
-      getPeriodFixedBills(p).length > 0 ||
-      getPeriodSplitAllocations(p, i).length > 0,
-  );
-
-  const renderPeriod = (period: PayPeriod, i: number) => {
-    // Prefer occurrence-in-period coord for sort (handles next-month forward
-    // extension correctly); fall back to raw dueDate when the item has no
-    // resolved occurrence in this period (e.g. weekOfMonth-pinned items).
-    const occCoord = (b: PersonalBill): number => {
-      const occ = getBillOccurrenceInPeriod(Number(b.dueDate), period);
-      return occ ? occ.coord : Number(b.dueDate) || 0;
-    };
-    // Sort order: repeatWeekly items first (they anchor every week), then
-    // dated items in chronological order within the week.
-    const fixedForPeriod = getPeriodFixedBills(period).sort((a, b) => {
-      if (a.repeatWeekly && !b.repeatWeekly) return -1;
-      if (!a.repeatWeekly && b.repeatWeekly) return 1;
-      return occCoord(a) - occCoord(b);
-    });
-    const splitsForPeriod = getPeriodSplitAllocations(period, i);
+  const renderPeriod = (period: PayPeriod, week: PersonalWeek<PersonalBill>) => {
+    const { fixed: fixedForPeriod, splits: splitsForPeriod, subtotal } = week;
 
     if (fixedForPeriod.length === 0 && splitsForPeriod.length === 0) return null;
-
-    const subtotal =
-      fixedForPeriod.reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0) +
-      splitsForPeriod.reduce((acc, x) => acc + x.cents / 100, 0);
 
     return (
       // Responsive width based on ACTIVE (non-empty) periods — mirrors the
@@ -291,28 +188,19 @@ export const PersonalOverview: React.FC<PersonalOverviewProps> = ({
                 key={bill.id}
                 name={bill.name}
                 amount={bill.amount}
-                subtitle={
-                  bill.repeatWeekly
-                    ? "Every week"
-                    : bill.weekOfMonth != null
-                      ? `Week ${bill.weekOfMonth}`
-                      : undefined
-                }
+                subtitle={personalCardSubtitle(bill)}
                 color={period.color}
               />
             ))}
-            {splitsForPeriod.map(({ bill, cents }) => {
-              const monthly = Number(bill.amount) || 0;
-              return (
-                <DashboardCard
-                  key={bill.id}
-                  name={bill.name}
-                  amount={cents / 100}
-                  subtitle={`Split · $${monthly.toFixed(2)}/mo`}
-                  color={period.color}
-                />
-              );
-            })}
+            {splitsForPeriod.map(({ bill, cents }) => (
+              <DashboardCard
+                key={bill.id}
+                name={bill.name}
+                amount={cents / 100}
+                subtitle={splitPersonalSubtitle(bill)}
+                color={period.color}
+              />
+            ))}
           </Box>
         </Box>
       </Grid>
@@ -327,7 +215,7 @@ export const PersonalOverview: React.FC<PersonalOverviewProps> = ({
     >
       <Grid container spacing={3}>
         {personalBills.length > 0 ? (
-          periods.map((p, i) => renderPeriod(p, i))
+          periods.map((p, i) => renderPeriod(p, weeks[i]))
         ) : (
           <Grid size={{ xs: 12 }}>
             <Paper

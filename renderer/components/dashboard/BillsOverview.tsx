@@ -27,15 +27,15 @@ import { SummarySection } from "./SummarySection";
 import { DashboardCard } from "./DashboardCard";
 import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
 import CallSplitIcon from "@mui/icons-material/CallSplit";
+import { BillSplitRecord, PayPeriod } from "../../lib/pay-period-utils";
+// Which bill cards a pay week has and what each one says (shared with the
+// phone app's Overview screen).
 import {
-  getPayPeriodsForMonth,
-  getBillAllocationsForBill,
-  monthKeyOf,
-  BillSplitRecord,
-  clampDayToMonth,
-  PayPeriod,
-} from "../../lib/pay-period-utils";
-import { getOrdinal } from "../../lib/date-utils";
+  describeAllocatedBill,
+  resolveOverviewView,
+  resolvePeriodBills as resolveBillsOfPeriod,
+  type AllocatedBill as AllocatedBillOf,
+} from "../../lib/overview-model";
 import {
   TooltipBody,
   TooltipTitle,
@@ -61,27 +61,8 @@ interface BillsOverviewProps {
   splits?: BillSplitRecord[];
 }
 
-interface AllocatedBill {
-  bill: Bill;
-  amountCents: number;
-  isSplit: boolean;
-  occDay: number;
-  occInNextMonth: boolean;
-  coord: number;
-  /** Cumulative cents allocated toward this occurrence through this pay week
-   * (sum of all splits for the same billId+occurrenceCoord with weekIndex ≤
-   * this period, plus whatever the previous month pre-saved for it). Lets a
-   * split card show "$74.60 of $149.20" progress. */
-  cumulativeCents: number;
-  /** True for a slice saved ahead for NEXT month's first-pay-week firing
-   * (CLAUDE.md → "Pre-saving"). */
-  isPreSave: boolean;
-  /** Cents the PREVIOUS month already saved for this occurrence. */
-  priorViewSavedCents: number;
-  /** What this payment costs when the month it is due in has a temporary
-   * amount, in cents; undefined for a regular payment. */
-  temporaryAmountCents?: number;
-}
+/** One bill card: a bill occurrence's share in one pay week (lib/overview-model.ts). */
+type AllocatedBill = AllocatedBillOf<Bill>;
 
 export const BillsOverview: React.FC<BillsOverviewProps> = ({
   bills,
@@ -93,86 +74,16 @@ export const BillsOverview: React.FC<BillsOverviewProps> = ({
 }) => {
   if (!settings) return null;
 
-  // ── Derive view context (payday cadence, pay periods, month keys) ──
-  // Default payWeekday=2 (Tue) matches historical setup; overriding via
-  // settings.payDay avoids hardcoding a personal preference.
-  const payWeekday: number =
-    settings.payDay != null ? Number(settings.payDay) : 2;
-  const biWeekly = settings.paymentCycle === "BI_WEEKLY";
+  // ── The view (payday cadence, pay periods, month keys) and the cards of a
+  // pay week: lib/overview-model.ts (moved there unchanged in Dec 2026, so
+  // the phone app's Overview shows the same cards with the same words). ──
+  const view = resolveOverviewView(settings, viewYear, viewMonth, new Date());
+  const { periods } = view;
 
-  const today = new Date();
-  const year = viewYear ?? today.getFullYear();
-  const month = viewMonth ?? today.getMonth();
-  const periods = getPayPeriodsForMonth(year, month, payWeekday, today, biWeekly);
-  const monthKey = monthKeyOf(year, month);
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  // Used only for labeling next-month (forward-extended) occurrences —
-  // e.g. a bill's Oct 4 firing displayed on a September view card.
-  const nextMonthAbbr = new Date(year, month + 1, 1).toLocaleString("default", {
-    month: "short",
-  });
-
-  // Each allocation carries its own occurrenceCoord — that's the coord of the
-  // specific bill occurrence being funded. Derive display fields from THAT,
-  // not from a bill-level "first occurrence" — otherwise the "Due Sep 5" text
-  // would be wrong for a P5 row funding the Oct 5 occurrence.
-  // Occurrence coords > daysInMonth encode next-month firings (e.g. coord=34
-  // in a 30-day September ⇒ Oct 4). Subtract to recover the display day.
-  const dayFromCoord = (coord: number) =>
-    coord > daysInMonth ? coord - daysInMonth : coord;
-
-  // ── Per-period allocation resolver ──
-  // Fans a bill's allocations (possibly multiple: split + multi-occurrence)
-  // out into flat AllocatedBill rows for a single pay period. The heavy
-  // lifting (which pay week each split slice belongs to) is in
-  // pay-period-utils; here we just filter by periodKey and compute display
-  // fields (occurrence day, cumulative saved).
-  const resolvePeriodBills = (period: PayPeriod): AllocatedBill[] => {
-    const out: AllocatedBill[] = [];
-    for (const b of bills) {
-      const allocs = getBillAllocationsForBill(
-        b.id,
-        Number(b.dueDate),
-        Number(b.amount) || 0,
-        periods,
-        monthKey,
-        splits,
-        billOverrides,
-      );
-      for (const a of allocs) {
-        if (a.periodKey !== period.key) continue;
-        const inNextMonth = a.occurrenceCoord > daysInMonth;
-        // Cumulative through this pay week for THIS occurrence only —
-        // splits for a different occurrence of the same bill don't count.
-        // `priorViewSavedCents` (on the occurrence's first row) folds in what
-        // last month's pay weeks already saved ahead for it.
-        const sameOcc = allocs.filter(
-          (x) =>
-            x.occurrenceCoord === a.occurrenceCoord &&
-            x.weekIndex <= period.index,
-        );
-        const cumulativeCents = sameOcc.reduce(
-          (s, x) => s + x.amountCents + x.priorViewSavedCents,
-          0,
-        );
-        out.push({
-          bill: b,
-          amountCents: a.amountCents,
-          isSplit: a.isSplit,
-          occDay: dayFromCoord(a.occurrenceCoord),
-          occInNextMonth: inNextMonth,
-          coord: a.occurrenceCoord,
-          cumulativeCents,
-          isPreSave: a.isPreSave,
-          priorViewSavedCents: sameOcc.reduce((s, x) => s + x.priorViewSavedCents, 0),
-          temporaryAmountCents: a.temporaryAmountCents,
-        });
-      }
-    }
-    // Sort by coord so earlier-in-month occurrences render above later ones,
-    // which visually mirrors the pay-week timeline (Sep 4 above Oct 4).
-    return out.sort((a, b) => a.coord - b.coord);
-  };
+  // One row per bill occurrence slice in this pay week, sorted by occurrence
+  // (Sep 4 above Oct 4).
+  const resolvePeriodBills = (period: PayPeriod): AllocatedBill[] =>
+    resolveBillsOfPeriod(bills, period, view, splits, billOverrides);
 
   // Only pay weeks with at least one bill contribute to the responsive
   // grid width calc below (empty pay weeks still render null / a null Grid).
@@ -292,76 +203,41 @@ export const BillsOverview: React.FC<BillsOverviewProps> = ({
           </Box>
 
           <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
-            {periodBills.map(({ bill, amountCents, isSplit, occDay, occInNextMonth, coord, cumulativeCents, isPreSave, priorViewSavedCents, temporaryAmountCents }) => {
-              const clampedDay = clampDayToMonth(occDay, year, month);
-              // Only prefix the month abbreviation for NEXT-month (forward-
-              // extended) occurrences — in the current view an in-month bill
-              // reads more naturally as just "the 5th". A bill firing twice
-              // in the view still disambiguates cleanly: "5th" vs "Sep 5th".
-              const dateChunk = occInNextMonth
-                ? `${nextMonthAbbr} ${occDay}${getOrdinal(occDay)}`
-                : `${clampedDay}${getOrdinal(clampedDay)}`;
-              // The bill's regular amount, and what THIS payment costs: the
-              // month's temporary amount when it has one.
-              const regularDollars = Number(bill.amount) || 0;
-              const isTemporary = temporaryAmountCents !== undefined;
-              const totalDollars = isTemporary ? temporaryAmountCents / 100 : regularDollars;
-              // Short on purpose: the cards are narrow in a five-pay-week month.
-              const temporaryNote = `Usually $${regularDollars.toFixed(2)}`;
-              const cumulativeDollars = cumulativeCents / 100;
-              // First-slice cards have cumulative === this-week's slice — the
-              // card's headline amount already IS the saved number, so a
-              // "Saved $X" line would just repeat it. On non-first slices the
-              // "Saved" tally is useful because it reflects cumulative across
-              // earlier weeks. The bill's TOTAL is shown in the CallSplit
-              // badge tooltip, so we don't need a Total line on the card face.
-              const isFirstSlice = cumulativeCents === amountCents;
-              // A $0 single-row occurrence is the optimizer's "skipped"
-              // marker: the bill landed in a pay week whose paycheck was
-              // already handed out (e.g. moved into the current week), so it
-              // isn't planned this cycle. Dim the card and say why, rather
-              // than show a bare "$0.00" that reads like a data bug.
-              // A $0 card whose payment has a temporary amount of $0 is NOT
-              // that marker: nothing is charged that month. It is dimmed the
-              // same way but says "Temporary" instead.
-              const isNoCharge = !isSplit && amountCents === 0 && temporaryAmountCents === 0;
-              const isSkipped = !isSplit && amountCents === 0 && !isNoCharge;
-              const subtitle = isSkipped ? (
-                <Box>
-                  <Box component="span" sx={{ display: "block" }}>
-                    Due {dateChunk}
-                  </Box>
-                  <Box component="span" sx={{ display: "block", opacity: 0.85 }}>
-                    Skipped · added after payday
-                  </Box>
-                </Box>
-              ) : isSplit ? (
-                <Box>
-                  <Box component="span" sx={{ display: "block" }}>
-                    Split · {dateChunk}
-                  </Box>
-                  {!isFirstSlice && (
-                    <Box
-                      component="span"
-                      sx={{ display: "block", opacity: 0.85 }}
-                    >
-                      Saved ${cumulativeDollars.toFixed(2)}
+            {periodBills.map((row) => {
+              const { bill, amountCents, isSplit, coord } = row;
+              // What the card says (lib/overview-model.ts → describeAllocatedBill):
+              //   - "Due 5th" for this month's occurrence, "Due Oct 4th" for a
+              //     next-month (forward-extended) one;
+              //   - a split's first slice has no "Saved $X" line (its headline
+              //     amount already IS the saved number); later slices show the
+              //     running total. The bill's TOTAL is in the CallSplit badge
+              //     tooltip, so the card face needs no Total line;
+              //   - a $0 single-row occurrence is the optimizer's "skipped"
+              //     marker (the bill landed in a pay week whose paycheck was
+              //     already handed out): dimmed, and it says why, rather than
+              //     a bare "$0.00" that reads like a data bug;
+              //   - a $0 card whose payment has a temporary amount of $0 is
+              //     NOT that marker: nothing is charged that month. It is
+              //     dimmed the same way but says "Usually $X" instead.
+              const { isSkipped, isNoCharge, subtitleLines, splitNote } = describeAllocatedBill(row, view);
+              const [firstLine, secondLine] = subtitleLines;
+              // A plain "Due 5th" stays a string; every other card (split,
+              // skipped, temporary) is a small block of one or two rows.
+              const subtitle =
+                isSplit || secondLine ? (
+                  <Box>
+                    <Box component="span" sx={{ display: "block" }}>
+                      {firstLine}
                     </Box>
-                  )}
-                </Box>
-              ) : isTemporary ? (
-                // Not split, temporary amount: say so, and what it usually is.
-                <Box>
-                  <Box component="span" sx={{ display: "block" }}>
-                    Due {dateChunk}
+                    {secondLine && (
+                      <Box component="span" sx={{ display: "block", opacity: 0.85 }}>
+                        {secondLine}
+                      </Box>
+                    )}
                   </Box>
-                  <Box component="span" sx={{ display: "block", opacity: 0.85 }}>
-                    {temporaryNote}
-                  </Box>
-                </Box>
-              ) : (
-                `Due ${dateChunk}`
-              );
+                ) : (
+                  firstLine
+                );
               return (
                 <Box
                   // One bill can legitimately appear twice in a week: its own
@@ -386,17 +262,10 @@ export const BillsOverview: React.FC<BillsOverviewProps> = ({
                           <TooltipTitle color={period.color}>
                             Split across pay weeks
                           </TooltipTitle>
-                          <TooltipBody>
-                            {isPreSave
-                              ? // Saved ahead: the firing is in NEXT month's first pay
-                                // week, which has nothing earlier to level into.
-                                `Total $${totalDollars.toFixed(2)} is due in ${nextMonthAbbr}'s first pay week — part of it is saved ahead from this month's pay weeks.`
-                              : priorViewSavedCents > 0
-                                ? `Total $${totalDollars.toFixed(2)} — $${(priorViewSavedCents / 100).toFixed(2)} was saved ahead in last month's pay weeks.`
-                                : `Total $${totalDollars.toFixed(2)} auto-balanced across this month's pay weeks.`}
-                            {/* A split card has no room for the note on its face. */}
-                            {isTemporary ? ` Temporary amount — usually $${regularDollars.toFixed(2)}.` : ""}
-                          </TooltipBody>
+                          {/* The bill's total and where the rest is saved; a temporary
+                              amount is mentioned here too (a split card has no room
+                              for the note on its face). */}
+                          <TooltipBody>{splitNote}</TooltipBody>
                         </>
                       }
                     >

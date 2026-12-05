@@ -29,7 +29,8 @@ import { SettingsScreen } from "./screens/SettingsScreen";
 import { AccountsScreen } from "./screens/cash/AccountsScreen";
 import { LedgerScreen } from "./screens/cash/LedgerScreen";
 import { TransactionScreen } from "./screens/cash/TransactionScreen";
-import { CostsScreen, OverviewScreen, PlanScreen } from "./screens/tabs";
+import { OverviewScreen } from "./screens/overview/OverviewScreen";
+import { CostsScreen, PlanScreen } from "./screens/tabs";
 import { useAndroidBack } from "./use-android-back";
 
 const SETTINGS_PATH = "/settings";
