@@ -114,6 +114,80 @@ the user leaves it off — to be confirmed with the next APK whether it can be
 switched back on in between. Still to confirm with the user: the private
 backup of `phone/keystore/`.
 
+**Piece 3 status (2026-12-05, branch `phone-shell`, version 0.10.0):** the
+shell is built, checked in the browser and **proven on the user's phone the
+same day — piece 3 is done.** The trial APK
+(`phone/apk/Finances-OS-phone-0.10.0.apk`, 1.2 MB, versionCode 10000)
+installed over 0.9.0 as an update (Auto Blocker off again), the user pasted
+the URL and token on the phone, and the status line went green: **Turso
+answers a page whose origin is `https://localhost`**, so the `CapacitorHttp`
+fallback is not needed, and `@capacitor/preferences` and the R8-shrunk
+plugins work in the installed app. Not reported either way by the user, so
+still to watch with the next APK: the hardware back button, the safe-area
+padding, and the saved values surviving an app restart.
+
+- **What exists.** `renderer/app/theme.ts` (the desktop's `createTheme`
+  block moved out of `providers.tsx` verbatim; both apps import it).
+  `phone/src/data/`: `turso-executor.ts` (moved from the spike),
+  `connection.ts` (the whole connection as one plain class, no React, its
+  storage and its `open` injected), `settings-storage.ts`
+  (`@capacitor/preferences`), `status-words.ts` (the status line's words,
+  pure), `ConnectionProvider.tsx` (the 30 s check while the page is visible,
+  on `online` and on coming back to the app), `queries.ts` (`useList` on
+  TanStack Query). `components/`: `TopBar`, `BottomTabs` (Overview, Plan,
+  Cash, Costs), `StatusLine`, `ConnectionGate`. `screens/`: Settings
+  (connect form / connection card with Check now and Forget this device, the
+  version) and, for the four tabs, a placeholder that says what is coming and
+  shows row counts READ THROUGH THE DATA LAYER — the proof on the phone that
+  WebView → cloud → `DataStore` works. `use-android-back.ts` gives the
+  hardware back button its meaning (Capacitor's core does nothing with it).
+- **The schema gate, as built.** `inspectDatabase` reads `SchemaVersion`
+  and `sqlite_master` on the BARE connection (SELECTs only). Only an exact
+  match builds a `DataStore`, and that store's connection is wrapped by
+  `refuseStructureChanges`, which throws on `CREATE` / `ALTER` / `DROP` and
+  on a write to `SchemaVersion` — so even a bug cannot make the phone create
+  or migrate a database. Every 30 s check re-reads the version, so a desktop
+  migration turns an open phone app to "Update needed" by itself. An EMPTY
+  database is refused at Connect ("connect the desktop app first") and nothing
+  is saved; one that becomes empty later reads "No data".
+- **Connect saves nothing unless it worked**: a bad URL, a refused token, an
+  unreachable host or an empty database leave the phone as it was, with a
+  sentence that never contains the token. A newer / older schema IS saved
+  (the values are right; the app just has to be updated).
+- **Tests** (generic data, in the root suite): `connection.test.ts` against
+  an in-memory `node:sqlite` cloud (start, Connect, every schema case, the
+  guard, CRUD through the store with no structure change, a failed request
+  vs. an answer from the database, forget, the words) and
+  `turso-executor.test.ts` over real Hrana against the sync mock in its child
+  process (connect + create / update / delete, the empty cloud left empty,
+  offline and back). 604 tests in the whole suite.
+- **Browser check at 412×915 against the mock** (`sync-mock` on 18081,
+  filled by the new `scripts/phone-fill-mock.ts` from the demo database — it
+  refuses any host but 127.0.0.1 / localhost; `--stamp 5` fakes a newer
+  schema): Not set up → Connect to an empty mock refused, nothing stored →
+  filled → Connected with the counts on all four tabs → reload reconnects →
+  mock stopped: Offline with Try again → mock back but empty: No data →
+  filled as schema 5: Update needed / Update the phone app → schema 4:
+  Connected again → Forget this device (confirm) → Not set up, both stored
+  values gone. Tab taps replace the history entry; Settings is the only
+  pushed screen and its arrow goes back.
+- **Decided on the way.** `react-router` **7** (8 needs React ≥ 19.2.7; the
+  repo has 19.2.5 and a React bump would touch the desktop). The four new
+  packages (`@capacitor/app`, `@capacitor/preferences`, `react-router`,
+  `@tanstack/react-query`) are root devDependencies like Capacitor itself.
+  The font stays the phone's own (Roboto). The release build runs R8
+  (`minifyEnabled true` in the template); Capacitor's own keep rules protect
+  the plugins — both plugin classes and their methods were found in the
+  0.10.0 APK. MUI 9 ignores `<Typography color="text.secondary">`; the phone
+  uses `sx`. (The desktop has that prop in `BillsOverview.tsx` and
+  `PersonalOverview.tsx`, where it likely does nothing — reported, not
+  changed.)
+- **The user also connected the browser check to the real database** before
+  the phone (their own doing, in the Browser pane: Connected, counts shown).
+  It proved the schema match early, but it leaves the real token in that
+  page's local storage — "Forget this device" there removes it. The rule
+  stands for Claude: only the mock in the browser.
+
 ## Spike results (step 1)
 
 **Against the mock — done 2026-11-09, branch `phone-spike`.**
@@ -252,12 +326,14 @@ phone/
   src/
     main.tsx            # React root, MUI ThemeProvider (theme from renderer/app/theme)
     App.tsx             # tabs + routes (react-router, hash history)
+    use-android-back.ts # the hardware back button (@capacitor/app)
     data/
       turso-executor.ts # SqlExecutor over @libsql/client/web (Hrana over HTTPS)
-      store.ts          # the shared DataStore on that executor + query hooks
-      connection.ts     # URL/token storage, connect/forget, status polling
+      connection.ts     # connect / forget / check, the schema gate, the DataStore (no React)
+      settings-storage.ts, status-words.ts   # @capacitor/preferences; the status line's words
+      ConnectionProvider.tsx, queries.ts     # the React side: status polling, useList
     screens/            # Overview, Plan, Cash (Accounts, Ledger), Costs, Settings
-    components/         # BottomTabs, TopBar, StatusLine, AddFab, TransactionForm, …
+    components/         # BottomTabs, TopBar, StatusLine, ConnectionGate, AddFab, TransactionForm, …
   android/              # Capacitor project (generated once, committed)
   keystore/             # GITIGNORED — the release key lives only on the dev PC
   dist/, apk/           # GITIGNORED — Vite's output, the finished APKs
@@ -381,8 +457,11 @@ local copy, so the states are about the connection, not a sync:
 | Update needed | red | schema gate |
 
 Mechanics: `connection.ts` keeps `lastOkAt` / `lastError` from every query and
-pings `SELECT 1` every 30 s while the app is in the foreground (Capacitor's
-`appStateChange` pauses it). `GET /api/sync` has no counterpart; the phone
+checks every 30 s while the page is visible (`visibilitychange`, which the
+WebView fires when the app goes to the background and comes back; the check
+runs at once on return and on `online`). The check is not a bare `SELECT 1`:
+it re-reads `SchemaVersion`, so it is also what notices a migrated cloud. An
+emptied database shows as a sixth wording of the gate, "No data". `GET /api/sync` has no counterpart; the phone
 asks the cloud, not a server.
 
 ## Building and installing (user + script)

@@ -71,9 +71,9 @@ node scripts/demo/tour.mjs                 # fills the app with FAKE data step b
 - **0.8.1 pictures (Nov 25 2026).** The form cards and dialog bands changed 12 of the 35 pictures: every picture with a dialog (02, 05, 07, 12, 13, 15, 22, 27, 28, 31) and the two of the Income page (03, 23). The other 23 are the committed files (at most ~850 pixels differed, the logo's antialiasing first of all). `18-plan-funded` came out with the green "Assigned $780.67 across 8 items" toast still on screen in that run and without it in the one before; that is timing, not content, so the committed picture stayed.
 - Re-run `tour.mjs` after UI changes, and update the numbers quoted in `docs/index.html` if they move.
 
-## Phone app (Dec 2026 — started, piece 2 of `plans/phone-app.md`)
+## Phone app (Dec 2026 — started, piece 3 of `plans/phone-app.md`)
 
-A separate, phone-native Android app in `phone/`: read-only except transactions, online only, straight to the user's Turso database. **Read `plans/phone-app.md` before any phone work** — it holds the decisions, the order of work and what each piece proved. So far only the toolchain exists: a hello page that builds into a signed APK.
+A separate, phone-native Android app in `phone/`: read-only except transactions, online only, straight to the user's Turso database. **Read `plans/phone-app.md` before any phone work** — it holds the decisions, the order of work and what each piece proved. So far: the toolchain (piece 2, 0.9.0) and the shell (piece 3, 0.10.0) — bottom tabs, top bar, status line, Settings with connect / forget, and the connection to the cloud database. The four tabs are placeholders that show row counts read through the data layer; the real screens are pieces 4–7.
 
 ```
 npm run phone:dev               # the phone page in the browser, http://localhost:8890 (launch.json → phone-dev); look at it 412×915
@@ -87,7 +87,14 @@ npm run phone:build             # vite build → cap sync → signing key → gr
 - **The signing key** (`phone/keystore/`, gitignored, created by the first build on Dec 5 2026) must never be committed and never be lost: Android installs an update only over an app signed with the same key. Its certificate fingerprint is committed as `phone/signing-fingerprint.txt` (public information); the script stops when the key is missing or different instead of making a new one, and asks `apksigner` who signed the finished APK.
 - **Toolchain on the dev PC** (installed Dec 5 2026): Temurin JDK 21 (`C:\Program Files\Eclipse Adoptium`), Android SDK in `%LOCALAPPDATA%\Android\Sdk`. No environment variables — the script finds both and passes them to Gradle. Google's SDK tool is now `cmdline-tools\latest\bin\android.exe sdk install …` (`sdkmanager` is deprecated; package names use `/`, e.g. `platforms/android-37.0`). Smart App Control lets the build run.
 - **Distribution:** the user uploads the APK to their Google Drive and installs it from there. Nothing phone-related is ever published on GitHub (no Releases, Pages or workflow artifacts). On the user's Samsung phone **Auto Blocker must be off to install** (Settings → Security and privacy → Auto Blocker); 0.9.0 went on that way on Dec 5 2026 and showed page address `https://localhost`, Chrome 158.
-- `phone/spike/` (the data-path spike of Nov 2026, port 8890 too) stays as the reference for piece 3's `turso-executor.ts`.
+- **The shell (piece 3, Dec 5 2026), `phone/src/`.** `main.tsx` (MUI theme from `renderer/app/theme.ts` — the desktop's theme object lives there now, `providers.tsx` imports it; TanStack Query; `HashRouter`), `App.tsx` (top bar, scrolling main, status line, bottom tabs; tab taps REPLACE the history entry, Settings is the only pushed screen), `use-android-back.ts` (Capacitor's core does nothing with the hardware back button: sub-screen → back, a tab → Overview, Overview → `minimizeApp`).
+- **`phone/src/data/connection.ts` is the whole connection, with no React in it** (storage and `open` are injected, so the tests run it on `node:sqlite`): `start` / `connect` / `forget` / `check` / `run(store => …)`, states `notSetUp | connecting | connected | offline | updateNeeded`. `ConnectionProvider.tsx` owns the one instance and checks every 30 s while the page is visible, on `online` and on return to the app; `queries.ts → useList(resource, query)` is how a screen reads (enabled only while connected); `status-words.ts` holds every word the status line and Settings say.
+- **The phone never creates or migrates a database.** `DataStore`'s first use would (`prepareDatabase`), so `inspectDatabase` reads `SchemaVersion` on the BARE connection first; a store is built only on an exact match with `SCHEMA_VERSION`, on a connection wrapped by `refuseStructureChanges` (throws on CREATE / ALTER / DROP and on a write to `SchemaVersion`). Newer cloud → "Update the phone app", older → "Update the desktop app", empty → refused at Connect / "No data" later. **So a desktop release with a migration needs a new APK the same sitting.** Connect saves the URL + token (`@capacitor/preferences`, app-private; `localStorage` in the browser check) only when the database answered; the token never appears in a message.
+- **Browser check:** launch.json `sync-mock` (port 18081; a restart empties it) + `phone-dev`, then `npx tsx scripts/phone-fill-mock.ts` loads the demo database's FAKE rows into the mock (`--stamp 5` fakes a newer schema; the script refuses any host but 127.0.0.1 / localhost). In the page: URL `http://127.0.0.1:18081`, any token. **Never type the real Turso URL or token into the browser** — the real database is for the phone. Restart `phone-dev` after a version bump (the version is read when Vite starts).
+- **Phone packages are root devDependencies** (`@capacitor/app`, `@capacitor/preferences`, `react-router` 7 — 8 needs a newer React than the desktop's — and `@tanstack/react-query`). `npx cap sync android` (part of `phone:build`) writes a new plugin into `phone/android/capacitor.settings.gradle` + `app/capacitor.build.gradle`: commit those. The release build runs R8; Capacitor's keep rules cover plugins.
+- **MUI 9: `<Typography color="text.secondary">` does nothing** — use `sx={{ color: "text.secondary" }}` (found in the phone's first screens; `BillsOverview.tsx` and `PersonalOverview.tsx` on the desktop still carry the prop).
+- Tests: `phone/src/**/*.test.ts(x)` run in the root suite (`vitest.config.ts`); `turso-executor.test.ts` goes over real Hrana to the sync mock. `phone/tsconfig.json` leaves the tests out (they import `node:sqlite`).
+- `phone/spike/` (the data-path spike of Nov 2026, port 8890 too) stays as a manual check page; its executor moved to `phone/src/data/turso-executor.ts`.
 
 ## Sandbox mode (Oct 2026)
 
@@ -379,7 +386,7 @@ Add `successNotification: false, errorNotification: false` to any `useList`/`use
 ## Tests
 
 ```
-npm run test          # run all (580 tests as of Nov 28 2026, incl. the local lock-ins; the 28 updater tests went with the feature)
+npm run test          # run all (604 tests as of Dec 5 2026, incl. the local lock-ins and the phone's)
 npm run test:watch    # watch mode
 ```
 

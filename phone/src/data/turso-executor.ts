@@ -1,12 +1,9 @@
 /**
- * turso-executor.ts — SPIKE (plans/phone-app.md, step 1). The phone's whole
- * database backend: the shared data layer's `SqlConnection` on top of the
- * BROWSER build of @libsql/client, which speaks Hrana over HTTPS straight to
- * the user's Turso database. No local file, no sync engine.
- *
- * It is the candidate for `phone/src/data/turso-executor.ts` in piece 3; the
- * spike exists to prove this shape works from a browser before anything is
- * built on it.
+ * turso-executor.ts — the phone's whole database backend: the shared data
+ * layer's `SqlConnection` on top of the BROWSER build of @libsql/client, which
+ * speaks Hrana over HTTPS straight to the user's Turso database. No local
+ * file, no sync engine. (Proven by the spike of Nov 2026, plans/phone-app.md →
+ * "Spike results"; phone/spike still imports it.)
  *
  * The one thing it has to translate: the data layer runs its multi-statement
  * rules as `exec("BEGIN")` … `exec("COMMIT")` (store.ts → transaction). Over
@@ -16,9 +13,13 @@
  * baton); statements in between run on it, everything else is a single
  * autocommitted request. The store serialises its calls behind one lock, so
  * there is never more than one transaction open here.
+ *
+ * NEVER hand this connection to a `DataStore` directly: the store's first use
+ * would create or migrate the schema. connection.ts checks the schema version
+ * on the bare connection first and wraps it so structure changes are refused.
  */
 import { createClient, type Client, type InValue, type ResultSet, type Transaction } from "@libsql/client/web";
-import type { Row, SqlConnection, SqlValue } from "../../shared/data";
+import type { Row, SqlConnection, SqlValue } from "../../../shared/data";
 
 export interface TursoConnection extends SqlConnection {
   /** The raw client, for the screen-level batched reads (`client.batch`). */
