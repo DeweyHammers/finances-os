@@ -548,6 +548,76 @@ describe("while synced", () => {
     expect(await billNames()).toEqual(["During hang", "Seed"]);
   }, 15_000);
 
+  describe("quitting the app (syncBeforeQuit — the cloud is never left behind this PC)", () => {
+    it("pushes a save that had not been sent yet, and does nothing when nothing is waiting", async () => {
+      // Nothing unpushed after the connect: quitting must not touch the cloud.
+      const pushesBefore = (await cloud.snapshot()).pushes;
+      expect(sync.hasUnpushedChanges()).toBe(false);
+      expect(await sync.syncBeforeQuit()).toEqual({ attempted: false, pushed: false });
+      expect((await cloud.snapshot()).pushes).toBe(pushesBefore);
+
+      // A save, and the app closes before the 3 s after-write pause is over.
+      expect((await api().post("/api/Bill").send({ name: "Saved just before closing", amount: 1, dueDate: 1 })).status).toBe(200);
+      expect(await billNames()).toEqual(["Seed"]);
+      expect(sync.hasUnpushedChanges()).toBe(true);
+      expect(await sync.syncBeforeQuit()).toEqual({ attempted: true, pushed: true });
+      expect(await billNames()).toEqual(["Saved just before closing", "Seed"]);
+      expect((await api().get("/api/sync")).body).toMatchObject({ state: "synced", pendingChanges: 0 });
+      expect(sync.hasUnpushedChanges()).toBe(false);
+    });
+
+    it("is what keeps a phone's write from becoming a conflict at the next start", async () => {
+      // Closing WITH the push: the phone then writes, and the restarted app
+      // simply pulls its row.
+      expect((await api().post("/api/Bill").send({ name: "Edited, then closed", amount: 1, dueDate: 1 })).status).toBe(200);
+      expect((await sync.syncBeforeQuit()).pushed).toBe(true);
+      // The phone's transport: the browser build of @libsql/client (Hrana).
+      const { createClient } = await import("@libsql/client/web");
+      const phone = createClient({ url: cloud.url, authToken: TOKEN });
+      try {
+        await phone.execute({ sql: 'INSERT INTO "Payee" ("id", "name") VALUES (?, ?)', args: ["phone-payee-1", "Logged on the phone"] });
+      } finally {
+        phone.close();
+      }
+      await sync.__resetSyncForTests({ keepFiles: true });
+      const restarted = await sync.initSync();
+      expect(restarted).toMatchObject({ state: "synced", conflict: null, pendingChanges: 0 });
+      expect(((await api().get("/api/Payee")).body as any[]).map((p) => p.name)).toEqual(["Logged on the phone"]);
+      expect(await apiBillNames()).toEqual(["Edited, then closed", "Seed"]);
+    });
+
+    it("never keeps the app from closing: an unreachable or silent cloud costs at most the bound, and the changes wait for the next start", async () => {
+      await cloud.set("reachable", false);
+      expect((await api().post("/api/Bill").send({ name: "Saved offline", amount: 1, dueDate: 1 })).status).toBe(200);
+      let t = performance.now();
+      expect(await sync.syncBeforeQuit(2_000)).toEqual({ attempted: true, pushed: false });
+      expect(performance.now() - t).toBeLessThan(2_500);
+      expect(sync.hasUnpushedChanges()).toBe(true);
+      await cloud.set("reachable", true);
+
+      // A cloud that takes the connection and never answers: the bound ends the wait.
+      await cloud.set("hang", true);
+      t = performance.now();
+      expect(await sync.syncBeforeQuit(400)).toEqual({ attempted: true, pushed: false });
+      expect(performance.now() - t).toBeLessThan(1_500);
+      // In the app the process ends here. In the test the sync that is still
+      // in flight has to settle before the next test starts.
+      await cloud.set("hang", false);
+      for (let i = 0; i < 200 && (await api().get("/api/sync")).body.syncing; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect((await api().post("/api/sync/now")).body).toMatchObject({ state: "synced", pendingChanges: 0 });
+      expect(await billNames()).toEqual(["Saved offline", "Seed"]);
+    }, 20_000);
+
+    it("does not wait for a sync that could not help: inside a sandbox (a conflict is covered with the conflict tests)", async () => {
+      expect((await api().post("/api/sandbox/enter")).status).toBe(200);
+      expect((await api().post("/api/Bill").send({ name: "Sandbox only", amount: 1, dueDate: 1 })).status).toBe(200);
+      expect(await sync.syncBeforeQuit()).toEqual({ attempted: false, pushed: false });
+      expect((await api().post("/api/sandbox/discard")).status).toBe(200);
+    });
+  });
+
   describe("conflict: the cloud moved on while this PC had unpushed changes", () => {
     async function makeConflict() {
       other = await otherDevice();
@@ -573,6 +643,9 @@ describe("while synced", () => {
       expect(again.status).toBe(409);
       expect(again.body.code).toBe("SYNC_CONFLICT");
       expect(await billNames()).toEqual(["Seed", "Theirs"]);
+      // Quitting does not wait for a push that cannot happen until the user chose.
+      expect(sync.hasUnpushedChanges()).toBe(false);
+      expect(await sync.syncBeforeQuit()).toEqual({ attempted: false, pushed: false });
       expect((await api().post("/api/sync/resolve").send({ keep: "sideways" })).status).toBe(400);
     });
 

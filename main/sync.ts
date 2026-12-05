@@ -758,6 +758,66 @@ export function noteLocalWrite(count = 1): void {
   afterWriteTimer.unref?.();
 }
 
+/** How long quitting the app waits for its last push (main.ts → before-quit). */
+export const QUIT_SYNC_TIMEOUT_MS = 5_000;
+
+/**
+ * Does this device hold changes the cloud has not seen that a sync could
+ * push right now? False while sync is off, paused by a sandbox, behind the
+ * schema gate, in a conflict or on the read-only fallback file — a sync
+ * would do nothing useful in any of those, so quitting must not wait for one.
+ */
+export function hasUnpushedChanges(): boolean {
+  return (
+    !!state.settings &&
+    !state.pausedBy &&
+    !state.schemaGate &&
+    !state.conflict &&
+    !state.readOnly &&
+    state.pendingChanges > 0
+  );
+}
+
+/**
+ * The app is quitting: push what this device still holds, so the cloud is
+ * never left BEHIND this PC (Dec 2026, with the phone app's first writes —
+ * plans/phone-app.md → "Data freshness, and the one desktop change").
+ *
+ * Why it matters: the phone writes straight to the cloud. libsql refuses a
+ * push when the cloud moved on while this PC had unpushed frames, and that
+ * conflict has no merge — one side's rows end up in a .bak. A phone write is
+ * harmless whenever this PC has nothing unpushed (its next sync just pulls
+ * the row), so the one thing this PC must not do is close with frames still
+ * waiting: a save in the last 3 s, or the automatic Optimize that follows an
+ * edit (~6 s). The next start would push them — into whatever the phone
+ * wrote in between.
+ *
+ * Bounded by `timeoutMs` and never throws: an unreachable cloud must not
+ * keep the app from closing (the frames then wait for the next start, as
+ * they always did). A sync already in flight is waited for first, since the
+ * write that made this device dirty may have landed after it began.
+ */
+export async function syncBeforeQuit(
+  timeoutMs: number = QUIT_SYNC_TIMEOUT_MS,
+): Promise<{ attempted: boolean; pushed: boolean }> {
+  if (!hasUnpushedChanges()) return { attempted: false, pushed: false };
+  // The after-write pause would start a second sync of its own mid-quit.
+  if (afterWriteTimer) clearTimeout(afterWriteTimer);
+  afterWriteTimer = null;
+
+  const deadline = Date.now() + timeoutMs;
+  const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  while (state.syncing && Date.now() < deadline) await pause(25);
+
+  if (!state.syncing && hasUnpushedChanges()) {
+    // runSync records the outcome in the status and rethrows; only the
+    // outcome matters here. The race is the bound: the native call settles
+    // on its own later (or dies with the process).
+    await Promise.race([runSync().catch(() => undefined), pause(Math.max(0, deadline - Date.now()))]);
+  }
+  return { attempted: true, pushed: !state.syncing && !state.offline && state.pendingChanges === 0 };
+}
+
 /**
  * Startup: read the saved settings and, when synced, open the local copy
  * before the API starts serving. Called once by main.ts (after
