@@ -28,6 +28,9 @@ export default defineConfig({
       "main/**/*.test.ts",
       "shared/**/*.test.ts",
       "tests/**/*.test.{ts,tsx}",
+      // The phone app (plans/phone-app.md). Only phone/src: phone/android and
+      // phone/dist hold generated files.
+      "phone/src/**/*.test.{ts,tsx}",
     ],
     coverage: {
       include: [

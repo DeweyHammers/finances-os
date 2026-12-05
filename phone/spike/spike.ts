@@ -20,7 +20,7 @@
  *   - The only row it ever writes is a Payee named "Phone spike test …".
  */
 import { DataStore, MODELS, SCHEMA_VERSION, getSchemaVersion, resolveModel, type Model } from "../../shared/data";
-import { openTurso, type TursoConnection } from "./turso-executor";
+import { openTurso, type TursoConnection } from "../src/data/turso-executor";
 
 const TEST_PAYEE_PREFIX = "Phone spike test";
 
