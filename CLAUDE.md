@@ -71,6 +71,24 @@ node scripts/demo/tour.mjs                 # fills the app with FAKE data step b
 - **0.8.1 pictures (Nov 25 2026).** The form cards and dialog bands changed 12 of the 35 pictures: every picture with a dialog (02, 05, 07, 12, 13, 15, 22, 27, 28, 31) and the two of the Income page (03, 23). The other 23 are the committed files (at most ~850 pixels differed, the logo's antialiasing first of all). `18-plan-funded` came out with the green "Assigned $780.67 across 8 items" toast still on screen in that run and without it in the one before; that is timing, not content, so the committed picture stayed.
 - Re-run `tour.mjs` after UI changes, and update the numbers quoted in `docs/index.html` if they move.
 
+## Phone app (Dec 2026 — started, piece 2 of `plans/phone-app.md`)
+
+A separate, phone-native Android app in `phone/`: read-only except transactions, online only, straight to the user's Turso database. **Read `plans/phone-app.md` before any phone work** — it holds the decisions, the order of work and what each piece proved. So far only the toolchain exists: a hello page that builds into a signed APK.
+
+```
+npm run phone:dev               # the phone page in the browser, http://localhost:8890 (launch.json → phone-dev); look at it 412×915
+npm run phone:build -- --check  # toolchain only: JDK 21 + Android SDK platform 37 found?
+npm run phone:build             # vite build → cap sync → signing key → gradlew assembleRelease → phone/apk/Finances-OS-phone-<version>.apk
+```
+
+- **No `phone/package.json`.** The phone uses the root `node_modules` (one React, one MUI, the shared `renderer/lib` + `shared/data` imported straight from the repo). Capacitor's packages are root **devDependencies** on purpose: Vite bundles what the page needs, and devDependencies never enter the desktop's `app.asar` or `deploy:prod`'s dependency check — keep every phone-only package there. `capacitor.config.ts` therefore sits in the repo ROOT (the CLI reads the `package.json` beside it); run `npx cap …` from the root.
+- **`phone/android/` is committed** (generated once by `npx cap add android`, Capacitor 9.1.0: JDK 21, compile/target SDK 37, min Android 8, AGP 9.4.1, Gradle 9.8.2). `app/build.gradle` is edited by hand: version from `-PappVersionName` / `-PappVersionCode`, signing from `phone/keystore/keystore.properties`. Always build through the script, never `gradlew` directly.
+- **One version for desktop and phone**, the root `package.json`'s; versionCode = major × 1 000 000 + minor × 1 000 + patch. The script refuses to build a version whose APK already sits in `phone/apk/` — bump first. APKs are NOT in `dist/`: `nextron build` empties that folder on every `deploy:prod`.
+- **The signing key** (`phone/keystore/`, gitignored, created by the first build on Dec 5 2026) must never be committed and never be lost: Android installs an update only over an app signed with the same key. Its certificate fingerprint is committed as `phone/signing-fingerprint.txt` (public information); the script stops when the key is missing or different instead of making a new one, and asks `apksigner` who signed the finished APK.
+- **Toolchain on the dev PC** (installed Dec 5 2026): Temurin JDK 21 (`C:\Program Files\Eclipse Adoptium`), Android SDK in `%LOCALAPPDATA%\Android\Sdk`. No environment variables — the script finds both and passes them to Gradle. Google's SDK tool is now `cmdline-tools\latest\bin\android.exe sdk install …` (`sdkmanager` is deprecated; package names use `/`, e.g. `platforms/android-37.0`). Smart App Control lets the build run.
+- **Distribution:** the user uploads the APK to their Google Drive and installs it from there. Nothing phone-related is ever published on GitHub (no Releases, Pages or workflow artifacts). On the user's Samsung phone **Auto Blocker must be off to install** (Settings → Security and privacy → Auto Blocker); 0.9.0 went on that way on Dec 5 2026 and showed page address `https://localhost`, Chrome 158.
+- `phone/spike/` (the data-path spike of Nov 2026, port 8890 too) stays as the reference for piece 3's `turso-executor.ts`.
+
 ## Sandbox mode (Oct 2026)
 
 "Try a sandbox" (Overview toolbar, left of Optimize) lets the user experiment on a COPY of the database and then throw it away or keep it. `main/sandbox.ts` owns it; `shared/db.ts` makes it possible.

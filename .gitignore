@@ -53,6 +53,15 @@ _archived
 /prisma/sync.json
 /prisma/replica.db*
 
+# Phone app (plans/phone-app.md). keystore/ holds the key every APK is signed
+# with, and its password — it lives ONLY on the dev PC (plus the user's private
+# backup) and must never reach this public repo. dist/ is Vite's output and
+# apk/ the finished APKs (uploaded to Google Drive by hand, never to GitHub).
+# phone/android/ IS committed; its own .gitignore covers the Gradle output.
+/phone/keystore/
+/phone/dist/
+/phone/apk/
+
 # The demo app's own folder (scripts/demo/): demo.db plus, during the tour's
 # sync step, its sync.json and the local copy of the mock cloud — kept apart
 # from prisma/ so a tour run can never leave dev.db pointed at the mock.
