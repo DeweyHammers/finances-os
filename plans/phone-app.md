@@ -333,8 +333,9 @@ installed on the user's phone and confirmed the same day ("Looks right").
 
 **Piece 6 status (2026-12-05, branch `phone-plan`, version 0.14.0):** the
 Plan tab is built and checked in the browser against the mock; the trial APK
-(`phone/apk/Finances-OS-phone-0.14.0.apk`, versionCode 14000) is waiting for
-the check on the phone. (Piece 5 merged the same day as PR 45.)
+(`phone/apk/Finances-OS-phone-0.14.0.apk`, versionCode 14000) was installed
+on the user's phone and confirmed the same day ("Looks right"). (Piece 5
+merged that day as PR 45.)
 
 - **One copy of the arithmetic, again.** The Plan page's calculations sat in
   `BudgetPage.tsx` (the group tree with assigned / activity / the
