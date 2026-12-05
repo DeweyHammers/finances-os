@@ -157,10 +157,13 @@ export function explainFailure(error: unknown): string {
     return "There is no database at this address. Check the URL.";
   }
   if (/failed to fetch|fetch failed|networkerror|network error|load failed|timed? ?out|ENOTFOUND|ECONNREFUSED/i.test(text)) {
-    return "Can't reach the database. Check the URL and your connection.";
+    return UNREACHABLE_TEXT;
   }
   return (err?.message ?? String(error)).slice(0, 200);
 }
+
+/** What explainFailure says when the request never got an answer (exported so a screen can recognise it). */
+export const UNREACHABLE_TEXT = "Can't reach the database. Check the URL and your connection.";
 
 const EMPTY_DATABASE =
   "This database has no Finances OS data yet. Connect the desktop app to it first (Settings → Phone & sync), then try again. Nothing was changed.";

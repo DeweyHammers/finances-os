@@ -188,6 +188,80 @@ padding, and the saved values surviving an app restart.
   page's local storage — "Forget this device" there removes it. The rule
   stands for Claude: only the mock in the browser.
 
+**Piece 4 status (2026-12-05, branch `phone-cash`, version 0.12.0):** the Cash
+tab and the transaction form are built and checked in the browser against the
+mock; the trial APK (`phone/apk/Finances-OS-phone-0.12.0.apk`, versionCode
+12000) is waiting for the user's phone check, and nothing is committed until
+then. The desktop half (sync on quit) merged first as PR 43 (0.11.0).
+
+- **Screens.** `screens/cash/AccountsScreen.tsx` (open accounts with their
+  balances and a total; a closed account is hidden) → `LedgerScreen.tsx`
+  (`/cash/:accountId`: balance, rows newest first, 60 at a time with "Show
+  older") → `TransactionScreen.tsx` (`/transaction/new[?account=…]` and
+  `/transaction/:id`, full screen with no tabs or status line under it) with
+  `CategoryPicker.tsx` (full-screen list: the Plan's groups, subsections and
+  items with what each has available, the desktop's colours).
+  `components/AddFab.tsx` is the "+" on every tab and in a ledger, shown only
+  while connected; from a ledger the form starts on that account, otherwise
+  on the account named "Checking" (else the first open one).
+- **The phone writes the desktop's row.** The pure parts of the desktop's
+  form moved out of `TransactionFormFields.tsx` unchanged, into
+  `renderer/lib/transaction-form.ts` (`stateToValues`, the date rule) and
+  `renderer/lib/category-picker.ts` (available per item, the grouped list);
+  the desktop component re-exports them. `phone/src/data/transaction-form.ts`
+  builds its row through `stateToValues`, and
+  `transaction-form.test.ts` pins phone row == desktop row field for field
+  (outflow, inflow "Income", an edit that keeps the time of day, a moved
+  date, a moved account) on a real `DataStore` over `node:sqlite`.
+- **Rows the desktop reads as ISO text.** `DataStore` hands back `Date`
+  objects; the desktop's maths gets ISO strings through its HTTP API. The
+  phone's `useList` therefore passes every row through JSON (`asApiRows`), so
+  `computeAccountBalance`, `computeAvailableByItemId` and the rest see exactly
+  the shape they see on the desktop.
+- **Different from the desktop on purpose.** (1) A new payee is created on
+  SAVE, not when the field loses focus: an abandoned form leaves no stray
+  payee. Suggestions are chips under the field (most recently used first
+  while it is empty, matches while typing). (2) A failed save keeps the form
+  open with the reason and can be tried again; the form is NOT behind the
+  connection gate, so a dropped connection never throws away what was typed.
+  (3) **No transfers and no balance adjustments**: both are shown in the
+  ledger ("Transfer", "Manual Balance Adjustment", no category line) and a
+  tap explains that they are changed in the desktop app — a transfer is two
+  rows that must stay in step. (4) An inflow has no category field (it goes
+  to Ready to Assign) and offers the memo "Income" as a chip, the memo the
+  Plan recognises a paycheck by.
+- **Back button.** `use-android-back.ts` now has a stack of open layers
+  (`useBackHandler(open, close)`): back closes the category picker or a
+  confirm dialog before it leaves the screen.
+- **Browser check at 412×915** against the mock on its own page,
+  **`phone-dev-mock` (port 8891)** — a second Vite server on another origin,
+  because the page on 8890 still held the user's real connection and the new
+  code can write. `scripts/phone-fill-mock.ts --cash` adds made-up rows for
+  everything the Cash tab draws (a second and a closed account, payees, a
+  group with a subsection, 84 purchases, a transfer pair, an adjustment, a
+  row whose category was deleted). Walked: accounts and totals; ledger paging
+  (60 + 33); the transfer and adjustment explanations; the "(deleted)"
+  category; Add from a ledger and from a tab (messages for a missing amount /
+  category, `1x2.3.456` typed → `12.34`, a new payee, the picker); the saved
+  row on top and the balance moved; Edit; Delete behind its confirm; an
+  inflow with the Income chip; the mock stopped mid-form → "Not saved. Can't
+  reach the database…" with the form intact → mock back → the same Save went
+  through. 626 tests in the whole suite.
+- **First phone check (0.12.0, same day): installed, one finding** — a gap
+  between the Save bar and the keyboard with the form showing through it.
+  A sticky element stops at the scrolling area's PADDING, not at its edge,
+  so `bottom: 0` left the page's 16px bottom padding under the bar; it only
+  shows once the form is taller than the screen, which the keyboard causes
+  (reproduced in the browser at 412×500). The bar's `bottom` is now minus
+  that padding. Rebuilt as **0.12.1** (versionCode 12001). Check a pinned
+  bar in a SHORT viewport from now on, not only at 412×915.
+- **For the phone check:** log a purchase, see it in the desktop ledger after
+  the desktop's next sync (focus the window, or within a minute); edit and
+  delete one; the back button on the picker and the form; the keyboard not
+  covering Save. The desktop needs 0.11.0+ installed (`npm run deploy:prod`)
+  for sync on quit — without it a phone write made while the PC holds
+  unpushed changes is still the conflict the dialog explains.
+
 ## Spike results (step 1)
 
 **Against the mock — done 2026-11-09, branch `phone-spike`.**
@@ -533,6 +607,9 @@ user through it if that day comes.
   (`scripts/demo/`). dev.db and PROD are never opened. Every screen is
   walked here before an APK is built. **Never type the user's real Turso URL
   or token into the browser check**; the real database is for the phone.
+  Since piece 4 the page can WRITE, so the check runs on `phone-dev-mock`
+  (port 8891, its own origin and therefore its own saved connection) and the
+  mock is filled with `npx tsx scripts/phone-fill-mock.ts --cash`.
 - **Parity tests** (`phone/src/**/*.test.tsx`, Vitest, generic data): for a
   fixture month the Overview screen shows the same income / bills / surplus
   per week as `OverviewPage`'s numbers from the same functions; the Plan
