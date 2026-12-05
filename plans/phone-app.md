@@ -405,6 +405,102 @@ merged that day as PR 45.)
   subsection; closing and opening a group; scrolling with the bar staying at
   the top.
 
+**Piece 7 status (2026-12-05, branch `phone-costs`, version 0.15.0):** the
+Costs tab, the app's own icon and splash screen and the dark status bar are
+built; the Costs tab is checked in the browser against the mock, and the
+trial APK (`phone/apk/Finances-OS-phone-0.15.0.apk`, 1.7 MB, versionCode
+15000) was installed on the user's phone and **confirmed the same day**
+("Looks right" — the icon, the splash and the status bar can only be seen
+there), with one change asked for, see the end of this block. (Piece 6
+merged that day as PR 46.)
+
+- **Costs tab**, `screens/costs/CostsScreen.tsx` + `data/costs.ts`: one card
+  per list, each with its count and total in the head, which opens and
+  closes it. **Bills** (per month): name, regular amount, "Due 15th", by due
+  day; a bill with a temporary amount from this month on carries the
+  desktop's amber line under the amount ("$40.00 · Dec 2026 – Feb 2027").
+  **Personal** (per month): name, amount and its cadence — "Every Week",
+  "Week 2", "Split Monthly" as indigo chips, a plain day as "Due 5th".
+  **Yearly costs** (per YEAR): name, amount, "Mar 15", in calendar order.
+  Nothing to add, edit or delete; an empty list shows the desktop page's own
+  empty-state words; loading = skeleton rows.
+- **The totals are the Overview's three summary numbers for THIS calendar
+  month** (`billsMonthlyTotal`, `personalMonthlyTotal` with
+  `viewPayWeekCount`, `yearlyCostsTotal` from `overview-model.ts`). So the
+  Bills total counts a temporary amount, and says so when that makes it
+  differ ("Usually $1,180.00 — a temporary amount counts in Dec 2026."); the
+  Personal total counts an Every Week amount once per pay week of the month
+  and says how many it has. No month picker: the lists do not depend on a
+  month, only those two sentences do.
+- **One copy of the words.** What the three desktop list pages wrote inline
+  (the due day with its ordinal, the temporary-amount line, the cadence and
+  whether it is a chip, the yearly date and its sort order, the empty-state
+  texts) moved UNCHANGED into `renderer/lib/costs-model.ts`; the pages'
+  cells call it and the phone calls it. Checked on the demo app: the three
+  pages read as before. No parity test renders the desktop here — the pages
+  are a DataGrid, which draws no rows in jsdom — so the chain is:
+  `renderer/lib/costs-model.test.ts` (14) pins the words both apps print,
+  `phone/src/data/costs.test.ts` (18) pins the lists, their order and the
+  totals (required to equal `buildOverview(...).totals` for the same month,
+  on three months), `screens/costs/CostsScreen.test.tsx` (16) pins the
+  screen. 741 tests in the whole suite.
+- **The last placeholder is gone**: `screens/tabs.tsx` and `ComingScreen.tsx`
+  are deleted.
+- **Icon and splash**, from the logo (`resources/icon.svg` without its
+  rounded tile) on the canvas colour `#0f172a`. Sources:
+  `phone/assets/*.svg` (README beside them). `npm run phone:assets`
+  (`scripts/phone-assets.mjs`) runs `@capacitor/assets` 4.0.0 (a root
+  devDependency) and then fixes two things the tool does: it insets the
+  adaptive icon's BACKGROUND picture like the foreground, leaving the outer
+  sixth of that layer transparent, so the icon XML is rewritten to a solid
+  `@color/ic_launcher_background` and the background PNGs are removed; and
+  it re-saves `AndroidManifest.xml` reformatted, which is put back. No
+  `splash-dark` source (one look; a second identical set would double the
+  pictures). The generated files under `phone/android/app/src/main/res/` are
+  committed; the build only packs them. The APK grew from 1.3 to 1.7 MB —
+  the splash pictures Android 8–11 use.
+- **What Android 12+ shows at start** (the user's phone): the system's own
+  splash, an icon on one colour. `styles.xml` → `AppTheme.NoActionBarLaunch`
+  sets `windowSplashScreenBackground` = `@color/canvas` and
+  `windowSplashScreenAnimatedIcon` = `@drawable/splash_icon` (the icon's
+  foreground with the same 16.7% inset, or the system's round cut would clip
+  the shield). Read from core-splashscreen 1.2.0's own resources: on API 31+
+  its `Theme.SplashScreen` hands exactly those two values to the system, and
+  the default icon is otherwise Android's generic one. Confirmed in the
+  built APK with `aapt2 dump resources`.
+- **Status bar = canvas.** The page already drew under the status bar
+  (edge-to-edge, the top bar's own colour), so the bar's COLOUR was right;
+  what was wrong is what Capacitor's SystemBars plugin does by default
+  (read in its source, `@capacitor/android` 9.1.0): the clock and icons
+  follow the PHONE's light / dark mode — dark icons on the app's dark bar
+  while the phone is in light mode — and the window behind the WebView is
+  the theme's default, white in light mode. Now `capacitor.config.ts` →
+  `plugins.SystemBars.style: "DARK"` (light icons, always),
+  `initialViewportFitValueHint: "cover"` (no padded first frames) and
+  `android.backgroundColor: "#0f172a"`; `AppTheme.NoActionBar` has
+  `android:windowBackground` = `@color/canvas`. The colour is written in
+  four places that must agree (listed in `phone/assets/README.md`).
+- **Browser check at 412×915 and 360×640** on `phone-dev-mock` with the
+  `--plan` household (its bills include a temporary amount for December):
+  the three cards with their totals, both sentences, a card closing and
+  opening, no sideways scroll, no console errors.
+- **For the phone check:** the new icon on the home screen and in the app
+  drawer; the splash (logo on dark, no white flash before the page); the
+  clock and status icons light and readable on every tab, also with the
+  phone in LIGHT mode; the Costs tab's totals against the desktop Overview's
+  three tiles for this month, and a bill with a temporary amount if there
+  is one.
+
+**Piece 7, after the phone check (2026-12-05, version 0.15.1):** the user
+confirmed 0.15.0 on the phone ("Looks right") and asked for one change: **the
+Plan is the home page, and Plan and Overview swap places.** The tabs are now
+Plan · Overview · Cash · Costs; the app opens on the Plan (`#/`), the Overview
+is `#/overview` (the old `#/plan` falls through to the start page), and
+Android's back button on any other tab goes to the Plan, on the Plan it sends
+the app to the background. Checked in the browser; shipped as 0.15.1 with the
+rest of piece 7. "Screens" below still numbers the Overview first — its
+descriptions are unchanged, only the order and the start page moved.
+
 ## Spike results (step 1)
 
 **Against the mock — done 2026-11-09, branch `phone-spike`.**
@@ -497,6 +593,9 @@ Two things the live run turned up:
 
 Four bottom tabs + a top bar (title, gear → Settings). MUI `BottomNavigation`,
 safe-area aware. Android's back button pops the in-app history.
+**Since 0.15.1 (user decision, Dec 5 2026) the tab order is Plan · Overview ·
+Cash · Costs and the app starts on the Plan**, not on the Overview as written
+below.
 
 1. **Overview** (start, read-only). The current pay week first and expanded:
    income, bills due (with the desktop's split/skip subtitles), personal
@@ -719,6 +818,9 @@ By the script (`npm run phone:build` → `scripts/phone-build.mjs`):
    and print a loud note: back this folder up privately — a lost key means
    the next APK cannot update the installed one (uninstall = the phone's
    settings are lost; no data lives on the phone).
+   (The launcher icon and the splash pictures are NOT made here: they are
+   committed under `phone/android/app/src/main/res/` and come from
+   `npm run phone:assets`, run only when the logo changes — piece 7.)
 3. `gradlew assembleRelease` signed with that key →
    `phone/apk/Finances-OS-phone-<version>.apk` (the version from the root
    `package.json`; `versionCode` derived from it so Android accepts it as an

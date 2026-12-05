@@ -18,7 +18,7 @@ import { PersonalCreate } from "./create";
 import { PersonalEdit } from "./edit";
 import { ResourceList } from "../shared/ResourceList";
 import PersonIcon from "@mui/icons-material/Person";
-import { getOrdinal } from "../../lib/date-utils";
+import { COSTS_EMPTY_WORDS, personalSchedule } from "../../lib/costs-model";
 
 export const PersonalList = () => {
   const columns = useMemo<GridColDef[]>(
@@ -57,10 +57,9 @@ export const PersonalList = () => {
         width: 180,
         headerAlign: "center",
         renderCell: (params) => {
-          const isWeekly = !!params.value;
-          const isSplit = !!params.row.splitAcrossWeeks;
-          const dueDate = params.row.dueDate;
-          const weekOfMonth = params.row.weekOfMonth;
+          // Which words, and whether they are a chip: lib/costs-model.ts (the
+          // phone's Costs tab shows the same cadence).
+          const schedule = personalSchedule(params.row);
           const chipSx = {
             display: "flex",
             alignItems: "center",
@@ -73,12 +72,10 @@ export const PersonalList = () => {
             fontWeight: 900,
             borderLeft: "3px solid rgba(129,140,248,0.5)",
           };
-          if (isSplit) return <Box sx={chipSx}>Split Monthly</Box>;
-          if (isWeekly) return <Box sx={chipSx}>Every Week</Box>;
-          if (weekOfMonth != null) return <Box sx={chipSx}>Week {weekOfMonth}</Box>;
+          if (schedule.chip) return <Box sx={chipSx}>{schedule.text}</Box>;
           return (
             <Typography sx={{ color: "text.secondary", fontSize: "0.9rem" }}>
-              Due {dueDate}{getOrdinal(Number(dueDate))}
+              {schedule.text}
             </Typography>
           );
         },
@@ -97,8 +94,7 @@ export const PersonalList = () => {
       emptyState={{
         icon: <PersonIcon />,
         accent: "#818cf8",
-        title: "No personal expenses yet",
-        description: "Personal expenses are your everyday spending: groceries, gas, fun money. Setting them here reserves an allowance from every paycheck, so you can see what is truly left over.",
+        ...COSTS_EMPTY_WORDS.personal,
       }}
       gridSx={{
         "& .MuiDataGrid-cell[data-field='repeatWeekly']": {

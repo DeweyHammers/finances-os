@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The logo as Android 12+ shows it on the splash screen
+  (styles.xml → windowSplashScreenAnimatedIcon).
+
+  The system cuts a splash icon to a circle two thirds of its box wide, the
+  same rule as for a launcher icon's layers. ic_launcher_foreground.png is
+  drawn to fill the VISIBLE part, so it gets the same inset here as in
+  mipmap-anydpi-v26/ic_launcher.xml — without it the shield's corners would be
+  cut off.
+-->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@mipmap/ic_launcher_foreground"
+    android:inset="16.7%" />

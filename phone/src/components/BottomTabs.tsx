@@ -1,6 +1,8 @@
 /**
  * BottomTabs — the four tabs at the bottom of the screen (plans/phone-app.md →
- * "Screens"). Overview is the start page.
+ * "Screens"). Plan is the start page and the first tab, Overview the second
+ * (user decision, Dec 5 2026 — the plan had them the other way round until
+ * the first complete APK: the Plan is what gets looked at most on the phone).
  *
  * Icons are the ones the desktop's sider uses for the same pages. The bar
  * pads itself above the phone's gesture / navigation bar
@@ -20,8 +22,8 @@ export interface TabDefinition {
 
 /** The tabs, in order. `path` is the route; "/" is the start page. */
 export const TABS: readonly TabDefinition[] = [
-  { path: "/", label: "Overview", icon: <SpaceDashboardIcon /> },
-  { path: "/plan", label: "Plan", icon: <PieChartIcon /> },
+  { path: "/", label: "Plan", icon: <PieChartIcon /> },
+  { path: "/overview", label: "Overview", icon: <SpaceDashboardIcon /> },
   { path: "/cash", label: "Cash", icon: <AccountBalanceWalletIcon /> },
   { path: "/costs", label: "Costs", icon: <ReceiptLongIcon /> },
 ];

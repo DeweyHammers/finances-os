@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  The launcher icon on Android 8+: the logo over the app's canvas colour.
+  Written by scripts/phone-assets.mjs (npm run phone:assets): edit there.
+  The foreground PNG is drawn to fill the VISIBLE part of the layer, so it is
+  inset by the sixth on each side that a launcher's mask may cut away.
+-->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/ic_launcher_background"/>
-    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground>
+        <inset android:drawable="@mipmap/ic_launcher_foreground" android:inset="16.7%" />
+    </foreground>
 </adaptive-icon>

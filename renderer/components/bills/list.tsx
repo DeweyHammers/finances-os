@@ -20,9 +20,8 @@ import { BillCreate } from "./create";
 import { BillEdit } from "./edit";
 import { ResourceList } from "../shared/ResourceList";
 import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
-import { getOrdinal } from "../../lib/date-utils";
 import { billMonthKey } from "../../lib/pay-period-utils";
-import { formatBillOverrideRange, groupBillOverrideRanges } from "../../lib/bill-overrides";
+import { COSTS_EMPTY_WORDS, billTemporaryAmountLine, dayWithOrdinal } from "../../lib/costs-model";
 import { TOOLTIP_AMBER } from "../../lib/tooltip-styles";
 
 export const BillList = () => {
@@ -61,8 +60,9 @@ export const BillList = () => {
           // Wide enough for the temporary-amount line under the amount.
           width: 230,
           renderCell: (params) => {
-            // This month's and later temporary amounts, as readable runs.
-            const ranges = groupBillOverrideRanges(overrides, String(params.row.id), thisMonth);
+            // This month's and later temporary amount, as one readable line
+            // (lib/costs-model.ts — the phone's Costs tab shows the same one).
+            const temporary = billTemporaryAmountLine(overrides, String(params.row.id), thisMonth);
             const regular = (
               <Typography
                 sx={{ fontWeight: 700, color: "primary.light", fontSize: "1rem" }}
@@ -70,7 +70,7 @@ export const BillList = () => {
                 ${Number(params.value).toFixed(2)}
               </Typography>
             );
-            if (ranges.length === 0) return regular;
+            if (temporary === null) return regular;
             return (
               <Box
                 sx={{
@@ -84,8 +84,7 @@ export const BillList = () => {
               >
                 {regular}
                 <Typography sx={{ color: TOOLTIP_AMBER, fontSize: "0.72rem", fontWeight: 700, whiteSpace: "nowrap" }}>
-                  ${ranges[0].amount.toFixed(2)} · {formatBillOverrideRange(ranges[0])}
-                  {ranges.length > 1 ? ` +${ranges.length - 1} more` : ""}
+                  {temporary}
                 </Typography>
               </Box>
             );
@@ -98,8 +97,7 @@ export const BillList = () => {
           width: 120,
           renderCell: (params) => (
             <Typography sx={{ color: "text.secondary", fontSize: "1rem" }}>
-              {params.value}
-              {getOrdinal(params.value)}
+              {dayWithOrdinal(params.value)}
             </Typography>
           ),
         },
@@ -118,8 +116,8 @@ export const BillList = () => {
       emptyState={{
         icon: <ReceiptLongIcon />,
         accent: "#f43f5e",
-        title: "No bills yet",
-        description: "Add the bills you pay every month, like rent, utilities, phone and insurance. Finances OS uses each due date to work out which paycheck should cover it, so nothing sneaks up on you.",
+        // The words live in lib/costs-model.ts: the phone's Costs tab says the same.
+        ...COSTS_EMPTY_WORDS.bills,
       }}
       initialSorters={[{ field: "dueDate", order: "asc" }]}
     />

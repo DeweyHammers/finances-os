@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      The app's canvas colour: the web page's own background (#0f172a, the
+      desktop theme's `background.default`). Everything Android draws before
+      or around the page uses it, so nothing flashes white: the window behind
+      the WebView (and so the status and navigation bar areas), and the
+      splash screen. Keep it equal to `backgroundColor` in capacitor.config.ts
+      and to the fill of the pictures in phone/assets/.
+    -->
+    <color name="canvas">#0F172A</color>
+</resources>
