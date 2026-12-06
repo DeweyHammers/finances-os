@@ -8,8 +8,11 @@
  *     while any of them is out of sync with the plan — how many;
  *   - in an open card one row per envelope: the desktop row's label
  *     ("Streaming ($15.00 - 4th)"), what was assigned this month, and what is
- *     available as the desktop's coloured pill. A subsection is a small
- *     heading with its own total, between the rows where the desktop has it.
+ *     available as the desktop's coloured pill. A subsection is ONE block
+ *     between the rows where the desktop has it: its small heading (with its
+ *     own total) and its envelopes share a rail down the left and sit on a
+ *     light tint — the desktop's look, so it is plain which envelopes are in
+ *     the subsection and which are not.
  *
  * The amber ⚠ is the desktop's "Out of sync with plan" badge, decided by the
  * same function; a tap on such a row shows the sentence the desktop keeps in
@@ -29,10 +32,11 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import PieChartIcon from "@mui/icons-material/PieChart";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import { formatMoney } from "../../../../renderer/lib/cents";
+import { SUBSECTION_HEADER_TINT, SUBSECTION_ITEMS_TINT, SUBSECTION_RAIL } from "../../../../renderer/lib/constants";
 import { NOT_CHARGED_EXPLANATION, type ReadyToAssignState } from "../../../../renderer/lib/plan-model";
 import { ScreenMessage, SkeletonRows } from "../../components/ConnectionGate";
 import { useToday } from "../../data/overview";
-import { usePlan, type PlanGroupView, type PlanItemView, type PlanView } from "../../data/plan";
+import { usePlan, type PlanGroupView, type PlanItemView, type PlanRowView, type PlanView } from "../../data/plan";
 
 const RED = "#f43f5e";
 const GREEN = "#3DBC83";
@@ -157,13 +161,13 @@ function Note({ color, title, text, testId }: { color: string; title: string; te
  * something to explain (a ⚠, or a payment marked not charged) is a button —
  * a tap opens the explanation, another closes it.
  */
-function EnvelopeRow({ envelope, indented = false }: { envelope: PlanItemView; indented?: boolean }) {
+function EnvelopeRow({ envelope }: { envelope: PlanItemView }) {
   const [open, setOpen] = useState(false);
   const { item, label, badge, notCharged } = envelope;
   const explains = badge.showOutOfSync || notCharged !== null;
 
   const body = (
-    <Box sx={{ width: "100%", display: "flex", alignItems: "flex-start", gap: 1.5, py: 1, pl: indented ? 1.5 : 0 }}>
+    <Box sx={{ width: "100%", display: "flex", alignItems: "flex-start", gap: 1.5, py: 1 }}>
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
           {/* The label may wrap: its amount and due day are the point, an ellipsis would hide them. */}
@@ -215,16 +219,56 @@ function EnvelopeRow({ envelope, indented = false }: { envelope: PlanItemView; i
 
 // ── A group ──────────────────────────────────────────────────────────────────
 
-/** A subsection's small caps heading with what its envelopes hold together. */
-function SubsectionHeading({ name, availableCents }: { name: string; availableCents: number }) {
+/**
+ * How far a subsection's block reaches into the card's side padding on the
+ * right. Its tint then runs a little past the Available pills, while the
+ * pills themselves stay in one column with the rows outside the block (the
+ * block gives the same amount back as its own padding).
+ */
+const SUBSECTION_OVERHANG = 1;
+
+/**
+ * A subsection as ONE block, the desktop's look (renderer/lib/constants.ts →
+ * SUBSECTION_RAIL): a rail down the left of its heading AND its envelopes, a
+ * light tint behind the heading and a fainter one behind the envelopes, and a
+ * little room above and below. Before Dec 2026 it was a heading followed by
+ * slightly indented rows, and where the subsection ended was a guess (the
+ * same complaint the desktop's Plan had).
+ *
+ * The phone only reads the Plan, so there is no arrow and nothing to drag: an
+ * empty subsection just says so.
+ */
+function SubsectionBlock({ row }: { row: Extract<PlanRowView, { kind: "subsection" }> }) {
+  const side = { pl: 1.5, pr: SUBSECTION_OVERHANG };
   return (
-    <Box data-testid="plan-subsection" sx={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 2, pt: 1.25, pb: 0.25 }}>
-      <Typography sx={{ fontSize: "0.68rem", fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: "primary.light", overflowWrap: "anywhere" }}>
-        {name}
-      </Typography>
-      <Typography sx={{ fontSize: "0.8rem", fontWeight: 700, color: "text.secondary", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
-        {formatMoney(availableCents)}
-      </Typography>
+    <Box
+      data-testid="plan-subsection-block"
+      data-subsection={row.id}
+      sx={{ my: 1, mr: -SUBSECTION_OVERHANG, borderLeft: `2px solid ${SUBSECTION_RAIL}`, borderRadius: "0 6px 6px 0", overflow: "hidden" }}
+    >
+      {/* The heading: small caps name, and what the envelopes hold together. */}
+      <Box
+        data-testid="plan-subsection"
+        sx={{ ...side, display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 2, py: 0.75, bgcolor: SUBSECTION_HEADER_TINT }}
+      >
+        <Typography sx={{ fontSize: "0.68rem", fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: "primary.light", overflowWrap: "anywhere" }}>
+          {row.name}
+        </Typography>
+        <Typography sx={{ fontSize: "0.8rem", fontWeight: 700, color: "text.secondary", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
+          {formatMoney(row.availableCents)}
+        </Typography>
+      </Box>
+      {/* Its envelopes, beside the same rail. */}
+      <Box data-testid="plan-subsection-rows" sx={{ ...side, bgcolor: SUBSECTION_ITEMS_TINT }}>
+        {row.items.length === 0 && (
+          <Typography sx={{ fontSize: "0.82rem", fontStyle: "italic", color: "text.secondary", py: 1 }}>Nothing in it yet.</Typography>
+        )}
+        {row.items.map((envelope, index) => (
+          <Box key={envelope.item.id} sx={{ borderTop: index === 0 ? "none" : HAIRLINE }}>
+            <EnvelopeRow envelope={envelope} />
+          </Box>
+        ))}
+      </Box>
     </Box>
   );
 }
@@ -272,13 +316,7 @@ function GroupCard({ group, open, onToggle }: { group: PlanGroupView; open: bool
               </Box>
             ) : (
               <Box key={row.id} sx={{ borderTop: index === 0 ? "none" : HAIRLINE }}>
-                <SubsectionHeading name={row.name} availableCents={row.availableCents} />
-                {row.items.length === 0 && (
-                  <Typography sx={{ fontSize: "0.82rem", color: "text.secondary", pl: 1.5, pb: 1 }}>Nothing in it yet.</Typography>
-                )}
-                {row.items.map((envelope) => (
-                  <EnvelopeRow key={envelope.item.id} envelope={envelope} indented />
-                ))}
+                <SubsectionBlock row={row} />
               </Box>
             ),
           )}

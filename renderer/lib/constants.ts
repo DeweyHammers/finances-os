@@ -25,6 +25,16 @@ export const COLORS = {
 export const DIALOG_BAND_BG = "rgba(15, 23, 42, 0.5)";
 export const DIALOG_BAND_BORDER = "rgba(148, 163, 184, 0.14)";
 
+// A Plan subsection's look — what ties its heading and its items together and
+// sets them apart from the rows of the group around it (Dec 2026): one thin
+// indigo rail down the left of both, a light tint behind the heading and a
+// fainter one behind the items. Shared by the desktop's Plan table
+// (components/budget/BudgetTable.tsx) and the phone's Plan tab
+// (phone/src/screens/plan/PlanScreen.tsx), so the two cannot drift apart.
+export const SUBSECTION_RAIL = "rgba(129, 140, 248, 0.25)";
+export const SUBSECTION_HEADER_TINT = "rgba(129, 140, 248, 0.04)";
+export const SUBSECTION_ITEMS_TINT = "rgba(129, 140, 248, 0.025)";
+
 export const MONTHS = [
   "January",
   "February",
