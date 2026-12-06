@@ -7,8 +7,9 @@
  *   - one card per group: its name, what its envelopes hold together, and —
  *     while any of them is out of sync with the plan — how many;
  *   - in an open card one row per envelope: the desktop row's label
- *     ("Streaming ($15.00 - 4th)"), what was assigned this month, and what is
- *     available as the desktop's coloured pill. A subsection is ONE block
+ *     ("Streaming ($15.00 - 4th)") and what is available as the desktop's
+ *     coloured pill (not what was assigned this month — the user asked for
+ *     that line to go). A subsection is ONE block
  *     between the rows where the desktop has it: its small heading (with its
  *     own total) and its envelopes share a rail down the left and sit on a
  *     light tint — the desktop's look, so it is plain which envelopes are in
@@ -129,6 +130,16 @@ function ReadyToAssign({ view }: { view: PlanView }) {
 
 // ── An envelope ──────────────────────────────────────────────────────────────
 
+/**
+ * The Available pill's height in px, which the label's first line takes too:
+ * a row is usually ONE line now (label left, pill right), and the label's
+ * text is shorter than the pill, so without this it sat 4px above the pill's
+ * middle. The row itself stays top-aligned — a wrapped label, "not charged"
+ * and an opened explanation grow downwards while the pill stays up beside
+ * the first line.
+ */
+const PILL_HEIGHT = 29;
+
 /** What an envelope has available: the desktop's pill (AvailableCell.tsx) — red below zero, green above, plain at zero. */
 function AvailablePill({ cents }: { cents: number }) {
   const look =
@@ -138,7 +149,10 @@ function AvailablePill({ cents }: { cents: number }) {
         ? { bg: "rgba(255, 255, 255, 0.04)", text: "text.secondary" }
         : { bg: "rgba(61, 188, 131, 0.15)", text: GREEN };
   return (
-    <Box data-testid="row-available" sx={{ flexShrink: 0, bgcolor: look.bg, borderRadius: "999px", px: 1.25, py: 0.4 }}>
+    <Box
+      data-testid="row-available"
+      sx={{ flexShrink: 0, minHeight: PILL_HEIGHT, display: "flex", alignItems: "center", bgcolor: look.bg, borderRadius: "999px", px: 1.25, py: 0.4 }}
+    >
       <Typography sx={{ fontSize: "0.92rem", fontWeight: 800, color: look.text, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
         {formatMoney(cents)}
       </Typography>
@@ -157,9 +171,14 @@ function Note({ color, title, text, testId }: { color: string; title: string; te
 }
 
 /**
- * One envelope: label, "Assigned $…" and the Available pill. A row that has
- * something to explain (a ⚠, or a payment marked not charged) is a button —
- * a tap opens the explanation, another closes it.
+ * One envelope: its label and the Available pill, nothing else. A row that
+ * has something to explain (a ⚠, or a payment marked not charged) is a
+ * button — a tap opens the explanation, another closes it.
+ *
+ * Until 0.15.6 a small "Assigned $…" line sat under the label. The user
+ * asked for it to go from the phone's Plan (Dec 6 2026) — don't bring it
+ * back. The row is laid out for a second line all the same: "not charged"
+ * and the explanations still go under the label.
  */
 function EnvelopeRow({ envelope }: { envelope: PlanItemView }) {
   const [open, setOpen] = useState(false);
@@ -169,7 +188,7 @@ function EnvelopeRow({ envelope }: { envelope: PlanItemView }) {
   const body = (
     <Box sx={{ width: "100%", display: "flex", alignItems: "flex-start", gap: 1.5, py: 1 }}>
       <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+        <Box data-testid="row-label" sx={{ minHeight: PILL_HEIGHT, display: "flex", alignItems: "center", gap: 0.75 }}>
           {/* The label may wrap: its amount and due day are the point, an ellipsis would hide them. */}
           <Typography sx={{ fontSize: "0.95rem", fontWeight: 600, lineHeight: 1.3, overflowWrap: "anywhere" }}>{label}</Typography>
           {badge.showOutOfSync && (
@@ -178,9 +197,6 @@ function EnvelopeRow({ envelope }: { envelope: PlanItemView }) {
             </Box>
           )}
         </Box>
-        <Typography data-testid="row-assigned" sx={{ fontSize: "0.78rem", color: "text.secondary", fontVariantNumeric: "tabular-nums" }}>
-          Assigned {formatMoney(item.assignedCents)}
-        </Typography>
         {notCharged && (
           <Typography data-testid="row-not-charged" sx={{ fontSize: "0.78rem", fontWeight: 700, color: TEAL }}>
             {notCharged}

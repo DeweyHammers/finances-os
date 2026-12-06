@@ -368,8 +368,10 @@ merged that day as PR 45.)
   the pay week the badges are judged against); one card per group — name,
   what its envelopes hold together, a ⚠ count while any is out of sync —
   that opens and closes; inside, one row per envelope: the desktop row's
-  label ("Streaming ($15.00 - 4th)"), "Assigned $…" for this month, and
-  Available as the desktop's coloured pill; a subsection is a small heading
+  label ("Streaming (
+5.00 - 4th)") and Available as the desktop's coloured
+  pill (until 0.15.6 also "Assigned $…" for this month; removed on the
+  user's request, Dec 6 2026); a subsection is a small heading
   with its own total between the rows where the desktop has it. A row with a
   ⚠ is a button: a tap shows "Out of sync with plan" and the sentence the
   desktop keeps in the badge's tooltip. A payment marked not charged says
