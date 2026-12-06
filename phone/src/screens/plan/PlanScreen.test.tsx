@@ -104,27 +104,35 @@ describe("the Plan tab", () => {
     expect(getComputedStyle(block).borderLeftWidth).toBe("2px");
   });
 
-  it("prints each envelope's label, what was assigned this month and what is available", () => {
+  it("prints each envelope's label and what is available", () => {
     render(<PlanScreen />);
-    const expectRow = (itemId: string, label: string, assignedCents: number, availableCents: number) => {
+    const expectRow = (itemId: string, label: string, availableCents: number) => {
       const row = rowOf(itemId);
       expect(row, itemId).toHaveTextContent(label);
-      expect(within(row).getByTestId("row-assigned")).toHaveTextContent(`Assigned ${formatMoney(assignedCents)}`);
       expect(within(row).getByTestId("row-available")).toHaveTextContent(formatMoney(availableCents));
     };
     // The bill's live name and amount, not the item's stored "Rent (old name)".
-    expectRow("it-rent", "Rent ($900.00 - 1st)", 30000, 30000);
+    expectRow("it-rent", "Rent ($900.00 - 1st)", 30000);
     expect(rowOf("it-rent")).not.toHaveTextContent("old name");
     // The temporary amounts in the label.
-    expectRow("it-net", "Internet ($40.00 - 20th)", 6500, 6500);
-    expectRow("it-store", "Storage unit ($0.00 - 26th)", 0, 0);
-    expectRow("it-stream", "Streaming ($15.00 - 4th)", 1000, 0);
+    expectRow("it-net", "Internet ($40.00 - 20th)", 6500);
+    expectRow("it-store", "Storage unit ($0.00 - 26th)", 0);
+    expectRow("it-stream", "Streaming ($15.00 - 4th)", 0);
     // A carry-over from October, and an overspent envelope with its minus sign.
-    expectRow("it-gas", "Gas ($40.00)", 12000, 6950);
-    expectRow("it-fun", "Fun money ($120.00)", 6000, -1250);
-    expectRow("it-vac", "Vacation", 5000, 3800);
+    expectRow("it-gas", "Gas ($40.00)", 6950);
+    expectRow("it-fun", "Fun money ($120.00)", -1250);
+    expectRow("it-vac", "Vacation", 3800);
     // Its bill is gone: the item's own name.
-    expectRow("it-old", "Old loan", 0, 0);
+    expectRow("it-old", "Old loan", 0);
+  });
+
+  it("does not say what was assigned to an envelope (the user's choice for the phone)", () => {
+    render(<PlanScreen />);
+    // Streaming had $10.00 assigned this month and has $0.00 available: only
+    // the second number is on its row.
+    expect(rowOf("it-stream")).not.toHaveTextContent("Assigned");
+    expect(rowOf("it-stream")).not.toHaveTextContent("$10.00");
+    screen.getAllByTestId("plan-row").forEach((row) => expect(row).not.toHaveTextContent(/assigned/i));
   });
 
   it("marks exactly the envelopes that are out of sync, and a tap shows the desktop's sentence", () => {
