@@ -71,8 +71,11 @@ import {
   resolveOver,
   isSameContainer,
   moveItemBetweenContainers,
+  isSubsectionShownOpen,
+  shouldMoveWhileHovering,
+  isDropIntoCollapsedSubsection,
 } from "./plan-drag";
-import type { ItemLoc } from "./plan-drag";
+import type { DragPosition, ItemLoc } from "./plan-drag";
 import { useUpdate, useDelete } from "@refinedev/core";
 import { AvailableCell } from "./AvailableCell";
 import { formatMoney } from "../../lib/cents";
@@ -201,25 +204,74 @@ export const BudgetTable = ({
   // the cost of losing collapse state across renders/nav.
   const isOpen = (id: string) =>
     openGroups[id] === undefined ? true : openGroups[id];
-  const isOpenSub = (id: string) =>
-    openSubsections[id] === undefined ? true : openSubsections[id];
+  // A subsection without items is always drawn open (nothing to hide, and its
+  // empty drop zone must not come and go) — see isSubsectionShownOpen.
+  const isOpenSub = (sub: BudgetSubsection) =>
+    isSubsectionShownOpen(sub.items.length, openSubsections[sub.id]);
+  // The user's own choice, whatever the subsection holds right now: an item
+  // that arrived in a subsection collapsed this way would not be drawn.
+  const isSubCollapsed = (subsectionId: string) =>
+    openSubsections[subsectionId] === false;
+
+  // A subsection that has been EMPTIED while it was collapsed (its items went
+  // away with their bill, say) forgets that it was collapsed. It is drawn open
+  // anyway while empty; without this the next item dropped on its "Drag one
+  // here" area would land inside a collapsed subsection and vanish from view.
+  useEffect(() => {
+    const stale = groups
+      .flatMap((g) => g.subsections)
+      .filter((s) => s.items.length === 0 && openSubsections[s.id] === false)
+      .map((s) => s.id);
+    if (stale.length === 0) return;
+    setOpenSubsections((prev) => {
+      const next = { ...prev };
+      stale.forEach((id) => delete next[id]);
+      return next;
+    });
+  }, [groups, openSubsections]);
+
+  // Where the pointer was at the last move-while-hovering of this drag (see
+  // shouldMoveWhileHovering, rule 2). A ref: it must not cause a render.
+  const lastHoverMoveRef = useRef<DragPosition | null>(null);
 
   const handleDragStart = (e: DragStartEvent) => {
     const id = e.active.id as string;
     setActiveId(id);
     setDragOrigin(findItemLoc(groups, id));
+    lastHoverMoveRef.current = null;
   };
 
   // Cross-container item moves happen live during onDragOver so the user
   // sees the item enter the target container as they hover. Within-container
   // sort ordering and subsection reordering are finalized in onDragEnd —
   // reordering mid-hover would fight dnd-kit's own transforms.
+  //
+  // Whether to move at all is decided HERE, before the state update, by
+  // shouldMoveWhileHovering: never into a collapsed subsection (the dragged
+  // row would stop being drawn) and never twice at one pointer position (two
+  // moves that undo each other would otherwise loop until React gives up and
+  // the page goes blank). The updater below stays pure — React may run an
+  // updater more than once, so nothing in it may remember anything.
   const handleDragOver = (e: DragOverEvent) => {
-    const { active, over } = e;
+    const { active, over, delta } = e;
     if (!over) return;
     const activeIdStr = active.id as string;
     const overIdStr = over.id as string;
     if (activeIdStr === overIdStr) return;
+
+    const fromNow = findItemLoc(groups, activeIdStr);
+    const targetNow = fromNow ? resolveOver(groups, overIdStr) : null;
+    if (!fromNow || !targetNow) return;
+    const at: DragPosition = { x: delta.x, y: delta.y };
+    if (
+      !shouldMoveWhileHovering(fromNow, targetNow, {
+        isCollapsed: isSubCollapsed,
+        lastMoveAt: lastHoverMoveRef.current,
+        at,
+      })
+    )
+      return;
+    lastHoverMoveRef.current = at;
 
     setGroups((prev) => {
       // Only handle item drags in onDragOver (subsection drags handled in onDragEnd).
@@ -346,6 +398,14 @@ export const BudgetTable = ({
       if (!target) {
         persistChanges(propsRef.current, prev);
         return prev;
+      }
+
+      // Dropped on a collapsed subsection: the hover left the item where it
+      // was (it would not have been drawn in there), so the move happens now.
+      if (isDropIntoCollapsedSubsection(fromLoc, target, isSubCollapsed)) {
+        next = moveItemBetweenContainers(prev, activeIdStr, target);
+        persistChanges(propsRef.current, next);
+        return next;
       }
 
       // Still over the group's header at the drop: resolveOver aims that at
@@ -653,11 +713,14 @@ export const BudgetTable = ({
                             bills={bills}
                             personals={personals}
                             periods={periods}
-                            open={isOpenSub(sub.id)}
+                            open={isOpenSub(sub)}
+                            // An item is being dragged: a collapsed
+                            // subsection lights up as a place to drop it.
+                            itemDragActive={dragOrigin !== null}
                             onToggle={() =>
                               setOpenSubsections((s) => ({
                                 ...s,
-                                [sub.id]: !isOpenSub(sub.id),
+                                [sub.id]: !isOpenSub(sub),
                               }))
                             }
                             onAvailableClick={onAvailableClick}
@@ -808,7 +871,10 @@ interface SubsectionBlockProps {
   bills: BillRef[];
   personals: PersonalRef[];
   periods?: PayPeriod[];
+  /** Drawn open? Always true while the subsection has no items. */
   open: boolean;
+  /** True while an ITEM is being dragged anywhere in the table. */
+  itemDragActive: boolean;
   onToggle: () => void;
   onAvailableClick: (item: BudgetItem, anchor: HTMLElement) => void;
   onDeleteItem: (item: BudgetItem) => void;
@@ -823,12 +889,22 @@ interface SubsectionBlockProps {
 // Simultaneously a `useSortable` node (draggable within its group) AND a
 // `useDroppable` target (accepts items being dragged in). Own header row
 // with edit/delete affordances plus its own item list.
+//
+// The header and the items under it read as ONE block: the header's left
+// rail runs on down beside the items on a faint tint, and the block ends
+// with a little space, so it is plain which rows are inside the subsection
+// and which are back at the group's top level (user feedback, Dec 2026).
+//
+// A subsection with no items cannot be collapsed (no arrow, the header is
+// not a toggle): there is nothing to hide, and its drop area — which says
+// what it is for — has to stay put, or the rows below shift when it goes.
 const SubsectionBlock = ({
   subsection,
   bills,
   personals,
   periods = [],
   open,
+  itemDragActive,
   onToggle,
   onAvailableClick,
   onDeleteItem,
@@ -844,6 +920,7 @@ const SubsectionBlock = ({
     transform,
     transition,
     isDragging,
+    isOver: isOverBlock,
   } = useSortable({ id: subsection.id });
   const { setNodeRef: setDroppableRef, isOver } = useDroppable({
     id: subsectionContainerId(subsection.id),
@@ -857,11 +934,16 @@ const SubsectionBlock = ({
 
   const itemIds = subsection.items.map((it) => it.id);
   const subTotal = subsectionAvailableCents(subsection);
+  const empty = subsection.items.length === 0;
+  // A collapsed subsection takes a dragged item only when it is dropped (the
+  // row could not be drawn inside it while held), so its header shows that
+  // it is the target.
+  const dropTarget = itemDragActive && !open && (isOverBlock || isOver);
 
   return (
-    <Box ref={setSortableRef} style={style} sx={{ mt: 0.5 }}>
+    <Box ref={setSortableRef} style={style} sx={{ mt: 0.5, mb: 0.75 }}>
       <Box
-        onClick={onToggle}
+        onClick={empty ? undefined : onToggle}
         sx={{
           display: "grid",
           gridTemplateColumns: "1fr 130px 80px",
@@ -870,10 +952,17 @@ const SubsectionBlock = ({
           px: 2,
           py: 0.75,
           ml: 2,
-          borderLeft: "2px solid rgba(129, 140, 248, 0.25)",
-          bgcolor: "rgba(129, 140, 248, 0.04)",
-          borderRadius: 1,
-          cursor: "pointer",
+          borderLeft: `2px solid ${SUBSECTION_RAIL}`,
+          bgcolor: dropTarget
+            ? "rgba(129, 140, 248, 0.14)"
+            : "rgba(129, 140, 248, 0.04)",
+          boxShadow: dropTarget
+            ? "inset 0 0 0 1px rgba(129, 140, 248, 0.55)"
+            : "none",
+          // Square where the rail runs on into the items below.
+          borderRadius: open ? "0 4px 4px 0" : 1,
+          transition: "background-color 120ms, box-shadow 120ms",
+          cursor: empty ? "default" : "pointer",
           "&:hover .subsection-actions, &:hover .subsection-handle": {
             opacity: 1,
           },
@@ -897,7 +986,11 @@ const SubsectionBlock = ({
           >
             <DragIndicatorIcon sx={{ fontSize: 16 }} />
           </Box>
-          {open ? (
+          {empty ? (
+            // No arrow: nothing to open or close. The spacer keeps the name
+            // in line with the other subsections' names.
+            <Box sx={{ width: "1rem", flexShrink: 0 }} />
+          ) : open ? (
             <ExpandLessIcon
               sx={{ color: "text.secondary", fontSize: "1rem" }}
             />
@@ -974,15 +1067,36 @@ const SubsectionBlock = ({
           ref={setDroppableRef}
           sx={{
             ml: 2,
-            minHeight: open && subsection.items.length === 0 ? 32 : 0,
+            // The header's rail runs on beside the items (a closed
+            // subsection has no height here, so nothing is drawn).
+            borderLeft: `2px solid ${SUBSECTION_RAIL}`,
+            minHeight: empty ? 32 : 0,
             bgcolor:
-              isOver && open && subsection.items.length === 0
+              isOver && empty
                 ? "rgba(129, 140, 248, 0.1)"
-                : "transparent",
-            borderRadius: 1,
+                : open
+                  ? "rgba(129, 140, 248, 0.025)"
+                  : "transparent",
+            borderRadius: "0 0 4px 0",
             transition: "background-color 120ms",
           }}
         >
+          {empty && (
+            // Says what the space is for, so it does not read as a stray gap.
+            <Typography
+              sx={{
+                // In line with the item names (row padding + drag handle).
+                pl: "42px",
+                pr: 2,
+                lineHeight: "32px",
+                fontSize: "0.75rem",
+                fontStyle: "italic",
+                color: "text.disabled",
+              }}
+            >
+              No items yet. Drag one here.
+            </Typography>
+          )}
           {open &&
             subsection.items.map((item) => (
               <BudgetItemRow
@@ -1002,6 +1116,9 @@ const SubsectionBlock = ({
     </Box>
   );
 };
+
+/** The thin line down the left of a subsection's header and its items. */
+const SUBSECTION_RAIL = "rgba(129, 140, 248, 0.25)";
 
 /** Teal: "this payment is not charged" — calm, unlike the amber of a warning. */
 const NO_CHARGE_COLOR = "#2dd4bf";
