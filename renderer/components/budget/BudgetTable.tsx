@@ -79,6 +79,11 @@ import type { DragPosition, ItemLoc } from "./plan-drag";
 import { useUpdate, useDelete } from "@refinedev/core";
 import { AvailableCell } from "./AvailableCell";
 import { formatMoney } from "../../lib/cents";
+import {
+  SUBSECTION_RAIL,
+  SUBSECTION_HEADER_TINT,
+  SUBSECTION_ITEMS_TINT,
+} from "../../lib/constants";
 import { resolveItemDisplay } from "../../lib/budget-display";
 import { PayPeriod } from "../../lib/pay-period-utils";
 // The Plan's row types and the ⚠ badge's rule live in lib/plan-model.ts,
@@ -955,7 +960,7 @@ const SubsectionBlock = ({
           borderLeft: `2px solid ${SUBSECTION_RAIL}`,
           bgcolor: dropTarget
             ? "rgba(129, 140, 248, 0.14)"
-            : "rgba(129, 140, 248, 0.04)",
+            : SUBSECTION_HEADER_TINT,
           boxShadow: dropTarget
             ? "inset 0 0 0 1px rgba(129, 140, 248, 0.55)"
             : "none",
@@ -1075,7 +1080,7 @@ const SubsectionBlock = ({
               isOver && empty
                 ? "rgba(129, 140, 248, 0.1)"
                 : open
-                  ? "rgba(129, 140, 248, 0.025)"
+                  ? SUBSECTION_ITEMS_TINT
                   : "transparent",
             borderRadius: "0 0 4px 0",
             transition: "background-color 120ms",
@@ -1117,8 +1122,6 @@ const SubsectionBlock = ({
   );
 };
 
-/** The thin line down the left of a subsection's header and its items. */
-const SUBSECTION_RAIL = "rgba(129, 140, 248, 0.25)";
 
 /** Teal: "this payment is not charged" — calm, unlike the amber of a warning. */
 const NO_CHARGE_COLOR = "#2dd4bf";

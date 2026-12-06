@@ -85,6 +85,25 @@ describe("the Plan tab", () => {
     expect(order.slice(0, 4)).toEqual(["it-stream", "subsection", "it-rent", "it-net"]);
   });
 
+  it("draws a subsection as one block: its heading and its envelopes inside, the group's other rows outside", () => {
+    // The desktop's look (Dec 2026): a rail down the left of the heading AND
+    // the envelopes, so it is plain where a subsection ends. What makes that
+    // true is the nesting — one element that holds exactly the subsection.
+    render(<PlanScreen />);
+    const bills = groupOf("g-bills");
+    const block = within(bills).getByTestId("plan-subsection-block");
+    expect(block.dataset.subsection).toBe("sub-home");
+
+    expect(within(block).getByTestId("plan-subsection")).toHaveTextContent("Home");
+    expect(rowsIn(block)).toEqual(["it-rent", "it-net"]);
+    // The row before it and the rows after it are not in the block.
+    expect(block).not.toContainElement(rowOf("it-stream"));
+    expect(block).not.toContainElement(rowOf("it-phone"));
+    // The rail is the block's own left border, shared by everything in it.
+    expect(getComputedStyle(block).borderLeftStyle).toBe("solid");
+    expect(getComputedStyle(block).borderLeftWidth).toBe("2px");
+  });
+
   it("prints each envelope's label, what was assigned this month and what is available", () => {
     render(<PlanScreen />);
     const expectRow = (itemId: string, label: string, assignedCents: number, availableCents: number) => {
@@ -229,7 +248,10 @@ describe("the Plan tab — other states", () => {
     );
     render(<PlanScreen />);
     expect(within(groupOf("g-goals")).getByText("No envelopes in this group yet.")).toBeInTheDocument();
-    expect(within(groupOf("g-bills")).getByText("Nothing in it yet.")).toBeInTheDocument();
+    // An empty subsection is still a block with its heading, and says so inside it.
+    const emptyBlock = within(groupOf("g-bills")).getByTestId("plan-subsection-block");
+    expect(within(emptyBlock).getByText("Nothing in it yet.")).toBeInTheDocument();
+    expect(within(emptyBlock).queryAllByTestId("plan-row")).toEqual([]);
   });
 
   it("shows placeholders while the first answers are on their way", () => {
