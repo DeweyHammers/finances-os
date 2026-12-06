@@ -5,7 +5,9 @@
  *
  * Owns:
  *   - Drag-and-drop reordering via @dnd-kit (items across groups/subsections,
- *     and subsections within a group).
+ *     and subsections within a group). A group's header is a drop target for
+ *     an item coming from a subsection or another group: it lands first in
+ *     that group (rules in plan-drag.ts).
  *   - Group/subsection expand/collapse state (persisted only in-memory).
  *   - Row action affordances (edit/delete on hover) and confirm-delete dialogs.
  *
@@ -58,11 +60,19 @@ import {
   arrayMove,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { unifiedGroupRows, moveGroupRow } from "./group-row-order";
 import {
-  unifiedGroupRows,
-  moveGroupRow,
-  insertGroupItem,
-} from "./group-row-order";
+  groupHeaderId,
+  groupContainerId,
+  subsectionContainerId,
+  findItemLoc,
+  findSubsectionGroupId,
+  groupHeaderAcceptsDrag,
+  resolveOver,
+  isSameContainer,
+  moveItemBetweenContainers,
+} from "./plan-drag";
+import type { ItemLoc } from "./plan-drag";
 import { useUpdate, useDelete } from "@refinedev/core";
 import { AvailableCell } from "./AvailableCell";
 import { formatMoney } from "../../lib/cents";
@@ -120,156 +130,15 @@ interface BudgetTableProps {
   onToggleNotCharged?: (item: BudgetItem, payment: BillPaymentRef) => void;
 }
 
-// ── Drag-and-drop id helpers ──
-// dnd-kit uses opaque string ids on droppable/sortable nodes. We prefix
-// container-level droppables so `resolveOver` can distinguish "dropped on a
-// group's direct-items zone" vs "on a subsection" vs "on a specific item".
-const groupContainerId = (groupId: string) => `gc:${groupId}`;
-const subsectionContainerId = (subsectionId: string) => `sc:${subsectionId}`;
-
+// ── Drag-and-drop rules ──
+// Which container a dragged item comes from, what a drop target stands for
+// (a group's header, its direct-items zone, a subsection, a single row) and
+// the move between containers are pure functions in plan-drag.ts.
+//
 // The rows directly under a group (its direct items + its subsections, one
-// shared sortOrder space) are ordered by `group-row-order.ts`. They are drawn
+// shared sortOrder space) are ordered by group-row-order.ts. They are drawn
 // and saved by sortOrder, never by the order of `group.items` — so every
 // top-level move goes through those helpers, which renumber sortOrder.
-
-// Locate an item's container: either directly under a group or inside one of
-// its subsections. Used constantly by drag handlers to know where an item is
-// coming from before deciding how to move it.
-type ItemLoc =
-  | { kind: "direct"; groupId: string }
-  | { kind: "sub"; groupId: string; subsectionId: string };
-
-const findItemLoc = (
-  groups: BudgetGroup[],
-  itemId: string,
-): ItemLoc | null => {
-  for (const g of groups) {
-    if (g.items.some((it) => it.id === itemId))
-      return { kind: "direct", groupId: g.id };
-    for (const s of g.subsections) {
-      if (s.items.some((it) => it.id === itemId))
-        return { kind: "sub", groupId: g.id, subsectionId: s.id };
-    }
-  }
-  return null;
-};
-
-const findSubsectionGroupId = (
-  groups: BudgetGroup[],
-  subsectionId: string,
-): string | null => {
-  for (const g of groups) {
-    if (g.subsections.some((s) => s.id === subsectionId)) return g.id;
-  }
-  return null;
-};
-
-// Interpret dnd-kit's "over" target — could be a container droppable, an
-// item id, or (special case) a subsection header id at the group level.
-// `overItemId` becomes the insert-before anchor for within-container drops.
-type OverContainer =
-  | { kind: "direct"; groupId: string; overItemId?: string }
-  | { kind: "sub"; groupId: string; subsectionId: string; overItemId?: string };
-
-const resolveOver = (
-  groups: BudgetGroup[],
-  overId: string,
-): OverContainer | null => {
-  if (overId.startsWith("gc:")) {
-    return { kind: "direct", groupId: overId.slice(3) };
-  }
-  if (overId.startsWith("sc:")) {
-    const subsectionId = overId.slice(3);
-    const gid = findSubsectionGroupId(groups, subsectionId);
-    if (!gid) return null;
-    return { kind: "sub", groupId: gid, subsectionId };
-  }
-  const itemLoc = findItemLoc(groups, overId);
-  if (itemLoc) {
-    if (itemLoc.kind === "direct")
-      return { kind: "direct", groupId: itemLoc.groupId, overItemId: overId };
-    return {
-      kind: "sub",
-      groupId: itemLoc.groupId,
-      subsectionId: itemLoc.subsectionId,
-      overItemId: overId,
-    };
-  }
-  // Hovering over a subsection header at the group level — drop into that subsection
-  const subGroupId = findSubsectionGroupId(groups, overId);
-  if (subGroupId)
-    return { kind: "sub", groupId: subGroupId, subsectionId: overId };
-  return null;
-};
-
-// Immutably relocate an item between containers, preserving all other data.
-// Two-pass: (1) strip the item from its source container, capturing it into
-// `movingItem`; (2) re-insert into the target container at `overItemId`'s
-// index (or append if none). subsectionId is nulled/set to match the target.
-const moveItemBetweenContainers = (
-  groups: BudgetGroup[],
-  itemId: string,
-  target: OverContainer,
-): BudgetGroup[] => {
-  const fromLoc = findItemLoc(groups, itemId);
-  if (!fromLoc) return groups;
-
-  let movingItem: BudgetItem | null = null;
-  const stripped = groups.map((g) => {
-    if (g.id !== fromLoc.groupId) return g;
-    if (fromLoc.kind === "direct") {
-      const next: BudgetItem[] = [];
-      g.items.forEach((it) => {
-        if (it.id === itemId) movingItem = it;
-        else next.push(it);
-      });
-      return { ...g, items: next };
-    }
-    return {
-      ...g,
-      subsections: g.subsections.map((s) => {
-        if (s.id !== fromLoc.subsectionId) return s;
-        const next: BudgetItem[] = [];
-        s.items.forEach((it) => {
-          if (it.id === itemId) movingItem = it;
-          else next.push(it);
-        });
-        return { ...s, items: next };
-      }),
-    };
-  });
-  if (!movingItem) return groups;
-
-  const placed: BudgetItem = {
-    ...(movingItem as BudgetItem),
-    groupId: target.groupId,
-    subsectionId: target.kind === "sub" ? target.subsectionId : null,
-  };
-
-  return stripped.map((g) => {
-    if (g.id !== target.groupId) return g;
-    if (target.kind === "direct") {
-      // Top level of a group: the position is the item's sortOrder among the
-      // group's rows (items AND subsections), so insert it there and renumber
-      // — keeping the sortOrder it had in its old container would show it at
-      // an unrelated spot.
-      return insertGroupItem(g, placed, target.overItemId);
-    }
-    return {
-      ...g,
-      subsections: g.subsections.map((s) => {
-        if (s.id !== target.subsectionId) return s;
-        const overIdx = target.overItemId
-          ? s.items.findIndex((it) => it.id === target.overItemId)
-          : -1;
-        const insertAt = overIdx >= 0 ? overIdx : s.items.length;
-        const next = [...s.items];
-        next.splice(insertAt, 0, placed);
-        return { ...s, items: next };
-      }),
-    };
-  });
-};
 
 export const BudgetTable = ({
   groups: propGroups,
@@ -308,6 +177,10 @@ export const BudgetTable = ({
     useState<BudgetSubsection | null>(null);
 
   const [activeId, setActiveId] = useState<string | null>(null);
+  // Where the dragged ITEM was when the drag started (null for a subsection
+  // and while nothing is dragged). It decides, for the whole drag, which
+  // group headers are drop targets — see groupHeaderAcceptsDrag.
+  const [dragOrigin, setDragOrigin] = useState<ItemLoc | null>(null);
   // Local mirror of props so drags render optimistically. We only re-sync from
   // props when NOT mid-drag; otherwise Refine's cache invalidation could snap
   // rows back to their pre-drag positions mid-gesture and confuse the user.
@@ -332,7 +205,9 @@ export const BudgetTable = ({
     openSubsections[id] === undefined ? true : openSubsections[id];
 
   const handleDragStart = (e: DragStartEvent) => {
-    setActiveId(e.active.id as string);
+    const id = e.active.id as string;
+    setActiveId(id);
+    setDragOrigin(findItemLoc(groups, id));
   };
 
   // Cross-container item moves happen live during onDragOver so the user
@@ -354,15 +229,7 @@ export const BudgetTable = ({
       const target = resolveOver(prev, overIdStr);
       if (!target) return prev;
 
-      const sameContainer =
-        (fromLoc.kind === "direct" &&
-          target.kind === "direct" &&
-          fromLoc.groupId === target.groupId) ||
-        (fromLoc.kind === "sub" &&
-          target.kind === "sub" &&
-          fromLoc.subsectionId === target.subsectionId);
-
-      if (sameContainer) return prev;
+      if (isSameContainer(fromLoc, target)) return prev;
 
       return moveItemBetweenContainers(prev, activeIdStr, target);
     });
@@ -447,6 +314,7 @@ export const BudgetTable = ({
   // in-progress state doesn't stick around after an abandoned drag.
   const handleDragEnd = (e: DragEndEvent) => {
     setActiveId(null);
+    setDragOrigin(null);
     const { active, over } = e;
     if (!over) {
       setGroups(propsRef.current);
@@ -480,15 +348,9 @@ export const BudgetTable = ({
         return prev;
       }
 
-      const sameContainer =
-        (fromLoc.kind === "direct" &&
-          target.kind === "direct" &&
-          fromLoc.groupId === target.groupId) ||
-        (fromLoc.kind === "sub" &&
-          target.kind === "sub" &&
-          fromLoc.subsectionId === target.subsectionId);
-
-      if (sameContainer && target.overItemId) {
+      // Still over the group's header at the drop: resolveOver aims that at
+      // the group's first row, so the item ends up (or stays) on top.
+      if (isSameContainer(fromLoc, target) && target.overItemId) {
         next = prev.map((g) => {
           if (g.id !== target.groupId) return g;
           if (target.kind === "direct") {
@@ -520,6 +382,7 @@ export const BudgetTable = ({
 
   const handleDragCancel = () => {
     setActiveId(null);
+    setDragOrigin(null);
     setGroups(propsRef.current);
   };
 
@@ -632,18 +495,11 @@ export const BudgetTable = ({
 
             return (
               <Box key={group.id} sx={{ mb: 1 }}>
-                <Box
-                  sx={{
-                    display: "grid",
-                    gridTemplateColumns: "1fr 130px 80px",
-                    alignItems: "center",
-                    gap: 2,
-                    px: 2,
-                    py: 1.25,
-                    bgcolor: "rgba(255,255,255,0.02)",
-                    borderRadius: 1,
-                    cursor: "pointer",
-                  }}
+                <GroupHeaderRow
+                  groupId={group.id}
+                  // A drop target only for an item that did not start the
+                  // drag at this group's top level.
+                  acceptsDrag={groupHeaderAcceptsDrag(dragOrigin, group.id)}
                   onClick={() =>
                     setOpenGroups((s) => ({ ...s, [group.id]: !open }))
                   }
@@ -758,7 +614,7 @@ export const BudgetTable = ({
                       </IconButton>
                     )}
                   </Box>
-                </Box>
+                </GroupHeaderRow>
 
                 <Collapse in={open}>
                   <SortableContext
@@ -855,6 +711,68 @@ export const BudgetTable = ({
         subsection={editSubsection}
         onClose={() => setEditSubsection(null)}
       />
+    </Box>
+  );
+};
+
+interface GroupHeaderRowProps {
+  groupId: string;
+  /** True while an item this header can take is being dragged. */
+  acceptsDrag: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}
+
+// ── GroupHeaderRow ──
+// A group's header (name, add buttons, total) — and a drop target that
+// stands for "the top of this group": an item dropped on it becomes the first
+// row at the group's top level. It is the ONLY way to pull an item out of a
+// subsection when the group has no direct items to drop it on (a group whose
+// only row is a subsection), which is what made such a subsection impossible
+// to empty and delete. The rule itself is in plan-drag.ts (resolveOver).
+//
+// The target is switched OFF (`disabled`, so dnd-kit's collision detection
+// does not see it) unless the dragged row is an item that started the drag
+// somewhere else: a row that was already at this group's top level must keep
+// seeing the group's rows as its nearest targets, or it stops following the
+// cursor at the header. Once on, it stays on until the drop — the item is
+// moved into the group while it hovers, and the header has to remain the
+// target underneath it.
+const GroupHeaderRow = ({
+  groupId,
+  acceptsDrag,
+  onClick,
+  children,
+}: GroupHeaderRowProps) => {
+  const { setNodeRef, isOver } = useDroppable({
+    id: groupHeaderId(groupId),
+    disabled: !acceptsDrag,
+  });
+  const highlighted = isOver && acceptsDrag;
+  return (
+    <Box
+      ref={setNodeRef}
+      onClick={onClick}
+      sx={{
+        display: "grid",
+        gridTemplateColumns: "1fr 130px 80px",
+        alignItems: "center",
+        gap: 2,
+        px: 2,
+        py: 1.25,
+        bgcolor: highlighted
+          ? "rgba(129, 140, 248, 0.14)"
+          : "rgba(255,255,255,0.02)",
+        // An inset ring instead of a border, so the row does not change size.
+        boxShadow: highlighted
+          ? "inset 0 0 0 1px rgba(129, 140, 248, 0.55)"
+          : "none",
+        borderRadius: 1,
+        cursor: "pointer",
+        transition: "background-color 120ms, box-shadow 120ms",
+      }}
+    >
+      {children}
     </Box>
   );
 };

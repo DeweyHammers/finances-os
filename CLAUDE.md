@@ -181,6 +181,8 @@ renderer/
     budget/
       BudgetPage.tsx      # YNAB-style monthly budget (groups → items, auto/manual assign)
       BudgetTable.tsx     # Renders groups + subsections + items
+      plan-drag.ts        # Drag-and-drop rules: where a row comes from, what a drop target stands for (incl. a group's header)
+      group-row-order.ts  # sortOrder renumbering for the rows at a group's top level
       AssignMoneyPopover  # Manual + Auto-assign tabs (auto shows only current pay week)
     dashboard/
       OverviewPage.tsx    # Main dashboard host (pay-period view + Optimize action)
@@ -347,6 +349,13 @@ Every hover tooltip across the app pulls its shell from `tooltipStyleProps(borde
 ### Plan: a group's top-level rows are ordered by `sortOrder` (Nov 28 2026, 0.8.2)
 The rows directly under a Plan group — its direct items AND its subsections — are one list sharing one `sortOrder` number space, and `BudgetTable` draws and saves that list sorted by `sortOrder` (`unifiedGroupRows`), never by the order of `group.items`. Items INSIDE a subsection are the opposite: ordered by their array, numbered on save. User report, Nov 28 2026: items at a group's top level could not be re-ordered while items in a subsection could — the drop only re-ordered the `items` array, so the row snapped back and no write was sent. The ordering rules now live in `components/budget/group-row-order.ts` (pure): `moveGroupRow` (a drop inside one group, for an item and a subsection alike), `insertGroupItem` (an item arriving from a subsection or another group lands in front of the row it was dropped on; it used to keep the `sortOrder` of the list it left and show up at an unrelated spot) and `applyGroupRowOrder`, each returning the group renumbered 0..n-1. Any new top-level move goes through them. Pinned by `group-row-order.test.ts`; checked by dragging in the demo app (down, up, past a subsection, out of a subsection).
 
+### Plan: a group's header is a drop target (Dec 6 2026, 0.15.3)
+User report, Dec 6 2026: a group whose ONLY row was a subsection (SAVINGS → PERSONAL) could never get its items back out, so the subsection could never be emptied and deleted. An item reaches a group's top level by being dropped on a row that is already there, and such a group has none — the nearest target was a row of the group ABOVE, so the item landed in another group (reproduced in the demo app). Now the group's header row is a drop target that stands for "the top of this group": `GroupHeaderRow` in `BudgetTable.tsx` (droppable id `gh:<groupId>`, lights up while hovered), and `resolveOver` aims a drop on it at the group's first row (item or subsection), so the item lands first; an empty group just takes it. The drag rules moved out of `BudgetTable.tsx` into `components/budget/plan-drag.ts` (pure, unchanged apart from the header: `findItemLoc`, `resolveOver`, `isSameContainer`, `moveItemBetweenContainers`, the `gh:` / `gc:` / `sc:` ids). Two rules that testing in the demo app forced — keep both:
+- **The header takes only an item that did NOT start the drag at that group's top level** (`groupHeaderAcceptsDrag`: from a subsection, or from another group); for a direct item of the group and for a subsection its droppable is `disabled`. dnd-kit draws a dragged row at the cursor only while it is over a row of its OWN sortable list, so a header that claimed those drags too made the row jump back to where it started whenever the cursor reached the header.
+- **That is decided once, from where the item was when the drag STARTED** (`dragOrigin` state, set in `handleDragStart`), not from where it is now. The item is moved into the group while it still hovers (`handleDragOver`); a header that switched itself off at that moment left the nearest target to chance and the row could bounce straight back into the subsection.
+
+Pinned by `plan-drag.test.ts`; checked by dragging in the demo app on port 5859 (out of a subsection in a group with nothing else — three items, then the subsection's delete button; a direct item to the top; a subsection to the top). When checking drags there: a screenshot right after a drop catches the settle animation (rows drawn over each other for a moment), a row below the list's visible edge cannot be grabbed, and the first page load after editing the file can misbehave while Next recompiles — read the result from the API and repeat on a fresh load before believing a failure.
+
 ### Plan: a Bill / Personal item's name is locked (Nov 25 2026, 0.8.1)
 A Plan envelope that comes from a Bill or from Personal entries is synced: the Plan shows the source's live name (`resolveItemDisplay` → `liveName`), never `BudgetCategoryItem.name`. `EditItemModal` (the row's pencil) used to let the user type a new name for those and save it — the write went through and nothing changed on screen. Now (user decision) the name field of a `BILL` / `PERSONAL_NAME` item is disabled with a lock (the info banner above it says where the name is managed; no helper line under the field), there is no Save, and the footer is "Close" + "Open Bills" / "Open Personal" (a shortcut to where the name is managed). Only `CUSTOM` items are renamed there. Pinned by `components/budget/EditItemModal.test.tsx`. Known, unchanged: a Personal item is linked by NAME (`sourcePersonalName`), so renaming the Personal entry itself does not carry the Plan item along.
 
@@ -396,7 +405,7 @@ Add `successNotification: false, errorNotification: false` to any `useList`/`use
 ## Tests
 
 ```
-npm run test          # run all (752 tests as of Dec 5 2026, incl. the local lock-ins and the phone's)
+npm run test          # run all (772 tests as of Dec 6 2026, incl. the local lock-ins and the phone's)
 npm run test:watch    # watch mode
 ```
 
