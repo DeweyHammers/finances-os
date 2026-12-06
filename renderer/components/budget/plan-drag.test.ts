@@ -11,6 +11,10 @@ import {
   resolveOver,
   isSameContainer,
   moveItemBetweenContainers,
+  isSameDragPosition,
+  isSubsectionShownOpen,
+  shouldMoveWhileHovering,
+  isDropIntoCollapsedSubsection,
 } from "./plan-drag";
 
 // Generic sample data only (the repo is public).
@@ -316,5 +320,202 @@ describe("firstGroupRowId", () => {
     expect(firstGroupRowId(groups, "home")).toBe("rent");
     expect(firstGroupRowId(groups, "empty")).toBeUndefined();
     expect(firstGroupRowId(groups, "gone")).toBeUndefined();
+  });
+});
+
+// ── Moving an item while it is still held (Dec 2026) ──
+// User report: "I was moving the items around a lot between subsection and
+// main category without clicking them in … and I crashed the app". These pin
+// the two rules that keep a held item from being moved where it cannot be
+// drawn, or moved twice with the mouse standing still.
+
+describe("isSubsectionShownOpen — an empty subsection cannot be closed", () => {
+  it("a subsection with items follows the user's own choice", () => {
+    expect(isSubsectionShownOpen(2, undefined)).toBe(true); // never touched
+    expect(isSubsectionShownOpen(2, true)).toBe(true);
+    expect(isSubsectionShownOpen(2, false)).toBe(false);
+  });
+
+  it("a subsection without items is drawn open, whatever was stored", () => {
+    // Collapsing an empty one used to take its drop area away and shift the
+    // rows below it.
+    expect(isSubsectionShownOpen(0, undefined)).toBe(true);
+    expect(isSubsectionShownOpen(0, true)).toBe(true);
+    expect(isSubsectionShownOpen(0, false)).toBe(true);
+  });
+});
+
+describe("isSameDragPosition", () => {
+  it("is false before the first move of a drag", () => {
+    expect(isSameDragPosition(null, { x: 0, y: 0 })).toBe(false);
+  });
+
+  it("is true within a pixel, false once the pointer has travelled", () => {
+    expect(isSameDragPosition({ x: 10, y: 40 }, { x: 10, y: 40 })).toBe(true);
+    expect(isSameDragPosition({ x: 10, y: 40 }, { x: 10.4, y: 39.5 })).toBe(true);
+    expect(isSameDragPosition({ x: 10, y: 40 }, { x: 10, y: 41 })).toBe(false);
+    expect(isSameDragPosition({ x: 10, y: 40 }, { x: 12, y: 40 })).toBe(false);
+  });
+});
+
+describe("shouldMoveWhileHovering — when a held item changes container", () => {
+  /** No subsection is collapsed, no move has happened yet. */
+  const fresh = {
+    isCollapsed: () => false,
+    lastMoveAt: null,
+    at: { x: 0, y: 30 },
+  };
+  /** "Fun" is collapsed (the user's own choice). */
+  const funCollapsed = { ...fresh, isCollapsed: (id: string) => id === "fun" };
+
+  /** Where `itemId` is, and what hovering `overId` aims at. */
+  const hover = (groups: BudgetGroup[], itemId: string, overId: string) => {
+    const from = findItemLoc(groups, itemId);
+    const target = resolveOver(groups, overId);
+    if (!from || !target) throw new Error(`cannot hover ${itemId} on ${overId}`);
+    return { from, target };
+  };
+
+  it("moves into an open subsection, and out of one", () => {
+    const groups = sampleGroups();
+    const into = hover(groups, "rent", "games");
+    expect(shouldMoveWhileHovering(into.from, into.target, fresh)).toBe(true);
+    const out = hover(groups, "movies", "water");
+    expect(shouldMoveWhileHovering(out.from, out.target, fresh)).toBe(true);
+    const viaHeader = hover(groups, "trip", groupHeaderId("goals"));
+    expect(
+      shouldMoveWhileHovering(viaHeader.from, viaHeader.target, fresh),
+    ).toBe(true);
+  });
+
+  it("does not move an item that is already in that container", () => {
+    const groups = sampleGroups();
+    const sameGroup = hover(groups, "rent", "water");
+    expect(
+      shouldMoveWhileHovering(sameGroup.from, sameGroup.target, fresh),
+    ).toBe(false);
+    const sameSub = hover(groups, "movies", "games");
+    expect(shouldMoveWhileHovering(sameSub.from, sameSub.target, fresh)).toBe(
+      false,
+    );
+  });
+
+  it("never moves into a collapsed subsection — the row would not be drawn", () => {
+    const groups = sampleGroups();
+    // A collapsed subsection shows only its header row, so that is the target.
+    const { from, target } = hover(groups, "rent", "fun");
+    expect(shouldMoveWhileHovering(from, target, funCollapsed)).toBe(false);
+    // Another subsection, still open, takes the item as before.
+    const other = hover(groups, "rent", "later");
+    expect(
+      shouldMoveWhileHovering(other.from, other.target, funCollapsed),
+    ).toBe(true);
+    // And an item can still leave towards the group's top level.
+    const out = hover(groups, "trip", "rent");
+    expect(shouldMoveWhileHovering(out.from, out.target, funCollapsed)).toBe(
+      true,
+    );
+  });
+
+  it("moves only once while the pointer stands still", () => {
+    // The loop this ends: the item moves into the subsection, the changed
+    // layout puts a top-level row under the same pointer, the item moves
+    // back, and so on with nobody touching the mouse.
+    let groups = sampleGroups();
+    const at = { x: 0, y: 30 };
+    let lastMoveAt: { x: number; y: number } | null = null;
+    let moves = 0;
+    // The two targets the layout alternates between at that one position.
+    for (const overId of ["games", "water", "games", "water", "games"]) {
+      const from = findItemLoc(groups, "rent");
+      const target = resolveOver(groups, overId);
+      if (!from || !target) throw new Error("lost the item");
+      if (
+        shouldMoveWhileHovering(from, target, {
+          isCollapsed: () => false,
+          lastMoveAt,
+          at,
+        })
+      ) {
+        groups = moveItemBetweenContainers(groups, "rent", target);
+        lastMoveAt = at;
+        moves += 1;
+      }
+    }
+    expect(moves).toBe(1);
+    expect(findItemLoc(groups, "rent")).toEqual({
+      kind: "sub",
+      groupId: "home",
+      subsectionId: "fun",
+    });
+
+    // The pointer moves on: the next move is allowed again.
+    const from = findItemLoc(groups, "rent");
+    const target = resolveOver(groups, "water");
+    expect(
+      from &&
+        target &&
+        shouldMoveWhileHovering(from, target, {
+          isCollapsed: () => false,
+          lastMoveAt,
+          at: { x: 0, y: 34 },
+        }),
+    ).toBe(true);
+  });
+});
+
+describe("isDropIntoCollapsedSubsection — the move the hover left for the drop", () => {
+  const funCollapsed = (id: string) => id === "fun";
+  const nothingCollapsed = () => false;
+
+  it("an item dropped on a collapsed subsection goes in at the drop", () => {
+    const groups = sampleGroups();
+    const from = findItemLoc(groups, "rent");
+    const target = resolveOver(groups, "fun");
+    if (!from || !target) throw new Error("no target");
+    expect(isDropIntoCollapsedSubsection(from, target, funCollapsed)).toBe(true);
+
+    // What the table then does with it: the item joins the end of the
+    // subsection and leaves the group's top level.
+    const next = moveItemBetweenContainers(groups, "rent", target);
+    expect(
+      group(next, "home").subsections[0].items.map((i) => i.id),
+    ).toEqual(["movies", "games", "rent"]);
+    expect(order(next, "home")).toEqual(["power", "fun", "water"]);
+  });
+
+  it("comes from another group just the same", () => {
+    const groups = sampleGroups();
+    const from = findItemLoc(groups, "trip");
+    const target = resolveOver(groups, "fun");
+    expect(
+      from && target && isDropIntoCollapsedSubsection(from, target, funCollapsed),
+    ).toBe(true);
+  });
+
+  it("not for an open subsection — the hover already moved the item", () => {
+    const groups = sampleGroups();
+    const from = findItemLoc(groups, "rent");
+    const target = resolveOver(groups, "fun");
+    expect(
+      from &&
+        target &&
+        isDropIntoCollapsedSubsection(from, target, nothingCollapsed),
+    ).toBe(false);
+  });
+
+  it("not for a drop at a group's top level, nor for an item already inside", () => {
+    const groups = sampleGroups();
+    const toTop = resolveOver(groups, "water");
+    const movies = findItemLoc(groups, "movies");
+    expect(
+      movies && toTop && isDropIntoCollapsedSubsection(movies, toTop, funCollapsed),
+    ).toBe(false);
+    const ownSub = resolveOver(groups, "fun");
+    expect(
+      movies &&
+        ownSub &&
+        isDropIntoCollapsedSubsection(movies, ownSub, funCollapsed),
+    ).toBe(false);
   });
 });

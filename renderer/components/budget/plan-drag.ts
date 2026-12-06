@@ -247,3 +247,84 @@ export const moveItemBetweenContainers = (
     };
   });
 };
+
+// ── Moving an item while it is still being held ──
+// BudgetTable moves a dragged item into the container it hovers over at once
+// (onDragOver), so the user sees where it will land. Two situations must NOT
+// do that — both found after "the app crashed while I moved items between a
+// subsection and the group without dropping them" (user report, Dec 6 2026):
+//
+//  1. The target is a COLLAPSED subsection. Its items are not drawn, so the
+//     row being dragged would disappear from the page in the middle of the
+//     drag. dnd-kit then measures a row that no longer exists, picks its next
+//     target from that, and the item jumps to an unrelated place and back
+//     (seen in the demo app: the row vanished and came back on every pass).
+//     Such an item is moved into the subsection when it is DROPPED instead.
+//
+//  2. The pointer has not moved since the last such move. A move changes the
+//     layout, a changed layout can change which target is nearest, and if
+//     that sends the item straight back the two moves feed each other with no
+//     one touching the mouse — React gives up on a loop like that ("Maximum
+//     update depth exceeded") and the whole page goes blank. One move per
+//     pointer position ends it, whatever the geometry.
+
+/** How far the pointer has travelled since the drag began (dnd-kit's `delta`). */
+export interface DragPosition {
+  x: number;
+  y: number;
+}
+
+/** True when the pointer is where it was (within a pixel) at `a`. */
+export const isSameDragPosition = (
+  a: DragPosition | null,
+  b: DragPosition,
+): boolean =>
+  a !== null && Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1;
+
+/**
+ * Is a subsection drawn open? `stored` is the user's own choice (undefined =
+ * never touched = open). A subsection WITHOUT items is always drawn open: it
+ * has nothing to hide, and its empty drop zone has to stay where it is —
+ * collapsing it used to remove that space and shift the rows below.
+ */
+export const isSubsectionShownOpen = (
+  itemCount: number,
+  stored: boolean | undefined,
+): boolean => itemCount === 0 || stored !== false;
+
+/**
+ * May the item be moved into `target` right now, while it is still held?
+ * No when it is already there, when the target is a collapsed subsection
+ * (rule 1 above) and when the pointer has not moved since the last such move
+ * (rule 2). `isCollapsed` answers for the user's stored choice, so a
+ * subsection the item would be hidden in after arriving counts as collapsed
+ * even while it is empty.
+ */
+export const shouldMoveWhileHovering = (
+  from: ItemLoc,
+  target: OverContainer,
+  state: {
+    isCollapsed: (subsectionId: string) => boolean;
+    lastMoveAt: DragPosition | null;
+    at: DragPosition;
+  },
+): boolean => {
+  if (isSameContainer(from, target)) return false;
+  if (target.kind === "sub" && state.isCollapsed(target.subsectionId))
+    return false;
+  if (isSameDragPosition(state.lastMoveAt, state.at)) return false;
+  return true;
+};
+
+/**
+ * At the DROP: is the item still outside a collapsed subsection it was
+ * dropped on? (The hover did not move it there — rule 1 — so the drop does.)
+ */
+export const isDropIntoCollapsedSubsection = (
+  from: ItemLoc,
+  target: OverContainer,
+  isCollapsed: (subsectionId: string) => boolean,
+): boolean =>
+  target.kind === "sub" &&
+  !isSameContainer(from, target) &&
+  isCollapsed(target.subsectionId);

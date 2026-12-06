@@ -181,7 +181,7 @@ renderer/
     budget/
       BudgetPage.tsx      # YNAB-style monthly budget (groups → items, auto/manual assign)
       BudgetTable.tsx     # Renders groups + subsections + items
-      plan-drag.ts        # Drag-and-drop rules: where a row comes from, what a drop target stands for (incl. a group's header)
+      plan-drag.ts        # Drag-and-drop rules: where a row comes from, what a drop target stands for (incl. a group's header), when a held item may move
       group-row-order.ts  # sortOrder renumbering for the rows at a group's top level
       AssignMoneyPopover  # Manual + Auto-assign tabs (auto shows only current pay week)
     dashboard/
@@ -356,6 +356,16 @@ User report, Dec 6 2026: a group whose ONLY row was a subsection (SAVINGS → PE
 
 Pinned by `plan-drag.test.ts`; checked by dragging in the demo app on port 5859 (out of a subsection in a group with nothing else — three items, then the subsection's delete button; a direct item to the top; a subsection to the top). When checking drags there: a screenshot right after a drop catches the settle animation (rows drawn over each other for a moment), a row below the list's visible edge cannot be grabbed, and the first page load after editing the file can misbehave while Next recompiles — read the result from the API and repeat on a fresh load before believing a failure.
 
+### Plan: subsections — held items, empty ones, and what belongs to one (Dec 6 2026, 0.15.4)
+Three user reports the same day, after 0.15.3: an empty subsection's drop area pushed the rows below down and vanished when its arrow was clicked; it was hard to tell which items are inside a subsection; and "I was moving the items around a lot between subsection and main category without clicking them in … and I crashed the app".
+- **The crash was NOT reproduced exactly** (`app.log` records API requests only, no renderer error). What testing in the demo app did find: a held item moved live into a COLLAPSED subsection stops being drawn — the row vanished and came back on every pass (26 flips in one sweep) while dnd-kit kept measuring a node that was gone. That, feeding two moves that undo each other, is the likely road to React's "Maximum update depth exceeded" (a blank page). Two rules in `plan-drag.ts` now close both, decided in `handleDragOver` BEFORE the state update so the updater stays pure:
+  - `shouldMoveWhileHovering` — **never move a held item into a collapsed subsection.** Its header lights up as the target instead, and the move happens at the drop (`isDropIntoCollapsedSubsection` in `handleDragEnd`). "Collapsed" is the user's stored choice (`openSubsections[id] === false`), not what is drawn.
+  - **One move per pointer position** (`isSameDragPosition` on dnd-kit's `delta`, kept in `lastHoverMoveRef`): whatever the geometry, the item cannot flip between two containers while the mouse stands still.
+- **A subsection without items is always drawn open and is no toggle** (`isSubsectionShownOpen`): no arrow, no click on its header, and its drop area stays — a 32px row that reads "No items yet. Drag one here." An effect in `BudgetTable` forgets a stored "collapsed" for a subsection that became empty some other way, so the next item dropped there is not hidden.
+- **What belongs to a subsection:** its header and its items share one indigo rail down the left (`SUBSECTION_RAIL`), the items sit on a faint tint and the block has a little room above and below, so the next top-level row is visibly outside.
+- Pinned by `plan-drag.test.ts` (32). Checked in the demo app on 5859: an empty subsection ignores a click; an item held over a collapsed subsection stays drawn and lands inside on the drop; out of a subsection onto a row and through the group's header, into an empty one, a top-level re-order; 12 sweeps across everything without dropping — the row never left the page, no console errors. **When checking drags in the hidden Browser pane the page draws no frames** (`requestAnimationFrame` never fires), so dnd-kit's settle transitions stall and rows measure as overlapping for as long as you look; a screenshot advances them. Read the result from the API, not from positions.
+- Known, left alone: `persistChanges` runs inside the `setGroups` updater in `handleDragEnd`, so React can run it twice and send the same PATCHes twice (seen in the installed app's log). Harmless — the writes are idempotent.
+
 ### Plan: a Bill / Personal item's name is locked (Nov 25 2026, 0.8.1)
 A Plan envelope that comes from a Bill or from Personal entries is synced: the Plan shows the source's live name (`resolveItemDisplay` → `liveName`), never `BudgetCategoryItem.name`. `EditItemModal` (the row's pencil) used to let the user type a new name for those and save it — the write went through and nothing changed on screen. Now (user decision) the name field of a `BILL` / `PERSONAL_NAME` item is disabled with a lock (the info banner above it says where the name is managed; no helper line under the field), there is no Save, and the footer is "Close" + "Open Bills" / "Open Personal" (a shortcut to where the name is managed). Only `CUSTOM` items are renamed there. Pinned by `components/budget/EditItemModal.test.tsx`. Known, unchanged: a Personal item is linked by NAME (`sourcePersonalName`), so renaming the Personal entry itself does not carry the Plan item along.
 
@@ -405,7 +415,7 @@ Add `successNotification: false, errorNotification: false` to any `useList`/`use
 ## Tests
 
 ```
-npm run test          # run all (772 tests as of Dec 6 2026, incl. the local lock-ins and the phone's)
+npm run test          # run all (784 tests as of Dec 6 2026, incl. the local lock-ins and the phone's)
 npm run test:watch    # watch mode
 ```
 
