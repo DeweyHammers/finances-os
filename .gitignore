@@ -66,3 +66,8 @@ _archived
 # sync step, its sync.json and the local copy of the mock cloud — kept apart
 # from prisma/ so a tour run can never leave dev.db pointed at the mock.
 /prisma/demo/
+
+# Bank import spike (plans/bank-import.md). .secrets/ holds the connector's
+# keys, the read-only bank token and the REAL transactions the check script
+# downloads — they stay on the dev PC and must never reach this public repo.
+/cloud/spike/.secrets/
