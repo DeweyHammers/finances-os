@@ -12,10 +12,17 @@
  * it changes nothing in the database.
  *
  * The token is typed into a password field and never shown again.
+ *
+ * "Bank notifications · test" (bank import spike, check 3 of
+ * plans/bank-import.md) exists only in a build made on a PC that has the
+ * spike's cloud job set up: the user types a 6-digit code from the PC, and
+ * the job may then send this phone notifications. See data/bank-notifications.ts.
  */
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, TextField, Typography } from "@mui/material";
 import { Capacitor } from "@capacitor/core";
+import { PushNotifications } from "@capacitor/push-notifications";
+import { PAIR_WORDS, cleanCode, pairPhone, type PairOutcome } from "../data/bank-notifications";
 import { ConnectError } from "../data/connection";
 import { useConnection, useConnectionStatus } from "../data/ConnectionProvider";
 import { describeStatus, explainStatus } from "../data/status-words";
@@ -168,6 +175,65 @@ function ConnectionCard() {
   );
 }
 
+// ── Bank notifications (a test, see the file's header) ──────────────────────
+
+/** The spike's cloud job, built in by phone/vite.config.ts; "" (or nothing, under Vitest) where there is none. */
+const BANK_SPIKE_URL = typeof __BANK_SPIKE_URL__ === "string" ? __BANK_SPIKE_URL__ : "";
+
+/** Exported for its test (BankNotifications.test.tsx); the screen below is its only user. */
+export function BankNotifications({ url }: { url: string }) {
+  // Push needs the installed app: the browser check has no push service.
+  const native = Capacitor.isNativePlatform();
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState<PairOutcome | null>(null);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setOutcome(null);
+    try {
+      const result = await pairPhone({ push: PushNotifications, fetch: (...args) => fetch(...args), url, code });
+      setOutcome(result);
+      if (result === "paired") setCode("");
+    } catch {
+      setOutcome("failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Box component="form" onSubmit={submit} sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+      <Typography sx={{ color: "text.secondary", fontSize: "0.92rem" }}>
+        A test: your cloud job can notify this phone when your bank shows something new. Make a code on the PC and type it here.
+      </Typography>
+      <TextField
+        label="Code from the PC"
+        placeholder="123 456"
+        value={code.length > 3 ? `${code.slice(0, 3)} ${code.slice(3)}` : code}
+        onChange={(e) => setCode(cleanCode(e.target.value))}
+        disabled={busy || !native}
+        fullWidth
+        slotProps={{ htmlInput: { inputMode: "numeric", autoComplete: "off" } }}
+      />
+      {!native && (
+        <Typography sx={{ color: "text.secondary", fontSize: "0.85rem" }}>
+          Notifications only work in the installed app, not in this browser check.
+        </Typography>
+      )}
+      {outcome && (
+        <Alert severity={outcome === "paired" ? "success" : "error"} variant="outlined">
+          {PAIR_WORDS[outcome]}
+        </Alert>
+      )}
+      <Button type="submit" variant="contained" disabled={busy || !native || code.length !== 6} sx={{ minHeight: 48 }}>
+        {busy ? "Pairing…" : "Turn on notifications"}
+      </Button>
+    </Box>
+  );
+}
+
 // ── The screen ──────────────────────────────────────────────────────────────
 
 export function SettingsScreen() {
@@ -183,6 +249,13 @@ export function SettingsScreen() {
         <SectionTitle>CONNECTION</SectionTitle>
         {showForm ? <ConnectForm /> : <ConnectionCard />}
       </Box>
+
+      {BANK_SPIKE_URL && (
+        <Box>
+          <SectionTitle>BANK NOTIFICATIONS · TEST</SectionTitle>
+          <BankNotifications url={BANK_SPIKE_URL} />
+        </Box>
+      )}
 
       <Box>
         <SectionTitle>ABOUT</SectionTitle>

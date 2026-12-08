@@ -71,3 +71,9 @@ _archived
 # keys, the read-only bank token and the REAL transactions the check script
 # downloads — they stay on the dev PC and must never reach this public repo.
 /cloud/spike/.secrets/
+
+# Firebase's config for the phone app's push notifications (plans/bank-import.md).
+# Account-specific (project number, app id, an API key): downloaded by the user
+# from the Firebase console, never committed. Without it the APK simply builds
+# without push.
+/phone/android/app/google-services.json

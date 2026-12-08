@@ -34,6 +34,7 @@
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const ROOT = process.cwd();
@@ -125,14 +126,25 @@ function findJavaHome(wantedMajor) {
   return { home: null, found: null };
 }
 
-/** The Android SDK's folder: ANDROID_HOME, or where this script's setup notes put it. */
-function findAndroidHome() {
-  const candidates = [
+/**
+ * Where the Android SDK may be: ANDROID_HOME, or where this script's setup
+ * notes put it. The home folder is asked for as well as LOCALAPPDATA: on
+ * Dec 8 2026 a build started from a fresh terminal tab reported "No Android
+ * SDK found" although the SDK was in its usual place, and the message did not
+ * say where it had looked.
+ */
+function androidHomeCandidates() {
+  return [
     process.env.ANDROID_HOME,
     process.env.ANDROID_SDK_ROOT,
     process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Android", "Sdk"),
+    path.join(os.homedir(), "AppData", "Local", "Android", "Sdk"),
   ].filter(Boolean);
-  return candidates.find((dir) => fs.existsSync(dir)) ?? null;
+}
+
+/** The Android SDK's folder, or null. */
+function findAndroidHome() {
+  return androidHomeCandidates().find((dir) => fs.existsSync(dir)) ?? null;
 }
 
 function checkToolchain() {
@@ -152,7 +164,7 @@ function checkToolchain() {
   const sdk = findAndroidHome();
   if (!sdk) {
     problems.push(
-      "No Android SDK found. Unpack Android's command-line tools to %LOCALAPPDATA%\\Android\\Sdk\\cmdline-tools\\latest " +
+      `No Android SDK found (looked in: ${[...new Set(androidHomeCandidates())].join(", ")}). Unpack Android's command-line tools to %LOCALAPPDATA%\\Android\\Sdk\\cmdline-tools\\latest ` +
         `and run:  ${ANDROID_CLI_HINT} sdk install "platform-tools" "platforms/android-${compileSdk}.0" "build-tools/${compileSdk}.0.0"`,
     );
   } else {
@@ -299,6 +311,38 @@ if (fs.existsSync(APK_PATH)) {
     `phone/apk/${APK_NAME} already exists. Two different APKs must never carry the same version:\n` +
       "  bump it first (npm version X.Y.Z --no-git-tag-version), or delete that file if it never reached the phone.",
   );
+}
+
+// Bank notifications (the spike's check 3, plans/bank-import.md). The
+// "Bank notifications" section is built into the app exactly when the cloud
+// job's address is known (phone/vite.config.ts reads the same file). Its
+// button asks Firebase for this phone's push address, and without the Firebase
+// config in the Android project that call takes the whole app down. So such a
+// build needs the file, and the file has to be for THIS app.
+const BANK_SPIKE_WORKER = path.join(ROOT, "cloud", "spike", ".secrets", "worker.json");
+const GOOGLE_SERVICES = path.join(ANDROID_DIR, "app", "google-services.json");
+if (fs.existsSync(BANK_SPIKE_WORKER)) {
+  if (!fs.existsSync(GOOGLE_SERVICES)) {
+    fail(
+      "phone/android/app/google-services.json is missing. This build includes the bank-notification test,\n" +
+        "  which needs it: download it from your Firebase project (Project settings → Your apps → the Android app)\n" +
+        "  and save it there. It is gitignored. Steps: cloud/spike/README.md → Check 3.",
+    );
+  }
+  let packages = [];
+  try {
+    const services = JSON.parse(fs.readFileSync(GOOGLE_SERVICES, "utf8"));
+    packages = (services.client ?? []).map((c) => c.client_info?.android_client_info?.package_name).filter(Boolean);
+  } catch {
+    fail("phone/android/app/google-services.json is not readable JSON. Download it again from Firebase.");
+  }
+  const appId = readFromProject("app/build.gradle", /applicationId\s+"([^"]+)"/, "the app's package name");
+  if (!packages.includes(appId)) {
+    fail(
+      `phone/android/app/google-services.json is for ${packages.join(", ") || "no Android app"}, not for ${appId}.\n` +
+        `  In Firebase, add an Android app with the package name ${appId} and download its file.`,
+    );
+  }
 }
 
 // Gradle reads these two; set them for this run even when the terminal that

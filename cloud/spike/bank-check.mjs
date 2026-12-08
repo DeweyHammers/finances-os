@@ -14,6 +14,18 @@
 //   node cloud/spike/bank-check.mjs report       what the checks so far say
 //   node cloud/spike/bank-check.mjs disconnect   remove the connection at Plaid and the local token
 //
+// Check 2 of 3, the cloud job (cloud/spike/worker/, see cloud/spike/README.md):
+//
+//   node cloud/spike/bank-check.mjs worker-setup [--new-keys] write the job's config copy + secrets file
+//   node cloud/spike/bank-check.mjs worker-webhook <address> point the connector's webhooks at the deployed job
+//   node cloud/spike/bank-check.mjs worker-run [--heavy]     make the job ask the connector now
+//   node cloud/spike/bank-check.mjs worker-report            the job's log: the freshness measurement
+//
+// Check 3 of 3, the ping on the phone (needs the Firebase key file in .secrets/):
+//
+//   node cloud/spike/bank-check.mjs worker-pair              a 6-digit code to type into the phone app
+//   node cloud/spike/bank-check.mjs worker-push [text]       send a test notification to the paired phone
+//
 // PRIVACY RULES OF THIS SCRIPT (keep them when changing it):
 //  - Keys, the bank token and every downloaded transaction live in
 //    cloud/spike/.secrets/ only, which .gitignore covers. The repo is public.
@@ -24,7 +36,8 @@
 //  - Keys are only ever sent to plaid.com (or, for the fake used to test this
 //    script, to this PC itself). A base URL pointing anywhere else is refused.
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHmac } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -63,10 +76,16 @@ function writeJson(file, value) {
   writeFileSync(file, JSON.stringify(value, null, 2));
 }
 
-/** Stops the script with a message and no stack trace. */
+/**
+ * Stops the script with a message and no stack trace. It THROWS instead of
+ * calling process.exit(): on Windows, exiting while a finished fetch is
+ * still closing its connection crashes Node with "Assertion failed:
+ * !(handle->flags & UV_HANDLE_CLOSING)". The bottom of the file prints the
+ * message and lets the process end by itself.
+ */
+class Stop extends Error {}
 function fail(message) {
-  console.error(`\n${message}\n`);
-  process.exit(1);
+  throw new Stop(message);
 }
 
 // ---------------------------------------------------------------------------
@@ -359,6 +378,7 @@ async function watch(minutesArg) {
     try {
       await check();
     } catch (e) {
+      if (e instanceof Stop) throw e; // nothing to watch: no keys, no bank
       console.error(`Check failed: ${e.message}`);
     }
     await sleep(minutes * 60 * 1000);
@@ -416,6 +436,329 @@ async function disconnect() {
 }
 
 // ---------------------------------------------------------------------------
+// Spike check 2: the cloud job (cloud/spike/worker/). These four commands are
+// the PC's side of it. The job itself is deployed with wrangler by the user.
+// ---------------------------------------------------------------------------
+
+const WORKER_FILES = {
+  template: path.join(HERE, "worker", "wrangler.template.jsonc"),
+  wranglerConfig: path.join(SECRETS_DIR, "wrangler.jsonc"), // the copy wrangler works on (it writes an account id into it)
+  secrets: path.join(SECRETS_DIR, "worker-secrets.json"), // what is uploaded to the job's secret store
+  turso: path.join(SECRETS_DIR, "turso.json"), // optional, filled in by the user: { "url": "", "token": "" }
+  worker: path.join(SECRETS_DIR, "worker.json"), // the deployed job's address
+};
+
+/**
+ * The Firebase service-account key the user downloaded (check 3), or null.
+ * Firebase names the file "<project>-firebase-adminsdk-<id>.json"; it is
+ * found under that name or as firebase-service-account.json, so nothing has
+ * to be renamed.
+ */
+function loadFirebaseKey() {
+  if (!existsSync(SECRETS_DIR)) return null;
+  const name = readdirSync(SECRETS_DIR).find((f) => f === "firebase-service-account.json" || /firebase-adminsdk.*\.json$/.test(f));
+  if (!name) return null;
+  const key = readJson(path.join(SECRETS_DIR, name), {});
+  if (!key.project_id || !key.client_email || !key.private_key) {
+    fail(`${name} is not a Firebase service-account key (project_id / client_email / private_key missing).`);
+  }
+  return key;
+}
+
+/** A fresh random key (hex), for the job's two doors. */
+function randomKey() {
+  return [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * worker-setup — prepare what `wrangler deploy` needs, all inside .secrets/:
+ * the working copy of the config and ONE file with the job's secrets. Prints
+ * no secret. Safe to run again: the two random keys are kept, so a deployed
+ * job's webhook address and status key stay valid.
+ *
+ * `--new-keys` replaces both random keys (after one went somewhere it should
+ * not have). The job must then be deployed again and `worker-webhook` run
+ * again, because the webhook address contains one of them.
+ */
+function workerSetup({ newKeys = false } = {}) {
+  const config = loadConfig();
+  const item = loadItem();
+  const state = readJson(FILES.state, { cursor: null });
+  const before = readJson(WORKER_FILES.secrets, {});
+  const turso = readJson(WORKER_FILES.turso, null);
+
+  if (!existsSync(WORKER_FILES.wranglerConfig)) {
+    mkdirSync(SECRETS_DIR, { recursive: true });
+    writeFileSync(WORKER_FILES.wranglerConfig, readFileSync(WORKER_FILES.template, "utf8"));
+  }
+
+  const secrets = {
+    PLAID_CLIENT_ID: config.clientId,
+    PLAID_SECRET: config.secret,
+    PLAID_ACCESS_TOKEN: item.accessToken,
+    // Where this PC's checks stand today, so the job's first run does not
+    // wade through the 90 days of history the connector hands a new reader.
+    INITIAL_CURSOR: before.INITIAL_CURSOR ?? state.cursor ?? "",
+    STATUS_KEY: (!newKeys && before.STATUS_KEY) || randomKey(),
+    HOOK_KEY: (!newKeys && before.HOOK_KEY) || randomKey(),
+  };
+  // The remembered address belonged to the old keys' webhook.
+  if (newKeys) rmSync(WORKER_FILES.worker, { force: true });
+  if (turso?.url && turso?.token) {
+    // libsql:// is the same address as https:// to the HTTP client.
+    secrets.TURSO_URL = turso.url;
+    secrets.TURSO_TOKEN = turso.token;
+  }
+  const firebase = loadFirebaseKey();
+  if (firebase) {
+    // What the job needs to sign in to Google's push service, nothing more.
+    secrets.FCM_PROJECT_ID = firebase.project_id;
+    secrets.FCM_CLIENT_EMAIL = firebase.client_email;
+    secrets.FCM_PRIVATE_KEY = firebase.private_key;
+  }
+  writeJson(WORKER_FILES.secrets, secrets);
+
+  if (newKeys) console.log("\nBoth random keys were replaced. The old ones stop working at the next deploy.");
+  console.log("\nReady in cloud/spike/.secrets/ (never committed):");
+  console.log("  wrangler.jsonc        the job's config (wrangler adds your account's storage id to it)");
+  console.log("  worker-secrets.json   the connector's keys, the read-only bank token, two random keys");
+  console.log(
+    secrets.TURSO_URL
+      ? "  The cloud database's address and token are included: each run will also read it."
+      : "  No turso.json found: the job will skip the database read (see cloud/spike/README.md)."
+  );
+  console.log(
+    secrets.FCM_PROJECT_ID
+      ? "  The Firebase key is included: the job can send notifications."
+      : "  No Firebase key file found: the job cannot send notifications yet (check 3, see the README)."
+  );
+  console.log("\nNext, in this order:");
+  console.log("  npx wrangler@4.172.0 login");
+  console.log(
+    "  npx wrangler@4.172.0 deploy -c cloud/spike/.secrets/wrangler.jsonc --secrets-file cloud/spike/.secrets/worker-secrets.json"
+  );
+  console.log("  node cloud/spike/bank-check.mjs worker-webhook <the https://…workers.dev address deploy printed>\n");
+}
+
+/** The deployed job's address and its status key, or stop. */
+function loadWorker() {
+  const worker = readJson(WORKER_FILES.worker, null);
+  const secrets = readJson(WORKER_FILES.secrets, null);
+  if (!worker?.url || !secrets?.STATUS_KEY) {
+    fail("The cloud job is not set up yet. Run worker-setup, deploy, then worker-webhook <address>.");
+  }
+  return { url: worker.url, statusKey: secrets.STATUS_KEY };
+}
+
+/** Only a workers.dev address (or this PC, for the local test) ever gets the keys. */
+function checkWorkerUrl(raw) {
+  const howTo = "Copy the https://….workers.dev address from the output of `wrangler deploy`.";
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    fail(`That is not an address. ${howTo}`);
+  }
+  const local = url.hostname === "127.0.0.1" || url.hostname === "localhost";
+  if (!local && !(url.protocol === "https:" && url.hostname.endsWith(".workers.dev"))) {
+    fail(`That is not a workers.dev address. ${howTo}`);
+  }
+  // An example address pasted as it stood in the instructions.
+  if (/your-name|example|<|>|…/i.test(url.hostname)) {
+    fail(`That is the example address, not yours. ${howTo}`);
+  }
+  return url.origin;
+}
+
+/**
+ * Is the job at `origin` really OURS? Asked before any key is sent there and
+ * before the connector is told to send webhooks there. The job signs a random
+ * number with the status key (worker/index.ts → proofOf); only a job holding
+ * the same key can give the right answer, and the key itself never travels.
+ */
+async function verifyWorker(origin, statusKey) {
+  const nonce = randomKey();
+  let proof = null;
+  try {
+    const response = await fetch(`${origin}/whoami?nonce=${nonce}`);
+    if (response.ok) proof = (await response.json()).proof;
+  } catch {
+    /* unreachable or not JSON: not our job */
+  }
+  if (proof !== createHmac("sha256", statusKey).update(nonce).digest("hex")) {
+    fail(
+      `${origin}\ndid not prove it is your cloud job, so nothing was sent to it.\n` +
+        "Check the address against the output of `wrangler deploy`, and that the job was deployed\n" +
+        "after the last worker-setup (the two must hold the same keys)."
+    );
+  }
+}
+
+/**
+ * worker-webhook <address> — remember where the job lives and tell the
+ * connector to send this bank's webhooks there. The connector answers a
+ * changed address with a WEBHOOK_UPDATE_ACKNOWLEDGED webhook straight away,
+ * which is the first proof that the door works.
+ */
+async function workerWebhook(rawUrl) {
+  const config = loadConfig();
+  const item = loadItem();
+  const secrets = readJson(WORKER_FILES.secrets, null);
+  if (!secrets?.HOOK_KEY) fail("Run worker-setup first.");
+  const origin = checkWorkerUrl(rawUrl ?? "");
+  await verifyWorker(origin, secrets.STATUS_KEY);
+
+  await plaid(config, "/item/webhook/update", {
+    access_token: item.accessToken,
+    webhook: `${origin}/hook/${secrets.HOOK_KEY}`,
+  });
+  writeJson(WORKER_FILES.worker, { url: origin, webhookSetAt: new Date().toISOString() });
+  console.log("\nThe connector now sends this bank's webhooks to the cloud job.");
+  console.log("Give it a minute, then: node cloud/spike/bank-check.mjs worker-report\n");
+}
+
+/** One log line of the job, in words. Counts and times only. */
+function describeEntry(e) {
+  const what =
+    e.kind === "webhook"
+      ? `webhook ${e.code ?? "?"}`
+      : e.kind === "pair"
+        ? "phone paired"
+        : e.kind === "push"
+          ? "test notification"
+          : e.kind;
+  const parts = [`${localTime(e.at)}  ${what.padEnd(36)}`];
+  if (e.lastRead !== undefined) parts.push(`bank read ${e.lastRead ? localTime(e.lastRead).slice(5) : "?"}`);
+  if (e.added !== undefined) {
+    parts.push(`new ${e.added} (${e.pending} pending), changed ${e.modified}, removed ${e.removed}`);
+  }
+  if (e.posted) parts.push(`posted ${e.posted} (${e.amountChanged} amount changed)`);
+  if (e.db) {
+    parts.push(
+      e.db.ok
+        ? `db ok: ${e.db.statements} statements, ${e.db.ms} ms${e.db.heavy ? ", whole ledger" : ""}`
+        : `db NOT read: ${e.db.reason}`
+    );
+  }
+  if (e.push) parts.push(`notification ${e.push}`);
+  if (e.ms !== undefined) parts.push(`${e.ms} ms`);
+  if (e.error) parts.push(`ERROR ${e.error}`);
+  return parts.join(" · ");
+}
+
+/** worker-run [--heavy] — make the job ask the connector right now. */
+async function workerRun(heavy) {
+  const { url, statusKey } = loadWorker();
+  const response = await fetch(`${url}/run${heavy ? "?heavy=1" : ""}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${statusKey}` },
+  });
+  // A run that went over the free plan's limits answers with an error page,
+  // not JSON — which is itself the finding (Cloudflare's error 1102).
+  const text = await response.text();
+  let entry;
+  try {
+    entry = JSON.parse(text);
+  } catch {
+    // Cloudflare's own error pages are not JSON. 1102 in the page = the run
+    // went over the free plan's CPU limit, which is itself the finding.
+    fail(
+      `The job answered HTTP ${response.status} without a result` +
+        (text.includes("1102") ? ": Cloudflare error 1102, the run went over the CPU limit." : ".")
+    );
+  }
+  if (!response.ok) fail(`The job answered HTTP ${response.status}: ${entry.error ?? "?"}`);
+  console.log(`\n${describeEntry(entry)}\n`);
+}
+
+/** One authorised POST to the job; its JSON answer, or stop with the job's own words. */
+async function workerPost(pathname, body) {
+  const { url, statusKey } = loadWorker();
+  const response = await fetch(`${url}${pathname}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${statusKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body ?? {}),
+  });
+  const json = await response.json().catch(() => ({}));
+  if (!response.ok) fail(`The job answered HTTP ${response.status}: ${json.error ?? "no reason given"}`);
+  return json;
+}
+
+/**
+ * worker-pair — ask the job for a 6-digit code. Typed into the phone app
+ * (Settings → Bank notifications), it tells the job which phone to notify.
+ * A code instead of a key: nobody types 64 characters on a phone, and the
+ * code is worth nothing after ten minutes or one use.
+ */
+async function workerPair() {
+  const { code, minutes } = await workerPost("/pair/start");
+  console.log(`\nType this code in the phone app (Settings → Bank notifications):\n`);
+  console.log(`    ${code.slice(0, 3)} ${code.slice(3)}\n`);
+  console.log(`It works once, for ${minutes} minutes.\n`);
+}
+
+/** worker-push [text] — a test notification to the paired phone, right now. */
+async function workerPush(text) {
+  const entry = await workerPost("/push", text ? { text } : {});
+  console.log(`\nNotification: ${entry.push}\n`);
+  if (entry.push === "no phone") console.log("No phone is paired yet: run worker-pair and type the code in the phone app.\n");
+  // The push service forgets a phone when the app is reinstalled or its data cleared.
+  if (/UNREGISTERED/.test(entry.push ?? "")) {
+    console.log("The push service no longer knows this phone (app reinstalled?). Pair it again: worker-pair.\n");
+  }
+}
+
+/** worker-report — everything the job has logged: the freshness measurement. */
+async function workerReport() {
+  const { url, statusKey } = loadWorker();
+  const response = await fetch(`${url}/status`, { headers: { Authorization: `Bearer ${statusKey}` } });
+  if (!response.ok) fail(`The job answered HTTP ${response.status}.`);
+  const { entries, jobSchemaVersion } = await response.json();
+  if (!entries.length) {
+    console.log("\nNothing logged yet.\n");
+    return;
+  }
+
+  console.log(`\nCloud job log (${entries.length} lines, built for schema ${jobSchemaVersion}):\n`);
+  for (const e of entries.slice(-40)) console.log(describeEntry(e));
+
+  // The numbers the spike is after. Unlike the PC, the job is always awake,
+  // so every visit the connector paid to the bank shows up here.
+  const visitsByDay = new Map();
+  for (const visit of new Set(entries.map((e) => e.lastRead).filter(Boolean))) {
+    const [day, time] = localTime(visit).split(" ");
+    visitsByDay.set(day, [...(visitsByDay.get(day) ?? []), time]);
+  }
+  const count = (test) => entries.filter(test).length;
+  const total = (key) => entries.reduce((sum, e) => sum + (e[key] ?? 0), 0);
+  console.log("\nTimes the connector read the bank (this PC's time):");
+  for (const [day, times] of [...visitsByDay].sort()) {
+    console.log(`  ${day}: ${times.length}× — ${times.sort().join(", ")}`);
+  }
+  const pings = entries.filter((e) => e.push);
+  if (pings.length) {
+    console.log(`\nNotifications: ${pings.filter((e) => e.push === "sent").length} of ${pings.length} sent`);
+  }
+  console.log(
+    `\nWebhooks: ${count((e) => e.kind === "webhook")} ` +
+      `(${count((e) => e.code === "SYNC_UPDATES_AVAILABLE")} "something changed") · ` +
+      `hourly runs: ${count((e) => e.kind === "cron")} · runs with an error: ${count((e) => e.error)}`
+  );
+  console.log(
+    `Transactions seen: ${total("added")} (${total("pending")} while pending) · ` +
+      `pending → posted: ${total("posted")} (${total("amountChanged")} with a changed amount) · ` +
+      `removed: ${total("removed")}`
+  );
+  const dbRuns = entries.filter((e) => e.db);
+  if (dbRuns.length) {
+    const ok = dbRuns.filter((e) => e.db.ok);
+    const most = Math.max(...dbRuns.map((e) => e.db.statements));
+    console.log(`Database reads: ${ok.length} of ${dbRuns.length} worked · most statements in one run: ${most} (limit 50 requests)`);
+  }
+  console.log("CPU time per run is not in this log: read it in the Cloudflare dashboard → the Worker → Logs.\n");
+}
+
+// ---------------------------------------------------------------------------
 
 const [command, ...args] = process.argv.slice(2);
 const commands = {
@@ -424,14 +767,26 @@ const commands = {
   watch: () => watch(args[0]),
   report,
   disconnect,
+  "worker-setup": () => workerSetup({ newKeys: args.includes("--new-keys") }),
+  "worker-webhook": () => workerWebhook(args[0]),
+  "worker-run": () => workerRun(args.includes("--heavy")),
+  "worker-report": workerReport,
+  "worker-pair": workerPair,
+  // Everything after the command is the text, so it needs no quotes.
+  "worker-push": () => workerPush(args.join(" ").trim()),
 };
 
-if (!commands[command]) {
-  fail("Usage: node cloud/spike/bank-check.mjs <connect | check [--show] | watch [minutes] | report | disconnect>");
-}
-
 try {
+  if (!commands[command]) {
+    fail(
+      "Usage: node cloud/spike/bank-check.mjs <connect | check [--show] | watch [minutes] | report | disconnect |\n" +
+        "         worker-setup [--new-keys] | worker-webhook <address> | worker-run [--heavy] | worker-report |\n" +
+        "         worker-pair | worker-push [text]>"
+    );
+  }
   await commands[command]();
 } catch (e) {
-  fail(e.message);
+  // No process.exit() here on purpose — see fail().
+  console.error(`\n${e.message}\n`);
+  process.exitCode = 1;
 }

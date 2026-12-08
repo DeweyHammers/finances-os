@@ -1,0 +1,21 @@
+{
+  // Bank import spike, check 2: the cloud job (cloud/spike/worker/index.ts).
+  //
+  // This is a TEMPLATE. `node cloud/spike/bank-check.mjs worker-setup` copies
+  // it to cloud/spike/.secrets/wrangler.jsonc, and every wrangler command is
+  // run with `-c` on that copy. Why: on the first deploy wrangler creates the
+  // KV namespace and writes its id back into the config it was given — an
+  // account-specific value that must not land in this public repo. The copy,
+  // wrangler's local state and the secrets all sit in the gitignored folder.
+  "name": "finances-os-bank-spike",
+  // Relative to the COPY in cloud/spike/.secrets/.
+  "main": "../worker/index.ts",
+  "compatibility_date": "2026-11-01",
+  // No id on purpose: wrangler provisions the namespace on deploy.
+  "kv_namespaces": [{ "binding": "SPIKE" }],
+  // Hourly, UTC: the net for a webhook that never arrived.
+  "triggers": { "crons": ["0 * * * *"] },
+  // Workers Logs: where CPU time per run is read ($workers.cpuTimeMs).
+  "observability": { "enabled": true },
+  "vars": { "PLAID_BASE_URL": "https://production.plaid.com" }
+}

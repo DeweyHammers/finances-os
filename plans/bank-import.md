@@ -27,6 +27,170 @@ docs do not say whether a bank with its own login page needs a registered
 redirect address when the hosted page is used (the script takes an optional
 `redirectUri` for that case).
 
+**Check 1, first real run — 2026-12-08, the same afternoon.** The user made
+the connector account (free plan), connected the bank through the hosted
+page and ran `check` twice, with no error and no redirect address needed.
+Read from the counts-only log and from field counts over the downloaded
+file (no name or amount was looked at):
+
+- **The free plan reaches the user's bank.** Go.
+- **Pending transactions come through**, each with a cleaned merchant name.
+- **Every transaction has the bank's own description and a purchase date.
+  None has a time of day**, so a notification can say the day, not the hour,
+  and the order within a day is not known.
+- About **three in four** carry a cleaned merchant name and nearly **nine in
+  ten** a named counterparty; roughly **one in eight** has neither, so the
+  description clean-up of "The merchant key" is needed, not optional.
+- The connector labels counterparties by kind (merchant, payment app,
+  financial institution, marketplace): person-to-person payments and
+  transfers can be told apart without guessing from the text. Where the
+  recipient's name sits is still to be looked at together with the user.
+- **About three in four transactions repeated a merchant already seen** in
+  the same window (rough: keyed on the uncleaned name where no merchant name
+  exists, so the real share is probably higher). That is the share "assign
+  once" would have handled alone.
+- **Connecting delivers 90 days of history at once.** The import must step
+  over it (the plan imports nothing from before the connect day).
+
+Still open for check 1: **how often the connector reads the bank** (one read
+seen so far, the one at connecting) and **what the pending → posted
+hand-over looks like for this bank** (none seen yet). Both need a few days.
+The PC only sees the latest read per check and is off during the day, so
+the cloud job of check 2, which logs every webhook, is the better
+instrument for the first of the two.
+
+*Proposed from this run, not agreed:* use those 90 days to **seed the
+rules** on the first day. One list of the merchants seen, each assigned a
+Plan item once, no rows imported. The first weeks would then start with
+most rules already in place.
+
+**Spike, check 2 — built and tested on this PC, 2026-12-08.**
+`cloud/spike/worker/index.ts` is the cloud job as a Cloudflare Worker for
+the free plan: the connector's webhook (`POST /hook/<key>`), an hourly cron
+as the net, `POST /run` and `GET /status` behind a key. A run asks the
+connector what changed, reads the cloud database through the app's own
+`DataStore` (reusing the phone's `openTurso`, `inspectDatabase` and
+`refuseStructureChanges` unchanged) and logs **counts and times only**. It
+writes nothing to the database. `bank-check.mjs` gained `worker-setup`,
+`worker-webhook`, `worker-run` and `worker-report`; `cloud/spike/README.md`
+has the steps. Run end to end with `wrangler dev` against the fake connector
+and the sync mock filled with the demo's rows: the webhook door, the keys
+(401 / 404 without them), a "something changed" webhook, the pending →
+posted hand-over with a changed amount, the cron, the whole-ledger read, and
+a database of another schema version (refused, nothing read).
+**Not yet done: the deploy**, which needs the user's Cloudflare account, and
+with it the two answers this check exists for: how often the webhook fires,
+and whether a run stays inside 10 ms of CPU.
+
+Found while building it, for the real job:
+
+- **A small read through `DataStore` is 9 statements, and every statement
+  is one outgoing request** (the version check and the store's first-use
+  bookkeeping come before the first row). The free plan allows 50 requests
+  per run, and an interactive transaction spends one per statement. The real
+  job must send its writes as ONE batch request and cap the rows per run.
+- **The spike's webhook key sits in the address**, so it shows in request
+  logs. The real job checks the connector's signature instead.
+- **The connector sends more than one webhook per change.** Only one starts
+  a run; two runs at once would read from the same cursor. The real job's
+  cursor lives in the database, updated in the same transaction as the rows.
+- Wrangler's local runtime (`workerd.exe`) runs on this PC: Smart App
+  Control did not block it. It outlives the shell that started it and has to
+  be stopped by hand.
+
+**Check 2, deployed — 2026-12-08, the same afternoon.** The user made the
+Cloudflare account and deployed the job (free plan; the bundle is 200 KiB,
+start-up 4 ms). What the real thing showed:
+
+- **The webhook door works.** The connector's acknowledgement of the new
+  webhook address arrived at the deployed job within the minute.
+- **The job reads the user's cloud database through `DataStore`**, with a
+  read-only token: 9 statements, about half a second to a second of waiting;
+  a whole run is about two seconds of wall clock.
+- **CPU, measured with `wrangler tail` over four runs: 22 ms and 11 ms for
+  an ordinary run, 58 ms and 21 ms with the whole ledger read. Every one is
+  over the free plan's documented 10 ms, and every one finished with outcome
+  `ok`.** So the limit is not applied run by run today, but nothing promises
+  that it stays so: this check is **amber, not green.** The first run after
+  a deploy costs about double (the code is loaded then).
+- A run that is stopped for CPU writes no log line, so over the coming days
+  a missing hourly line in `worker-report` is how a stopped run shows.
+
+What the amber means for the real job (proposed): do no database work on a
+run where the connector reports nothing new (most hourly runs), which leaves
+one small request to the connector; and on a run with changes, talk to the
+database with a few hand-written batch requests instead of opening a
+`DataStore` (the version check, the store's first-use bookkeeping and one
+request per statement are where the 9 requests and much of the CPU go). If
+runs do start being stopped, the fallbacks of "Order of work" apply: another
+free host, then the phone checking in the background.
+
+Still open: **how often the webhook fires for this bank** and the pending →
+posted hand-over. The job now logs both by itself, hourly and on every
+webhook; `worker-report` after a few days answers them.
+
+One mistake on the way, fixed the same hour: the first `worker-webhook` was
+run with the instructions' example address as it stood, which pointed the
+connector's webhooks at a host that was not the user's and sent the job's
+two random keys there. Both keys were replaced, and `worker-webhook` now
+makes the address prove it is the job (it signs a random number with the
+status key) before anything is sent to it. **For the real set-up: the user
+never copies an address by hand unverified.**
+
+**Check 3 (the notification), built and tested on the PC — 2026-12-08.
+Not yet on the phone: it needs a Firebase project only the user can make,
+and a new APK (0.16.0).** What exists:
+
+- **The job can push.** It signs in to Google's push service with the
+  Firebase service-account key (an RS256 token made with WebCrypto, traded
+  for an access token that is kept for under an hour, so at most one
+  signature an hour) and sends one message to one phone. No library: two
+  `fetch` calls. After a run that found new transactions it sends
+  `N new transactions at your bank (M pending)` — counts only. A run with
+  nothing new sends nothing.
+- **Pairing, so the phone's push address reaches the job without the user
+  copying anything:** `worker-pair` on the PC makes a six-digit code (once,
+  10 minutes, five wrong tries); the phone app's Settings has a "Bank
+  notifications · test" section where it is typed; the app asks for the
+  notification permission, gets its push address from Firebase and posts
+  code + address to the job. `worker-push` sends a test message.
+- **The phone app** got `@capacitor/push-notifications` and that section,
+  which is built in only when the job's address is known on the build PC.
+  `phone:build` stops when the Firebase config file is missing or made for
+  another package name (the button would otherwise take the app down).
+- Tested against stand-ins for Google on the PC (the stand-in verifies the
+  job's signature): pairing with a right, wrong, used and five-times-wrong
+  code; the test message; the counts message after runs with new
+  transactions; nothing after an empty run; a phone the push service no
+  longer knows is reported as such.
+
+What the phone has to show (the actual go / no-go): the message arrives with
+the app open, in the background and swiped away; how long it takes; whether
+the phone's battery saving delays it; and what the extra sign-in costs in
+CPU on a run (to read in the Cloudflare log, as in check 2).
+
+**Check 3 on the phone — 2026-12-08, the same afternoon: it works.** The
+user made the Firebase project, the job was deployed with its key, the
+0.16.0 APK was installed and the phone paired with the code on the first
+try. Three test messages, one each with the app open, in the background and
+swiped away: all three arrived (the job's log shows three sent within about
+a minute of each other). **Check 3 is green** for the path job → Google →
+phone. Not yet seen: a message that the job sends by itself after a real
+bank change (it needs the connector to report one), a message while the
+phone has been idle for hours (battery saving), and the CPU cost of the
+sign-in on a run.
+
+So of the spike's three checks: 1 green on reach (freshness still being
+measured), 2 amber (CPU over the documented free limit, never stopped so
+far), 3 green. What remains is waiting: a few days of the job's log answer
+how often the bank is read and how the pending → posted hand-over looks.
+
+For the real build, already visible: the phone's push address can change
+(reinstall, cleared data), so the app must hand it over again by itself at
+start-up, and the job must drop an address the push service reports as gone;
+with the address in the database (`PushDevice`, see the data model) the code
+step disappears, because the phone already has a way to write there.
+
 ## Why
 
 The user never connected a bank to a budgeting app again after YNAB: every

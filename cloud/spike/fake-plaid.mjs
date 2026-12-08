@@ -12,9 +12,17 @@
 // plumbing, not Plaid's behaviour — the real run is the proof of that.
 
 import http from "node:http";
+import { createPublicKey, verify } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 const portArg = process.argv.indexOf("--port");
 const PORT = portArg > -1 ? Number(process.argv[portArg + 1]) : 18090;
+
+// Optional: --key <service-account.json> (a THROWAWAY key made for the test).
+// With it the token stand-in also verifies the JWT's signature, which is the
+// one thing the real service would refuse and the shape check cannot see.
+const keyArg = process.argv.indexOf("--key");
+const VERIFY_KEY = keyArg > -1 ? createPublicKey(JSON.parse(readFileSync(process.argv[keyArg + 1], "utf8")).private_key) : null;
 
 let linkPolls = 0; // the "user" finishes the bank login after two polls
 
@@ -64,6 +72,9 @@ const PAGES = {
   c2: { added: [], modified: [], removed: [], next_cursor: "c2" },
 };
 
+// What the cloud job sent to the stand-in push service, for the test to read.
+const pushes = [];
+
 const ROUTES = {
   "/link/token/create": (body) => {
     // Hosted Link is requested by sending a `hosted_link` object.
@@ -112,6 +123,24 @@ const ROUTES = {
     request_id: "req-5",
   }),
   "/item/remove": () => ({ request_id: "req-6" }),
+  // Like the real one: a changed webhook address is acknowledged by a webhook
+  // sent TO that address — the first proof that the cloud job's door works.
+  "/item/webhook/update": (body) => {
+    setTimeout(() => {
+      fetch(body.webhook, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          webhook_type: "ITEM",
+          webhook_code: "WEBHOOK_UPDATE_ACKNOWLEDGED",
+          item_id: "item-fake-1",
+          new_webhook_url: body.webhook,
+          environment: "sandbox",
+        }),
+      }).catch((e) => console.error(`could not deliver the acknowledgement: ${e.message}`));
+    }, 100);
+    return { item: { item_id: "item-fake-1", webhook: body.webhook }, request_id: "req-7" };
+  },
 };
 
 /** Plaid's error body. */
@@ -119,11 +148,60 @@ function error(code, message) {
   return { __status: 400, error_type: "INVALID_REQUEST", error_code: code, error_message: message };
 }
 
+/**
+ * Stand-ins for Google's token address and the push service (spike check 3).
+ * They check the SHAPE of what the job sends — a three-part RS256 JWT with
+ * the right claims, a bearer token, one device, a title and a body — not the
+ * signature, unless the test's own key was passed with --key. Returns null
+ * for any other request.
+ */
+function googleStandIn(req, raw) {
+  if (req.method === "GET" && req.url === "/_pushes") return pushes;
+  if (req.method !== "POST") return null;
+  if (req.url === "/token") {
+    const form = new URLSearchParams(raw);
+    const parts = (form.get("assertion") ?? "").split(".");
+    const decode = (part) => JSON.parse(Buffer.from(part ?? "", "base64url").toString("utf8") || "{}");
+    const claims = parts.length === 3 ? decode(parts[1]) : {};
+    const ok =
+      form.get("grant_type") === "urn:ietf:params:oauth:grant-type:jwt-bearer" &&
+      parts.length === 3 &&
+      decode(parts[0]).alg === "RS256" &&
+      claims.aud === "https://oauth2.googleapis.com/token" &&
+      claims.scope === "https://www.googleapis.com/auth/firebase.messaging" &&
+      claims.exp - claims.iat === 3600 &&
+      parts[2].length > 300 && // an RSA-2048 signature, base64url
+      (!VERIFY_KEY || verify("RSA-SHA256", Buffer.from(`${parts[0]}.${parts[1]}`), VERIFY_KEY, Buffer.from(parts[2], "base64url")));
+    return ok
+      ? { access_token: "fake-google-token", expires_in: 3600, token_type: "Bearer" }
+      : { __status: 400, error: "invalid_grant" };
+  }
+  const send = /^\/v1\/projects\/([^/]+)\/messages:send$/.exec(req.url);
+  if (send) {
+    const message = JSON.parse(raw || "{}").message ?? {};
+    if (req.headers.authorization !== "Bearer fake-google-token") return { __status: 401, error: { status: "UNAUTHENTICATED" } };
+    // A token the real service would no longer know.
+    if (message.token === "gone-token-0000000000000") {
+      return { __status: 404, error: { status: "NOT_FOUND", details: [{ errorCode: "UNREGISTERED" }] } };
+    }
+    pushes.push({ project: send[1], title: message.notification?.title, body: message.notification?.body, priority: message.android?.priority });
+    return { name: `projects/${send[1]}/messages/fake-1` };
+  }
+  return null;
+}
+
 http
   .createServer((req, res) => {
     let raw = "";
     req.on("data", (chunk) => (raw += chunk));
     req.on("end", () => {
+      const google = googleStandIn(req, raw);
+      if (google) {
+        const { __status = 200, ...body } = Array.isArray(google) ? { list: google } : google;
+        res.writeHead(__status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(Array.isArray(google) ? google : body));
+        return;
+      }
       const route = ROUTES[req.url];
       let answer;
       if (req.method !== "POST" || !route) {
