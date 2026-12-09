@@ -219,6 +219,32 @@ itself up to date while the PC is off, and the phone says so.
    close as possible), and a transaction that was already typed in by hand
    being added a second time.
 
+Added the same evening, after the spike's three checks:
+
+10. **Accounts: checking and savings.** No credit card. A move between the
+    two is one transfer, not a purchase and a deposit (the matching's
+    transfer step), and never a notification that asks for a Plan item.
+11. **The notification shows the merchant and the amount.** The user chose
+    this knowing the text passes through Google's push service. (The
+    spike's job still sends counts only.)
+12. **"Within hours" is good enough**, if that is what the connector gives.
+13. **Rules proposed from the 90 days of history: yes, as proposals** (the
+    user asked for a recommendation and this is it; see "How a rule is
+    learned"). Nothing from history is assigned without the user's one-time
+    yes.
+14. **The bank connections are visible in Settings, and the user can add
+    and remove one there** — no script, no terminal. (Design proposed under
+    "Connections in Settings".)
+15. **Connections are managed on the desktop only.** Adding, removing and
+    mapping accounts never come to the phone: it stays simple and keeps to
+    the few things it is for. (User, in answer to the question whether the
+    phone should add and remove too.)
+16. **The phone's Settings gets a Notifications part: the switch that turns
+    them on, and beside it the connections as read-only status.** (User,
+    right after point 15: the switch has to live in the phone's Settings
+    anyway, so the connections may as well be visible there. Nothing to
+    tap on a connection.)
+
 ## What "as soon as" can mean (checked 2026-12-08)
 
 No free connector is real time. The two candidates:
@@ -283,9 +309,65 @@ bank ──▶ connector ──webhook──▶ cloud job (the user's own free a
 | What | Where | Why |
 |---|---|---|
 | Bank login | Only ever typed on the bank's own page | The app, the job and the assistant never see it |
-| Bank access token (read-only), connector secret, Turso token, push key | The cloud job's secret store | Never in the repo, the database, the PC or the phone |
+| Connector secret, Turso token, push key | The cloud job's secret store | Never in the repo, the database, the PC or the phone |
+| Bank access tokens (read-only), one per connection | The cloud job's private storage | The same, but written by the job itself when a connection is added in Settings |
+| The job's address and the key the app uses to ask it things | The desktop's own settings (safeStorage) | Like the cloud database's token |
 | Imported rows, rules, the import cursor, "last checked" | The Turso database | Shared by all three; see "The cursor lives with the rows" |
 | The phone's push address | The Turso database | The job reads where to send |
+
+### Connections in Settings (decided: point 14; the design is proposed)
+
+Settings gets a **Bank** section. What it shows per connection: the bank's
+name, its accounts (name and the last four digits) with the app account
+each one feeds, when the bank was last read, when something last came in,
+and its state — working, or "the bank wants you to log in again".
+
+- **Add** = a button. The app asks the cloud job to start a connection; the
+  job asks the connector for a hosted page and hands back its address; the
+  app opens it in the system browser. The login happens on the connector's
+  and the bank's pages only (as in the spike). When the page is done the
+  job receives the result, keeps the read-only token, and writes the
+  connection and its accounts into the database. Back in Settings the user
+  says for each bank account: feeds an existing app account, a new one, or
+  "don't import" — which is where "checking and savings, no credit card"
+  is chosen. Then comes the one-time list of proposed rules (point 13).
+- **Remove** = a button behind a confirm. The job tells the connector to
+  forget the connection (the token stops working there) and deletes its
+  copy. **Everything already imported stays**: the rows are the ledger, and
+  the rules stay for a later reconnect. The app accounts simply stop being
+  fed; the confirm says exactly that.
+- **Log in again** = the same hosted page in its "update" form, on the
+  existing connection, so nothing is imported twice and no rule is lost.
+- **The app never talks to the connector itself.** It talks to the job,
+  which is the only holder of the connector's secret; the app needs the
+  job's address and one key, typed once into Settings and kept the way the
+  cloud database's token is (Electron safeStorage on the desktop).
+- **Consequence for "Where things live":** a connection added from a button
+  cannot land in the job's secret store (a job cannot write its own
+  secrets), so bank tokens move to the job's private storage in the user's
+  own cloud account. Still never in the repo, the database, the PC or the
+  phone. The connector's secret and the push key stay real secrets.
+- **Managed on the desktop only (decided, point 15).** Adding, removing and
+  mapping accounts live in the desktop's Settings and nowhere else, so the
+  phone never holds the job's key.
+- **On the phone: a Notifications part in Settings (decided, point 16).**
+  - One switch, "Notify me about new bank transactions". Turning it on asks
+    Android for the permission, gets the phone's push address and writes it
+    to the database (`PushDevice`), where the job reads it; turning it off
+    removes it. No code to type — the spike's six-digit code existed only
+    because the spike's job had no way to be told by the database. The app
+    hands the address over again by itself at start-up, since it can change.
+    This row is the second thing the phone writes, after transactions.
+  - Under the switch, one read-only line per connection, straight from the
+    database: the bank's name, "last checked 2:10 pm", and its state. A
+    connection that wants a new login says "Log in again in the desktop
+    app". Nothing to tap. The same state also arrives as a notification.
+  - With no connection yet: "Connect your bank in the desktop app", and the
+    switch is off and disabled.
+- **The free plan counts connections** (ten on the plan the spike uses).
+  Whether a removed one gives its place back is not verified — to read in
+  the connector's terms before the button exists, and the section shows
+  how many are used.
 
 ### The notification
 
@@ -347,6 +429,18 @@ item, and a first payment to someone new asks once.
 - Changing the Plan item of a row a rule assigned asks "Use this from now
   on?".
 - Settings gets a list of the rules, to change or delete one.
+- **Rules from history, once, at set-up (decided 2026-12-08, point 13).**
+  The connector hands over about 90 days at connect, and the app already
+  holds what the user typed for those days. Where a bank transaction lines
+  up with a typed one (the typed-by-hand match of the pipeline: account,
+  amount, date within a few days), the typed row's Plan item is what that
+  merchant has meant so far. The set-up shows ONE list — merchant, how many
+  times it appeared, the Plan item it would get — with everything ticked
+  that pointed at the same Plan item every time, and unticked where it did
+  not (a store that was sometimes groceries and sometimes something else
+  stays "always ask"). The user unticks or changes what is wrong and
+  confirms once. Nothing becomes a rule without that confirmation, and no
+  past row is rewritten: the history only teaches the rules.
 
 ### How an imported row is marked
 
@@ -416,8 +510,11 @@ New columns go last and are nullable or defaulted, per the migration rules.
 - `BankRule`: merchant key, direction, kind (category / income / always ask),
   payee, Plan item. Unique on key + direction; another spelling of the same
   merchant is another row.
-- `BankSync`: one row per connection: cursor, last checked, last error,
-  "needs reconnecting".
+- `BankSync`: one row per connection: the bank's name, cursor, last
+  checked, last new transaction, last error, "needs reconnecting", removed
+  at. It is what Settings lists. Each bank account of a connection that
+  feeds an app account is that `Account`'s `bankAccountId`; the choice
+  "don't import" is kept on the connection's row.
 - `PushDevice`: the phone's push address.
 
 None of these is an Optimize input, so no signature changes and no re-plan.
@@ -444,17 +541,77 @@ usual rule.
      plan.
 2. **Conflict replay on the desktop.** Independent of the bank.
 3. **Schema 5, the matching module, the desktop's side:** the Bank section in
-   Settings (connect, which account is which, rules, last checked), the
-   inbox, the badge, pending rows. Tested with a fake connector and made-up
-   data.
+   Settings (the connections with add / remove / log in again, which account
+   is which, rules, last checked), the inbox, the badge, pending rows. Tested
+   with a fake connector and made-up data. Add and remove need the job's
+   small "connections" doors, so those are built here, ahead of the job's
+   importing in step 4.
 4. **The cloud job for real**, writing rows, no push yet. First week in
    **suggest-only** mode: everything lands in the inbox with what a rule
    would have done, so wrong matches cost nothing.
-5. **The phone:** push registration, the notification, the inbox, assigning
+5. **The phone:** the Notifications part of Settings (the switch and the
+   read-only connection lines), the notification, the inbox, assigning
    (which creates the rule). New APK.
-6. **Finish:** the balance check (the app's account balance against the
+6. **Finish:** the README part and the picture-tour step for other people
+   (see "For other people"), the balance check (the app's account balance against the
    bank's, with a warning when they differ), the "reconnect your bank"
    notice, a notice when nothing was checked for a day.
+
+## For other people (the repo is public) — raised by the user, 2026-12-08
+
+Someone else who uses this app has no bank import until they have what the
+user set up by hand in the spike: a connector account, a cloud job, and for
+the phone a push project and the phone app itself. Nothing below is decided;
+it is what to settle before the feature is called finished.
+
+**Proposed: the keys are typed into the desktop's Settings, like the cloud
+database's.** The connector's keys still have to end up in the cloud job
+(it works while the PC is off), but they do not have to get there through a
+terminal:
+
+1. The job is deployed once as a generic program with nothing of the user's
+   in it. (To check: Cloudflare's "deploy this repository" button, which
+   would make this a click in the guide instead of a command.)
+2. Settings → Bank takes the job's address and its key — two values, the
+   same shape as the cloud database's URL and token.
+3. Settings then takes the connector's two keys (and, for phone
+   notifications, the push project's key file) and hands them to the job,
+   which keeps them in its private storage. The app does not need to keep
+   them afterwards.
+4. "Add bank" works from there (see "Connections in Settings").
+
+So a new person never edits a secrets file or runs a deploy with one, and
+the address check of the spike (the job proves it is the job before a key
+is sent) becomes part of the Settings form. Cost: the connector's keys sit
+in the job's storage instead of its secret settings — the same account,
+readable only by the job and its owner.
+
+**The guide.** The README gets a short "Bank import (optional)" part that
+says what it is and what it needs; the step-by-step with pictures is a new
+step of the picture tour, like "Sync across devices" (made with the fake
+connector and made-up data, never a real bank or account). Both are written
+when the feature works — the last piece of the order of work — not before.
+
+**The phone app is the hard part for anyone else, for two reasons:**
+
+- *There is no phone app to download.* By the user's earlier decision
+  nothing phone-related is published; the APK is built on the user's PC and
+  signed with the user's key. Someone else has to build their own
+  (`npm run phone:build` makes their own signing key on the first run) and
+  needs the Android toolchain for it. That can be written up as a guide;
+  whether to publish an APK instead is the user's decision to reopen or not.
+- *The push project is compiled into the APK.* The config file of the
+  user's Firebase project is inside the user's build, and only the holder
+  of that project's key can send to it. So another person needs their own
+  Firebase project **and** their own build — a published APK could not
+  receive their notifications as things stand. Ways out, to look at when
+  the phone piece is built: hand the app its push project at run time
+  instead of at build time (needs native code), or a push service that
+  needs no project compiled in.
+
+Open: (a) keys through Settings as proposed, or a documented script?
+(b) Does the phone app stay build-it-yourself for others, or is publishing
+an APK back on the table? Neither blocks the user's own use.
 
 ## Not in the first version
 
@@ -490,12 +647,12 @@ secrets into the cloud job's secret store. The assistant does none of these.
 
 ## Open questions
 
-1. Which accounts connect: only the spending account, or savings and a
-   credit card too?
-2. The notification's text (merchant and amount) passes through Google's
-   push service. Acceptable, or should the push only say "something new"?
-3. Is "within hours" good enough if that is what the spike measures?
-4. Keep the bank's name out of this public file, as drafted?
+Answered on 2026-12-08 and moved to "Decided" (points 10–16): which
+accounts, the notification's text, "within hours", rules from history,
+connections in Settings, managed on the desktop only, the phone's
+notification switch with read-only status.
+
+1. Keep the bank's name out of this public file, as drafted?
 
 ## Sources (2026-12-08)
 
