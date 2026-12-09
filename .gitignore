@@ -77,3 +77,8 @@ _archived
 # from the Firebase console, never committed. Without it the APK simply builds
 # without push.
 /phone/android/app/google-services.json
+
+# Words that must never appear in a commit to this public repo (a bank's or an
+# employer's name, a project id): one per line, read by scripts/secret-scan.mjs.
+# The list is itself private. .private-words.example.txt shows the format.
+/.private-words.txt

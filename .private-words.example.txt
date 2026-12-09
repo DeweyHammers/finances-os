@@ -1,0 +1,12 @@
+# Copy this file to .private-words.txt (gitignored) and list, one per line,
+# the words that must never appear in a commit: the name of your bank, of
+# your employer, of a person, a cloud project's id.
+#
+# scripts/secret-scan.mjs (run by the pre-commit and pre-push hooks) stops a
+# commit whose ADDED lines contain one of them. Matching ignores upper and
+# lower case and treats spaces and dashes alike, and only whole words count:
+# "Acme Bank" also finds "acme-bank" and "ACME  BANK", but not "acmebanking".
+#
+# Lines that start with # are comments. The two below are made up.
+Acme Bank
+Example Employer Inc

@@ -1,0 +1,20 @@
+#!/bin/sh
+# pre-commit — stop a commit that carries something private.
+#
+# The repo is public. scripts/secret-scan.mjs reads what is staged: a file
+# that must never be committed (a .secrets/ folder, a signing key, the
+# Firebase config, a database, ...) or an added line that looks like a key, a
+# token, one of the user's own cloud addresses or a word listed in
+# .private-words.txt stops the commit. Its header explains every rule.
+#
+# Activated by `npm install` (package.json "prepare" sets
+# `git config core.hooksPath .githooks`), like pre-push.
+#
+# Emergency escape hatch (skips the check): git commit --no-verify
+
+if node scripts/secret-scan.mjs --staged; then
+  exit 0
+fi
+
+echo "pre-commit: commit cancelled."
+exit 1
