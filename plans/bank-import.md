@@ -418,7 +418,9 @@ Added the same evening, after the spike's three checks:
     yes.
 14. **The bank connections are visible in Settings, and the user can add
     and remove one there** — no script, no terminal. (Design proposed under
-    "Connections in Settings".)
+    "Connections in Settings".) *Changed by the user on 2026-12-14: the
+    connections get their own Bank page in the sider, under Income; only
+    the keys stay in Settings. See "The Bank page".*
 15. **Connections are managed on the desktop only.** Adding, removing and
     mapping accounts never come to the phone: it stays simple and keeps to
     the few things it is for. (User, in answer to the question whether the
@@ -514,6 +516,54 @@ bank ──▶ connector ──webhook──▶ cloud job (the user's own free a
 | The job's address and the key the app uses to ask it things | The desktop's own settings (safeStorage) | Like the cloud database's token |
 | Imported rows, rules, the import cursor, "last checked" | The Turso database | Shared by all three; see "The cursor lives with the rows" |
 | The phone's push address | The Turso database | The job reads where to send |
+
+### The Bank page (user, 2026-12-14 — replaces "a section in Settings")
+
+Shown a sketch of the section below, the user liked its content and asked
+for it as **its own page in the sider, under Income, in the Income page's
+style: each bank in its own card.** So:
+
+- **A "Bank" page** (`/Bank`, sider entry under Income), built on the shared
+  page panel like every full page: the title on the left, the filled
+  "Add a bank" button on the right.
+- **One card per connected bank**, the way the Income page has one per
+  income: the bank's name, a state chip where an income has PRIMARY
+  ("WORKING" / "LOG IN AGAIN"), one line under it ("Last checked 2:10 pm ·
+  last new transaction 1:52 pm"), and Remove at the right end. **Under the
+  card, where an income has its paycheck tiles, the bank's accounts as
+  tiles**: name and last four digits, and the app account it feeds or "Not
+  imported"; a click on a tile changes that.
+- **The learned rules** are a list on the same page under the banks
+  (merchant → Plan item / Income / Always ask), since a rule belongs to the
+  app and not to one bank.
+- **The keys stay in Settings, and the Bank page leads there** (point 17;
+  user, 2026-12-14: "Yes, write it"). The connector's keys and the cloud
+  job's address and key are typed once and never touched again, so they
+  would only be clutter on a page visited to look at banks and rules; and
+  everything secret then lives in one place, beside the cloud database's
+  address and token, stored the same way (typed, kept encrypted, never
+  shown again).
+  - *Before set-up* the Bank page is not empty: it shows the steps in
+    order — set up the connection, then add a bank — with a button that
+    opens Settings on the right tab and a link to the step-by-step guide.
+    "Add a bank" is not offered until the connection is set up.
+  - *After set-up* it carries one quiet line ("Connection set up · change
+    in Settings").
+  So nobody has to know where the keys live: the page sends them there the
+  one time they are needed.
+- Everything else under "Connections in Settings" below (what Add, Remove
+  and Log in again do, desktop only, the phone's read-only lines) stands;
+  read "Settings" there as "the Bank page" except for the keys.
+
+**The inbox** (same conversation): imported transactions that no rule
+covers are a short "Needs a category" block ABOVE the account's
+transaction table, not rows inside it — the table is paged, searchable
+and sortable, so rows pinned inside it would move or vanish with every
+sort and search, and each needs room for its Assign button. The block is
+there only while something waits and is gone when nothing does. A count
+badge sits on the account in the sider. (Proposed to the user as the
+recommendation; the phone's side — the Notifications part with a switch
+per alert, and assigning from a notification — was shown and found fine.)
 
 ### Connections in Settings (decided: point 14; the design is proposed)
 
