@@ -191,6 +191,190 @@ start-up, and the job must drop an address the push service reports as gone;
 with the address in the database (`PushDevice`, see the data model) the code
 step disappears, because the phone already has a way to write there.
 
+**The first day of the job's log — 2026-12-09: the job is fine, the
+connector is not reading the bank.** Read 27 hours after the deploy:
+
+- The job ran every hour, 27 times, with no run missing and none in error,
+  and its database read worked every time. The PC was off for most of it.
+  So the hourly net holds, and no run was stopped for CPU.
+- The connector's "last read the bank" time never moved from the moment of
+  connecting. No "something changed" webhook, nothing new reported, no
+  automatic notification — while the user's bank did show new transactions
+  in those hours (user, the same day). The connector's own pages promise one
+  to four reads a day. **One read in 27 hours fails requirement 1 ("more than
+  once a day") if it stays like this.**
+- The log could not say why: it kept only the last SUCCESSFUL read, so "the
+  connector did not try" and "it tried and the bank refused" looked the same.
+
+Two additions the same evening (spike code only):
+
+1. The job and the PC script now also keep what the connector says about the
+   connection itself: the last FAILED try, the connection's error code,
+   whether the bank can be read in the background at all or only while the
+   user is logged in (`update_type`), and the last webhook the connector says
+   it sent. Codes and times only. New PC command: `status` (downloads
+   nothing).
+2. `refresh`: ONE request to the connector to read the bank now
+   (`/transactions/refresh`), then a few minutes of watching what happens.
+   If the free plan allows it, the job can ask for a read every few hours
+   itself and the connector's own schedule stops mattering. Not clear from
+   the connector's pages: its price list names the call inside the free
+   plan's bundle AND among the calls charged per request, and gives no limit
+   on how often it may be made. So: one call, by hand, and read the answer.
+
+First `status` against the real connection (2026-12-09, 28 hours after
+connecting): last successful read and last failed try both at the minute of
+connecting, no error on the connection, `update_type` "background". So the
+connector does not think anything is wrong — it has simply **not tried
+once** since the login. Whether that is this bank, the free plan, or a slow
+start is what `refresh` and a few more days of the log have to show.
+**Freshness is therefore red until shown otherwise**; the other connector
+(the fallback of "Order of work", step 1) stays the alternative.
+
+**`refresh` on the real connection — 2026-12-09, minutes later: the whole
+chain works when the job asks.** The user deployed the job with the new
+logging and ran `refresh` once:
+
+- The connector ACCEPTED the request on the free plan (answer after 3.5 s)
+  and read the bank in the same minute: "last read" moved for the first time
+  since connecting.
+- It then called the job's door by itself (two calls: the older
+  `DEFAULT_UPDATE` and `SYNC_UPDATES_AVAILABLE`; the job acts on the second
+  only), the job counted the new transactions — all of them still pending —
+  read the database, and sent the notification. The whole run took under 3
+  seconds, and the phone showed the counts line (user: "my phone just got a
+  ping").
+- So this was the first notification the job sent BY ITSELF after a real
+  bank change: the part of check 3 that was still open.
+
+What this changes: the connector's own schedule no longer has to be good.
+**The job can ask for a read itself** every few hours, and "within hours"
+(decided, point 12) is reachable on the free plan — freshness goes from red
+to amber. Amber, not green, because three things are still unknown:
+whether a request is charged (the price list is unclear; the connector's
+dashboard will show it), how often one may be made (no limit is published),
+and whether the connector ever reads on its own (the hourly log keeps
+watching). Still unseen: the pending → posted hand-over, which the next read
+of these same transactions will show.
+
+*Correction, the same evening:* a limit IS published, on the connector's
+page about rate-limit errors and not with the call itself: per connection 2
+requests a minute, 120 an hour, 2,880 a day (production; refusal code
+`TRANSACTIONS_REFRESH_LIMIT`, plus a separate per-bank limit,
+`INSTITUTION_RATE_LIMIT`, with no number). The page names no different
+numbers for the free plan and says the numbers can change. Six requests a
+day, or one an hour, are nowhere near it — so of the three unknowns only
+the charge and the connector's own reading remain.
+
+**The job asks by itself — built the same evening (user: "Yes, add it").**
+Every hour, day and night (24 requests a day; it began as every 3 hours and
+the user raised it the same evening, once the published limit was known)
+the hourly run first asks the connector for a read. Nights are included on
+the user's word: their day does not follow the clock, and the phone's
+do-not-disturb keeps a notification quiet while they sleep. An accepted
+request ends that run there: what the read finds arrives through the
+webhook, and that run counts it and sends the notification — counting in
+both would mean every transaction twice and two pings. A refused request is
+logged with the connector's code and the run carries on as the hourly net.
+The hours and the time zone travel in the job's secrets, not in the code.
+`worker-report` totals the requests and the refusals, so a limit or a
+change of mind on the connector's side shows up there. Tested on the PC
+against the stand-in (accepted, refused, switched off); on the real job it
+starts with the user's next deploy.
+
+For the real build this settles the shape of step 3: **the job's schedule
+is the clock, the webhook is the messenger** — the opposite of the first
+draft, which waited for the connector to call.
+
+**The first days of asking — 2026-12-10 to 12-12.** (Counts of the job's
+own work only; nothing here says what was bought.)
+
+- **Asking works and is needed.** Every request for a read was accepted:
+  162 of 162 over three days, hourly at first, every 30 minutes from the
+  10th, every 10 minutes from the 11th (user: "No card, go to 10" — with
+  no card on file at the connector a charge is not possible; what is left
+  to watch is a refusal, the connector's own or the unnumbered per-bank
+  limit, `INSTITUTION_RATE_LIMIT`). No run in error, none missing, the
+  database read worked every time. The connector did not read the bank on
+  its own once: every read in the log is at one of the job's times.
+- **Ten minutes** makes 6 requests an hour (published limit 120), 144 a
+  day (2,880), and about 150 log writes a day in the job's storage (free
+  plan: 1,000). At 30 minutes a purchase waited up to half an hour for its
+  notification. The real build should make the interval a setting with a
+  safe default: another person's bank may draw the line elsewhere.
+  `worker-setup` rewrites the schedule line in the job's config copy,
+  which never follows the template.
+- **One notification per transaction** (user, 2026-12-10, after getting
+  one for a purchase while pending and another when it posted: "if I get
+  the Pre update - there really is no point on getting the Post one …
+  unless it has some issue"). The job announces a transaction when it is
+  first seen; its posted version at the same amount is silent; a different
+  amount on posting adds "N posted at a different amount".
+
+**How pending becomes posted at this bank — settled 2026-12-12 with the
+bank's own page beside the job's log.** Three nights running, a posting
+was announced that looked like a repeat, and each time the job was changed
+on an inference from its counts: first to match by amount when a pending
+one had been taken away, then by amount alone, then by amount and day, and
+for half a day to pair a posted one with "whichever pending one is left".
+All of it was wrong, and is removed. What is true:
+
+- **The connector's pointer was right every time.** Every posted
+  transaction names the pending one it replaces, that one is taken away in
+  the same answer, and nothing still pending is named by a posted one.
+- **Purchases post about two days after they are made.** So the posting
+  that arrives in the night is not the previous day's pending purchase,
+  and with the same small amount bought every day, "a posted one and a
+  pending one of the same amount" is the normal state, not a duplicate.
+- The posted record carries the POSTING day in both of the connector's
+  date fields; the day of the purchase survives only in the bank's
+  description text. The pending record carries the purchase day.
+- **Why the pointers were unknown to the job:** on the first two nights
+  they named purchases that were already pending before the job began to
+  watch (its cursor starts at the moment the bank was connected); on the
+  third they named entries the job had itself thrown away the day before
+  as "stored before the update", which were purchases still pending.
+- Matching by amount did harm: it silenced the posting of one day's
+  purchase by using up the entry of another day's.
+
+The job is back to the pointer alone, forgets nothing early, and logs
+what the connector gave to go on ("pointers 2 of 2 posted · removals known
+2 of 2"). Tested against the stand-in, whose story now follows this
+pattern (11 runs, 6 notifications).
+
+**For the real build:**
+
+- Join pending and posted by the connector's pointer. Keep a second rule
+  (account, amount, merchant key) only for a transaction that was pending
+  before the import began, and never let it touch a row that is still
+  pending.
+- The cursor's start matters: begin by reading what is pending NOW, so the
+  first postings find their rows.
+- **Keep the pending row's date as the purchase date** when the posted
+  version replaces it; the posted record's own dates are two days late.
+- Never drop remembered pending rows wholesale.
+- The notification must name the purchase (merchant and amount, as "The
+  notification" proposes): with counts only, neither the user nor the
+  person debugging can tell what a ping is for — three wrong fixes in two
+  days came from exactly that.
+
+**The notification names the purchase — 2026-12-12** (user: "Yes, add
+it", and: no word "pending" in the end, since there will be one
+notification per purchase; while testing, Pending and Posted both, to
+watch the two stages). The job now sends one line per transaction with
+merchant and amount. Test wording (on now): "Pending: …" when first seen,
+"Posted: … (already announced)" when it posts. Final wording
+(`worker-setup --final-pings`): the purchase once, by name and amount,
+nothing when it posts, "(was $X)" when the amount changed. No phone
+update was needed: the phone shows whatever text the job sends. The text
+travels through the push service and shows on the lock screen; it is not
+logged and not stored. **Switch to the final wording before the spike is
+called done.**
+
+**Lesson about the method:** each wrong rule came from reasoning over
+counts when the fact itself was one look away — the connector's own list,
+or the bank's page. Ask for the fact before building on an inference.
+
 ## Why
 
 The user never connected a bank to a budgeting app again after YNAB: every
@@ -244,6 +428,21 @@ Added the same evening, after the spike's three checks:
     right after point 15: the switch has to live in the phone's Settings
     anyway, so the connections may as well be visible there. Nothing to
     tap on a connection.)
+17. **The connector's keys are typed into the desktop's Settings, like the
+    cloud database's address and token** — not put into a secrets file and
+    not deployed from a terminal. (User, 2026-12-09: "Yes, mark it", after
+    an evening of the spike's terminal steps. The steps are under "For
+    other people"; the user's own set-up goes the same way, so there is one
+    path and not a private one beside a public one.)
+18. **The app sends the alerts a bank's own app sends, so that one can be
+    switched off:** an account's balance at or near zero, a deposit, an
+    overdraft or other bank fee, and a deposited item that is returned.
+    (User, 2026-12-13: "Thoses are all the notifactions my bank app can do
+    and I turned them all off since this app will do them for me - no
+    reason to have two apps push them".) Each gets its own switch in the
+    phone's Notifications part (point 16), and the balance alert its limit.
+    They can only speak after the bank shows the thing, as fresh as the
+    last check. A first version runs in the spike's job from that day.
 
 ## What "as soon as" can mean (checked 2026-12-08)
 
@@ -284,7 +483,8 @@ bank ──▶ connector ──webhook──▶ cloud job (the user's own free a
 - **One importer: the cloud job.** Not the desktop, not the phone. It runs
   while the PC is off and the phone is in a pocket, and two importers would
   have to be kept from importing the same thing twice.
-- **The job is woken by the connector's webhook** and by a timer (hourly) as
+- **The job is woken by the connector's webhook** and by a timer (every 30
+  minutes in the spike since 2026-12-10, hourly before) as
   the net for a webhook that never arrived. The webhook's content is never
   trusted: it only means "go and ask the connector now".
 - **Bring your own, like Turso.** The connector account, the cloud job's
@@ -376,7 +576,24 @@ and its state — working, or "the bank wants you to log in again".
   "New: Corner Market $42.10. Tap to assign." (no rule yet).
 - Several at once become one summary ("4 new transactions").
 - When a pending amount changes on posting (a tip, a fuel hold) there is a
-  second, quiet one. Posting at the same amount is silent.
+  second, quiet one. Posting at the same amount is silent. (Confirmed by
+  the user on 2026-12-10, after the spike sent both: "if I get the Pre
+  update - there really is no point on getting the Post one … unless it has
+  some issue". The spike's job follows it since that day.)
+- The posted version is found through the connector's pointer to the
+  pending one, which proved reliable (see "How pending becomes posted at
+  this bank"). The row keeps the pending one's date: that is the day of
+  the purchase.
+- Alerts beside the plain transaction line (point 18): "Low balance:
+  Everyday $42.10" when an account goes under the user's limit, "Balance
+  at zero" / "Overdrawn" at and below nothing — once per crossing, not at
+  every check; and a transaction that is a deposit, a bank fee, an
+  overdraft fee or a returned item says so in front of its name. What a
+  transaction is comes from the connector's own category first (checked on
+  the real connection, 2026-12-13: every transaction carries one, and
+  deposits are told apart from transfers in), then from the bank's line
+  for a returned item. No bank fee or returned item has occurred on the
+  real connection yet, so those two are untested on real data.
 - A tap opens the transaction in the phone app.
 - Proposed transport: Firebase Cloud Messaging (free, no billing account).
   It adds the notification permission to the APK and a config file that is
@@ -545,15 +762,23 @@ usual rule.
    is which, rules, last checked), the inbox, the badge, pending rows. Tested
    with a fake connector and made-up data. Add and remove need the job's
    small "connections" doors, so those are built here, ahead of the job's
-   importing in step 4.
+   importing in step 4. The same section takes the job's address and key
+   and then the connector's keys, which it hands to the job (point 17) —
+   so the job is deployed as a generic program from here on, with no
+   secrets file.
 4. **The cloud job for real**, writing rows, no push yet. First week in
    **suggest-only** mode: everything lands in the inbox with what a rule
    would have done, so wrong matches cost nothing.
 5. **The phone:** the Notifications part of Settings (the switch and the
    read-only connection lines), the notification, the inbox, assigning
    (which creates the rule). New APK.
-6. **Finish:** the README part and the picture-tour step for other people
-   (see "For other people"), the balance check (the app's account balance against the
+6. **Finish:** the README and the public tour page rewritten as what the
+   repo is for now — a showcase of a personal project, with no download yet
+   (user, 2026-12-09: keep it a showcase for now, and do this rewrite at the
+   end of the bank-import work, not before; the README is badly out of date
+   by then anyway: it still describes the Prisma-era data layer and knows
+   nothing of sync or the phone app). With it: the README part and the
+   picture-tour step for other people (see "For other people"), the balance check (the app's account balance against the
    bank's, with a warning when they differ), the "reconnect your bank"
    notice, a notice when nothing was checked for a day.
 
@@ -561,11 +786,20 @@ usual rule.
 
 Someone else who uses this app has no bank import until they have what the
 user set up by hand in the spike: a connector account, a cloud job, and for
-the phone a push project and the phone app itself. Nothing below is decided;
-it is what to settle before the feature is called finished.
+the phone a push project and the phone app itself. The first part below is
+decided (point 17); the phone part is still what to settle before the
+feature is called finished.
 
-**Proposed: the keys are typed into the desktop's Settings, like the cloud
-database's.** The connector's keys still have to end up in the cloud job
+**Why this part is not an afterthought (user, 2026-12-09):** the repo is a
+showcase today, and the user wants the app to be something other people can
+download later, once it is in a really good state. Nothing is being
+published now. But what is built from here on is built so that it would
+work for a stranger: set up through the app's own Settings, with nothing of
+the user's compiled or written into it — no key, no address, no time zone,
+no push project.
+
+**Decided (point 17): the keys are typed into the desktop's Settings, like
+the cloud database's.** The connector's keys still have to end up in the cloud job
 (it works while the PC is off), but they do not have to get there through a
 terminal:
 
@@ -592,6 +826,28 @@ step of the picture tour, like "Sync across devices" (made with the fake
 connector and made-up data, never a real bank or account). Both are written
 when the feature works — the last piece of the order of work — not before.
 
+What the step-by-step has to walk through, in this order (user, 2026-12-09:
+it has to explain the cloud account too — typing keys into Settings is only
+the last third of the set-up):
+
+1. **The cloud account and the job.** Make a free Cloudflare account, put
+   the job there, copy its address. This is the step with the most to get
+   wrong, so it gets the most pictures. To settle when it is built: whether
+   Cloudflare's "deploy this repository" button makes it a click, or it
+   stays one command; and how the job's own key comes to exist without a
+   terminal (for example: the job shows it once, the first time its address
+   is opened, and never again).
+2. **The connector account.** Sign up for the free plan, and where its two
+   keys are found.
+3. **Settings → Bank.** The job's address and key, then the connector's two
+   keys (point 17).
+4. **Add the bank,** and say which bank account feeds which app account.
+5. **Phone notifications,** for whoever wants them: the push project and
+   the phone build (see below — the hard part).
+
+The guide also says what each account is for and that all three are free,
+so nobody signs up for something without knowing why.
+
 **The phone app is the hard part for anyone else, for two reasons:**
 
 - *There is no phone app to download.* By the user's earlier decision
@@ -609,9 +865,10 @@ when the feature works — the last piece of the order of work — not before.
   instead of at build time (needs native code), or a push service that
   needs no project compiled in.
 
-Open: (a) keys through Settings as proposed, or a documented script?
-(b) Does the phone app stay build-it-yourself for others, or is publishing
-an APK back on the table? Neither blocks the user's own use.
+Answered 2026-12-09: keys go through Settings (point 17), not a documented
+script. Still open: does the phone app stay build-it-yourself for others,
+or is publishing an APK back on the table? It does not block the user's own
+use.
 
 ## Not in the first version
 
@@ -642,15 +899,18 @@ an APK back on the table? Neither blocks the user's own use.
 
 ## Only the user can do
 
-Create the connector, cloud and push accounts; log in at the bank; paste
-secrets into the cloud job's secret store. The assistant does none of these.
+Create the connector, cloud and push accounts; log in at the bank; hand
+the keys over — in the spike by pasting them into the cloud job's secret
+store, in the real build by typing them into Settings (point 17). The
+assistant does none of these.
 
 ## Open questions
 
 Answered on 2026-12-08 and moved to "Decided" (points 10–16): which
 accounts, the notification's text, "within hours", rules from history,
 connections in Settings, managed on the desktop only, the phone's
-notification switch with read-only status.
+notification switch with read-only status. Answered on 2026-12-09
+(point 17): the connector's keys are typed into Settings.
 
 1. Keep the bank's name out of this public file, as drafted?
 

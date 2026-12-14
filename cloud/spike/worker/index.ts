@@ -25,12 +25,23 @@
  *   …and every run that finds new transactions sends "N new at your bank".
  *   The notification's text is COUNTS ONLY: it travels through Google's push
  *   service, and what may go that way is still an open question of the plan.
- *   cron, hourly            the net for a webhook that never arrived
+ *   cron, every 10 minutes  the net for a webhook that never arrived (hourly at first, 30 minutes for a day)
+ *
+ * Asking for a read (Dec 9 2026; only when REFRESH_HOURS + REFRESH_TZ are set):
+ *   in those hours every scheduled run first asks the connector to read the bank
+ *   now; what the read finds comes back through the webhook. `/run?ask=1`
+ *   does the same by hand.
  *
  * PRIVACY: the log holds counts, times and the connector's status codes —
- * never a merchant, an amount, an account or a key. The one private thing in
- * storage is the amount of each still-pending transaction (to notice a tip
- * changing it), kept in the user's own Workers KV and never returned.
+ * never a merchant, an amount, an account or a key. Since Dec 12 2026 the
+ * NOTIFICATION does name the purchase (merchant and amount; user: "Yes, add
+ * it" — with counts only nobody could tell what a ping was for): that text
+ * goes to the push service and the phone, is never logged and never stored.
+ * The one private thing in
+ * storage is, for each pending transaction not yet seen posted, its amount
+ * and the connector's own id of its account (to recognise the posted version
+ * and to notice a tip changing it), kept in the user's own Workers KV and
+ * never returned.
  *
  * CPU time cannot be measured from inside a Worker (its clock only moves
  * while waiting on the network). Read it from Workers Logs in the dashboard
@@ -75,16 +86,81 @@ interface Env {
   /** Local test only (loopback): stand-ins for Google's two addresses. */
   FCM_BASE_URL?: string;
   GOOGLE_TOKEN_URL?: string;
+  /**
+   * Optional: the hours of the day (0–23, comma-separated, e.g. "6,9,12,15,18,21")
+   * in which every scheduled run first ASKS the connector to read the bank, and the
+   * time zone those hours are meant in (e.g. the PC's own, written by
+   * `worker-setup`). Unset or "off" = the job never asks. See askForRead().
+   */
+  REFRESH_HOURS?: string;
+  REFRESH_TZ?: string;
+  /**
+   * "on" = testing (user, Dec 12 2026): every line of a notification says
+   * whether the purchase is Pending or Posted, and a posting the user has
+   * already been told of is announced too, so both stages can be watched.
+   * Anything else = the final behaviour: no such words, and one
+   * notification per purchase. Written by `worker-setup`.
+   */
+  PING_STAGES?: string;
+  /**
+   * Dollars. A checking account whose balance is at or under this is
+   * announced once ("Low balance"), and again at or under zero. "off" or
+   * unset = no balance alerts. Written by `worker-setup` (the number is
+   * the user's own and stays out of the code).
+   */
+  LOW_BALANCE?: string;
+}
+
+/** One thing a run has to say. Never logged, never stored — it only becomes the notification's text. */
+interface Note {
+  /** pending / posted: first seen, in that state. known: the posted version of one already
+   *  announced, same amount. changed: the same, at a different amount. low / zero / over: an
+   *  account's balance crossed the user's limit, reached nothing, or went below it. */
+  kind: "pending" | "posted" | "known" | "changed" | "low" | "zero" | "over";
+  name: string;
+  amount: number;
+  /** A transaction that is more than a purchase (user, Dec 13 2026: the alerts the bank's own app sent). */
+  tag?: Tag;
+  /** changed only: the amount it had while pending. */
+  before?: number;
 }
 
 // ── What is stored ──────────────────────────────────────────────────────────
 
+type Tag = "deposit" | "fee" | "overdraft" | "returned";
+
 /** KV key "state": where the connector's change feed was left. */
 interface State {
   cursor: string | null;
-  /** transaction id → amount, for the pending ones not yet posted. */
-  pending: Record<string, number>;
+  /** Account id → the balance alert already sent for it ("low", "zero" or "over"),
+   *  so the same state is said once and not at every check. Gone again once the balance is back above the limit. */
+  low?: Record<string, "low" | "zero" | "over">;
+  /** transaction id → what is remembered of a pending one whose posted version
+   *  has not been recognised yet. (A bare number is the amount alone: the
+   *  shape this map had before Dec 10 2026.) */
+  pending: Record<string, number | PendingSeen>;
 }
+
+/** A pending transaction the job has seen. Just enough to recognise its posted version. */
+interface PendingSeen {
+  /** Amount. */
+  a: number;
+  /** The connector's own id of the account, so the same amount in two accounts is not mixed up. */
+  acc?: string;
+  /** First seen (ms), to forget it one day. */
+  at?: number;
+  /** When the connector took it away (ms). From then on its posted version is expected. */
+  gone?: number;
+}
+
+const seenOf = (value: number | PendingSeen): PendingSeen => (typeof value === "number" ? { a: value } : value);
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** A removed pending one whose posted version never came (a released hold) is forgotten after this long… */
+const FORGET_GONE_MS = 14 * DAY_MS;
+/** …and one the connector never removed, after this long. An entry is only
+ *  ever found by its id, so an old one does no harm; this just keeps the
+ *  map from growing for ever. */
+const FORGET_PENDING_MS = 45 * DAY_MS;
 
 /** One log line. Stored as the METADATA of its own KV key, so `/status` is a
  *  single list call with no reads; metadata is capped at 1024 bytes, hence
@@ -99,6 +175,21 @@ interface Entry {
   code?: string;
   /** When the connector itself last read the bank (ISO). */
   lastRead?: string | null;
+  // The next five say WHY the time above may stand still (added Dec 9 2026,
+  // after a day in which it never moved while the bank had new transactions:
+  // "did not try" and "tried and was refused" looked the same in this log).
+  /** When the connector last TRIED to read the bank and failed (ISO). */
+  lastFail?: string | null;
+  /** The connection's own error, e.g. ITEM_LOGIN_REQUIRED (log in at the bank again). */
+  itemErr?: string;
+  /** "background", or "user_present_required": the bank only lets the connector in while the user is there. */
+  upd?: string;
+  /** The last webhook the connector SAYS it sent for this connection, and when —
+   *  to compare with what actually arrived at the door. */
+  hookAt?: string | null;
+  hookCode?: string;
+  /** This run asked the connector to read the bank: "accepted", or the connector's refusal code. */
+  ask?: string;
   added?: number;
   pending?: number;
   modified?: number;
@@ -106,6 +197,21 @@ interface Entry {
   /** Posted versions of a pending one seen earlier, and how many changed amount. */
   posted?: number;
   amountChanged?: number;
+  /** Of `posted`: recognised by account + amount, because the connector did not say which pending one it replaces. */
+  byAmt?: number;
+  /** Why a posted one was or was not recognised (added Dec 11 2026): how many
+   *  posted additions carried a pointer at all, and how many of the removed
+   *  ids were pending ones this job knew. Shown as "pointers 1 of 2". */
+  ptrs?: number;
+  postedAdds?: number;
+  rmKnown?: number;
+  /** Pending ones still remembered after the run. */
+  mem?: number;
+  /** Accounts whose balance this run could read, balance alerts it raised, and
+   *  transactions it gave a tag (deposit, fee, returned item). Counts only. */
+  bal?: number;
+  balAlerts?: number;
+  tagged?: number;
   /** Requests made to the connector, and the time spent waiting on them. */
   plaidCalls?: number;
   plaidMs?: number;
@@ -163,7 +269,10 @@ async function plaid(env: Env, endpoint: string, body: Record<string, unknown>):
 }
 
 /** Ask the connector what changed since the stored cursor. Counts only. */
-async function readChanges(env: Env, state: State, entry: Entry): Promise<void> {
+async function readChanges(env: Env, state: State, entry: Entry): Promise<Note[]> {
+  const notes: Note[] = [];
+  /** The accounts as the connector last described them in this run, by id. */
+  const accounts = new Map<string, any>();
   const started = Date.now();
   let calls = 0;
   let added = 0;
@@ -172,6 +281,23 @@ async function readChanges(env: Env, state: State, entry: Entry): Promise<void> 
   let removed = 0;
   let posted = 0;
   let amountChanged = 0;
+  let ptrs = 0;
+  let postedAdds = 0;
+  let rmKnown = 0;
+  /** Pending ids the pointer linked in this run: their removal is a known one too. */
+  const linkedIds = new Set<string>();
+  const now = Date.now();
+
+  // Housekeeping first: forget the stale ones.
+  for (const [id, value] of Object.entries(state.pending)) {
+    const seen = seenOf(value);
+    // Nothing is ever dropped for looking old-fashioned. For one day
+    // (Dec 11 2026) entries without an account id were: they were taken for
+    // leftovers and were in fact purchases still pending, so their posted
+    // versions could no longer be recognised and were announced again.
+    if (seen.at === undefined) state.pending[id] = { ...seen, at: now };
+    else if ((seen.gone !== undefined && now - seen.gone > FORGET_GONE_MS) || now - seen.at > FORGET_PENDING_MS) delete state.pending[id];
+  }
 
   // A page holds up to 500 changes. Ten pages is far more than a few hours of
   // one household's purchases, and keeps a runaway loop off the request limit.
@@ -186,43 +312,217 @@ async function readChanges(env: Env, state: State, entry: Entry): Promise<void> 
       // The connector's rule: a pending transaction that posts is REMOVED and
       // ADDED again under a new id that points back at the pending one.
       const before = t.pending_transaction_id ? state.pending[t.pending_transaction_id] : undefined;
+      if (!t.pending) {
+        postedAdds += 1;
+        if (t.pending_transaction_id) ptrs += 1;
+      }
       if (before !== undefined) {
         posted += 1;
-        if (before !== t.amount) amountChanged += 1;
+        const was = seenOf(before).a;
+        if (was !== t.amount) amountChanged += 1;
+        notes.push(
+          was !== t.amount
+            ? { kind: "changed", name: nameOf(t), amount: t.amount, before: was, tag: tagOf(t) }
+            : { kind: "known", name: nameOf(t), amount: t.amount, tag: tagOf(t) }
+        );
         delete state.pending[t.pending_transaction_id];
+        linkedIds.add(t.pending_transaction_id);
+      } else {
+        notes.push({ kind: t.pending ? "pending" : "posted", name: nameOf(t), amount: t.amount, tag: tagOf(t) });
       }
       if (t.pending) {
         pending += 1;
-        state.pending[t.transaction_id] = t.amount;
+        state.pending[t.transaction_id] = { a: t.amount, acc: t.account_id, at: now };
       }
     }
     for (const t of result.modified ?? []) {
       modified += 1;
-      if (t.pending) state.pending[t.transaction_id] = t.amount;
+      if (t.pending) {
+        const old = state.pending[t.transaction_id];
+        state.pending[t.transaction_id] = { ...(old === undefined ? { at: now } : seenOf(old)), a: t.amount, acc: t.account_id };
+      }
     }
-    // A removed pending one stays in `state.pending`: its posted version may
-    // arrive in a LATER run (the removal and the re-add are not promised to
-    // come in the same answer) and still has to find it.
-    removed += (result.removed ?? []).length;
+    // A removed pending one stays in `state.pending`, marked as gone: its
+    // posted version may arrive in a LATER run (the removal and the re-add
+    // are not promised to come in the same answer) and still has to find it.
+    for (const r of result.removed ?? []) {
+      removed += 1;
+      const old = state.pending[r.transaction_id];
+      if (linkedIds.has(r.transaction_id)) rmKnown += 1;
+      if (old !== undefined) {
+        rmKnown += 1;
+        state.pending[r.transaction_id] = { ...seenOf(old), gone: now };
+      }
+    }
+    // The answer also describes the accounts its transactions belong to, balance included.
+    for (const account of result.accounts ?? []) {
+      if (typeof account?.account_id === "string") accounts.set(account.account_id, account);
+    }
     state.cursor = result.next_cursor;
     if (!result.has_more) break;
   }
 
-  // When did the connector itself last look at the bank?
-  const item = await plaid(env, "/item/get", { access_token: env.PLAID_ACCESS_TOKEN });
-  calls += 1;
+  const balance = checkBalances(env, state, [...accounts.values()], notes);
+  if (accounts.size) Object.assign(entry, { bal: balance.read, balAlerts: balance.alerts || undefined });
+  const tagged = notes.filter((note) => note.tag).length;
+  if (tagged) entry.tagged = tagged;
 
+  // A posted transaction is recognised by the connector's pointer and by
+  // nothing else. Between Dec 10 and 12 2026 this job also guessed by
+  // amount, then by amount and day, and for half a day by "whatever pending
+  // one is left" — each time to explain a notification that looked like a
+  // repeat. The bank's own page, read line by line with the user on Dec 12,
+  // showed the connector had been right every time:
+  //   · purchases at this bank post about two days after they are made, so
+  //     "last night's posting" is never "yesterday's pending one";
+  //   · the first nights' unknown pointers named purchases that were
+  //     already pending BEFORE this job began to watch;
+  //   · the later ones named entries this job itself had thrown away.
+  // Guessing by amount did harm instead: with the same small purchase every
+  // day it used up the entry of a different day. So: no pointer to an id in
+  // memory → the transaction is new. That is wrong only for what was pending
+  // before the job started, once.
+  Object.assign(entry, { added, pending, modified, removed, posted, amountChanged });
+  // Only when something posted or was removed: the quiet runs stay short.
+  if (postedAdds || removed) Object.assign(entry, { ptrs, postedAdds, rmKnown });
+  if (added || removed) entry.mem = Object.keys(state.pending).length;
+  await readConnection(env, entry);
+  entry.plaidCalls = (entry.plaidCalls ?? 0) + calls;
+  entry.plaidMs = (entry.plaidMs ?? 0) + (Date.now() - started);
+  return notes;
+}
+
+/**
+ * Is this transaction one of the things the user wants told apart (Dec 13
+ * 2026)? The connector's own category decides, as far as it goes; a returned
+ * item has no category of its own, so the bank's line is read for it.
+ * Checked on the real connection: every transaction carries a category and
+ * deposits are told apart from transfers in. A bank fee and a returned item
+ * had not occurred there yet — those two rest on the connector's documented
+ * categories and on wording banks commonly use, not on a real example.
+ */
+function tagOf(t: any): Tag | undefined {
+  const primary = typeof t?.personal_finance_category?.primary === "string" ? t.personal_finance_category.primary : "";
+  const detailed = typeof t?.personal_finance_category?.detailed === "string" ? t.personal_finance_category.detailed : "";
+  const line = `${typeof t?.name === "string" ? t.name : ""} ${typeof t?.original_description === "string" ? t.original_description : ""}`;
+  if (/\bRETURN(ED)?\b.*\b(ITEM|CHECK|DEPOSIT)\b|\b(ITEM|CHECK|DEPOSIT)\b.*\bRETURN(ED)?\b|\bCHARGEBACK\b/i.test(line)) return "returned";
+  if (detailed === "BANK_FEES_OVERDRAFT_FEES" || /\bOVERDRAFT\b/i.test(line)) return "overdraft";
+  if (primary === "BANK_FEES") return "fee";
+  if (t?.amount < 0 && primary === "INCOME") return "deposit";
+  return undefined;
+}
+
+/**
+ * Balance alerts: a checking account at or under the user's limit, at
+ * nothing, or below it. Said once per crossing — `state.low` remembers what
+ * was said, and forgets it when the balance is back above the limit. A
+ * recovery is never announced, and neither is "still low".
+ *
+ * The balance is the one that came with this read's transactions ("available"
+ * when the bank gives it: that counts pending purchases; else "current"), so
+ * it is as fresh as the read — and an account with no new transactions is not
+ * in the answer at all, which is fine: its balance has not moved.
+ */
+function checkBalances(env: Env, state: State, accounts: any[], notes: Note[]): { read: number; alerts: number } {
+  const limit = Number(env.LOW_BALANCE);
+  let read = 0;
+  let alerts = 0;
+  if (!env.LOW_BALANCE || env.LOW_BALANCE === "off" || !Number.isFinite(limit) || limit < 0) return { read, alerts };
+  const said = (state.low ??= {});
+  const rank = { low: 1, zero: 2, over: 3 } as const;
+  for (const account of accounts) {
+    // Checking accounts only: a savings account sitting near nothing is not news.
+    if (account.type !== "depository" || account.subtype !== "checking") continue;
+    const amount = typeof account.balances?.available === "number" ? account.balances.available : account.balances?.current;
+    if (typeof amount !== "number") continue;
+    read += 1;
+    const level = amount < 0 ? "over" : amount === 0 ? "zero" : amount <= limit ? "low" : undefined;
+    const before = said[account.account_id];
+    if (!level) {
+      delete said[account.account_id];
+      continue;
+    }
+    // Only a WORSE state is news; "over" back up to "low" is remembered quietly.
+    if (!before || rank[level] > rank[before]) {
+      const name = typeof account.name === "string" && account.name.trim() ? account.name.replace(/\s+/g, " ").trim().slice(0, 30) : "Checking";
+      notes.unshift({ kind: level, name, amount });
+      alerts += 1;
+    }
+    said[account.account_id] = level;
+  }
+  return { read, alerts };
+}
+
+/** What to call a transaction in a notification: the connector's tidy merchant name when it has one, else the bank's line. */
+function nameOf(t: any): string {
+  const raw = typeof t?.merchant_name === "string" && t.merchant_name.trim() ? t.merchant_name : typeof t?.name === "string" ? t.name : "";
+  return raw.replace(/\s+/g, " ").trim().slice(0, 40) || "Transaction";
+}
+
+/** "$42.10" for money out, "+$150.00" for money in (the connector counts money out as positive). */
+function money(amount: number): string {
+  const text = Math.abs(amount).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${amount < 0 ? "+" : ""}$${text}`;
+}
+
+/** What the connector says about the connection itself: when it last looked at the bank, and why not. */
+async function readConnection(env: Env, entry: Entry): Promise<void> {
+  const item = await plaid(env, "/item/get", { access_token: env.PLAID_ACCESS_TOKEN });
   Object.assign(entry, {
-    lastRead: item.status?.transactions?.last_successful_update ?? null,
-    added,
-    pending,
-    modified,
-    removed,
-    posted,
-    amountChanged,
-    plaidCalls: calls,
-    plaidMs: Date.now() - started,
+    lastRead: timeOf(item.status?.transactions?.last_successful_update),
+    // Only the connector's own codes and times are kept — never its free text.
+    lastFail: timeOf(item.status?.transactions?.last_failed_update),
+    itemErr: codeOf(item.item?.error?.error_code),
+    upd: wordOf(item.item?.update_type),
+    hookAt: timeOf(item.status?.last_webhook?.sent_at),
+    hookCode: codeOf(item.status?.last_webhook?.code_sent),
+    plaidCalls: (entry.plaidCalls ?? 0) + 1,
   });
+}
+
+// ── Asking for a read ───────────────────────────────────────────────────────
+//
+// Dec 9 2026: a day after connecting, the connector had not read the bank
+// once on its own, while one request by hand (/transactions/refresh) was
+// accepted on the free plan, read the bank within seconds and set off the
+// whole chain (webhook → run → notification). So the job asks itself, at a
+// few set hours of the day. Still unknown and therefore logged on every ask:
+// whether the connector starts refusing (a limit, a charge), and whether it
+// ever reads without being asked.
+
+/** The hour of the day (0–23) in a time zone, or null when the zone's name is not one. */
+function hourIn(timeZone: string, now: Date): number | null {
+  try {
+    return Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(now));
+  } catch {
+    return null;
+  }
+}
+
+/** Is this one of the hours at which the job asks? Off unless both settings are there. */
+function isAskingHour(env: Env, now: Date): boolean {
+  if (!env.REFRESH_HOURS || !env.REFRESH_TZ) return false;
+  const hours = env.REFRESH_HOURS.split(",")
+    .map((part) => Number(part.trim()))
+    .filter((hour) => Number.isInteger(hour) && hour >= 0 && hour <= 23);
+  const hour = hourIn(env.REFRESH_TZ, now);
+  return hour !== null && hours.includes(hour);
+}
+
+/**
+ * Ask the connector to read the bank now. Returns "accepted" or the
+ * connector's own refusal code; never throws, so a refusal cannot cost the
+ * hourly run. The call answers when the read is done (seconds, sometimes
+ * half a minute) — wall-clock time, which a Worker has plenty of.
+ */
+async function askForRead(env: Env): Promise<string> {
+  try {
+    await plaid(env, "/transactions/refresh", { access_token: env.PLAID_ACCESS_TOKEN });
+    return "accepted";
+  } catch (e) {
+    // "/transactions/refresh: RATE_LIMIT_EXCEEDED" → the code alone.
+    return e instanceof PlaidError ? e.message.replace(/^.*: /, "") : shortError(e);
+  }
 }
 
 // ── The cloud database, through the app's own data layer ────────────────────
@@ -426,6 +726,39 @@ function shortError(e: unknown): string {
   return text.replace(/https?:\/\/\S+/g, "<url>").slice(0, 120);
 }
 
+/**
+ * What a run has to tell the phone, or null when there is nothing to say.
+ * One line per transaction, at most three, then "and N more".
+ *
+ * Final behaviour: a purchase is announced once, when first seen ("Corner
+ * Market $42.10"); its posting is silent unless the amount changed
+ * ("Diner $24.00 (was $20.00)").
+ * While testing (`stages`): each line starts with Pending or Posted, and
+ * a posting already announced is said too, so both stages can be watched.
+ */
+function pingText(notes: Note[], stages: boolean): string | null {
+  const lines: string[] = [];
+  const labels: Record<Tag, string> = { deposit: "Deposit: ", fee: "Bank fee: ", overdraft: "Overdraft fee: ", returned: "Returned item: " };
+  // Balance alerts first, then the transactions that are more than a purchase: only three lines are shown.
+  const weight = (note: Note) => (note.kind === "low" || note.kind === "zero" || note.kind === "over" ? 0 : note.tag ? 1 : 2);
+  for (const note of [...notes].sort((x, y) => weight(x) - weight(y))) {
+    if (note.kind === "low" || note.kind === "zero" || note.kind === "over") {
+      const head = note.kind === "low" ? "Low balance" : note.kind === "zero" ? "Balance at zero" : "Overdrawn";
+      lines.push(`${head}: ${note.name} ${note.amount < 0 ? "-" : ""}$${Math.abs(note.amount).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+      continue;
+    }
+    const what = `${note.tag ? labels[note.tag] : ""}${note.name} ${money(note.amount)}`;
+    if (note.kind === "pending") lines.push(stages ? `Pending: ${what}` : what);
+    else if (note.kind === "posted") lines.push(stages ? `Posted: ${what}` : what);
+    else if (note.kind === "changed") lines.push(stages ? `Posted: ${what} (was ${money(note.before!)} pending)` : `${what} (was ${money(note.before!)})`);
+    else if (stages) lines.push(`Posted: ${what} (already announced)`);
+  }
+  if (!lines.length) return null;
+  const shown = lines.slice(0, 3);
+  if (lines.length > shown.length) shown.push(`and ${lines.length - shown.length} more`);
+  return shown.join("\n");
+}
+
 async function writeLog(env: Env, entry: Entry): Promise<void> {
   // Its own key per line: two runs at the same moment (the connector often
   // sends two webhooks for one change) cannot overwrite each other's line.
@@ -439,20 +772,35 @@ async function writeLog(env: Env, entry: Entry): Promise<void> {
  * a spike; the real job keeps its cursor in the database, inside the same
  * transaction as the rows.
  */
-async function run(env: Env, entry: Entry, options: { heavy?: boolean } = {}): Promise<Entry> {
+async function run(env: Env, entry: Entry, options: { heavy?: boolean; ask?: boolean } = {}): Promise<Entry> {
   const started = Date.now();
   try {
+    if (options.ask) entry.ask = await askForRead(env);
+    if (entry.ask === "accepted") {
+      // The read that was just asked for reports what it found through the
+      // webhook, and THAT run counts it and sends the notification. Counting
+      // here as well would be two runs from the same cursor: the same
+      // transactions counted twice and the phone pinged twice. So this run
+      // only notes what the connector now says about the connection; if the
+      // webhook never comes, the next hourly run is the net, as always.
+      await readConnection(env, entry);
+      entry.ms = Date.now() - started;
+      await writeLog(env, entry);
+      return entry;
+    }
     const stored = (await env.SPIKE.get("state", "json")) as State | null;
     const state: State = stored ?? { cursor: env.INITIAL_CURSOR || null, pending: {} };
-    await readChanges(env, state, entry);
+    const notes = await readChanges(env, state, entry);
     await env.SPIKE.put("state", JSON.stringify(state));
     if (env.TURSO_URL && env.TURSO_TOKEN) entry.db = await readDatabase(env, options.heavy === true);
-    // The ping. Counts only — see the header.
-    if (pushConfigured(env) && (entry.added ?? 0) > 0) {
-      const n = entry.added!;
-      const text = `${n} new transaction${n === 1 ? "" : "s"} at your bank${entry.pending ? ` (${entry.pending} pending)` : ""}`;
-      entry.push = await sendPush(env, "Finances OS", text);
-    }
+    // The ping: it names each purchase. In the final behaviour a
+    // transaction is announced ONCE, when it is first seen (usually while
+    // pending); its posted version at the same amount is silent (user,
+    // Dec 10 2026, after getting both); posting at a different amount — a
+    // tip, a fuel hold — is worth a second word. While testing, both stages
+    // are announced and labelled. The text is not logged.
+    const text = pingText(notes, env.PING_STAGES === "on");
+    if (pushConfigured(env) && text) entry.push = await sendPush(env, "Finances OS", text);
   } catch (e) {
     entry.error = shortError(e);
   }
@@ -498,6 +846,10 @@ const json = (value: unknown, status = 200) =>
 
 /** Only the connector's own UPPER_CASE codes are kept from a webhook's body. */
 const codeOf = (value: unknown) => (typeof value === "string" && /^[A-Z0-9_]{1,60}$/.test(value) ? value : undefined);
+/** The same for the connector's lower-case words (update_type: "background" / "user_present_required"). */
+const wordOf = (value: unknown) => (typeof value === "string" && /^[a-z_]{1,40}$/.test(value) ? value : undefined);
+/** An ISO time from the connector, or null — nothing else is let into the log under a time's name. */
+const timeOf = (value: unknown) => (typeof value === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)$/.test(value) ? value : null);
 
 async function allEntries(env: Env): Promise<Entry[]> {
   const entries: Entry[] = [];
@@ -564,7 +916,14 @@ export default {
 
     if (url.pathname === "/run" && request.method === "POST") {
       if (!authorized(request, env)) return json({ error: "unauthorized" }, 401);
-      return json(await run(env, { at, kind: "manual" }, { heavy: url.searchParams.get("heavy") === "1" }));
+      return json(
+        await run(
+          env,
+          { at, kind: "manual" },
+          // ?ask=1: ask the connector for a read first, whatever the hour (the PC's `worker-run --ask`).
+          { heavy: url.searchParams.get("heavy") === "1", ask: url.searchParams.get("ask") === "1" }
+        )
+      );
     }
 
     if (url.pathname === "/status" && request.method === "GET") {
@@ -575,8 +934,11 @@ export default {
     return json({ error: "not found" }, 404);
   },
 
-  /** The hourly net: the same run as a webhook's, with nothing to trust. */
+  /** The scheduled net (every 10 minutes): the same run as a webhook's, with
+   *  nothing to trust. In the asking hours it first asks the connector to
+   *  read the bank — so with every hour listed, that is 144 requests a day. */
   async scheduled(_controller: unknown, env: Env): Promise<void> {
-    await run(env, { at: new Date().toISOString(), kind: "cron" });
+    const now = new Date();
+    await run(env, { at: now.toISOString(), kind: "cron" }, { ask: isAskingHour(env, now) });
   },
 };

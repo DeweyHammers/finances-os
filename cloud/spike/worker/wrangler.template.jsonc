@@ -13,8 +13,10 @@
   "compatibility_date": "2026-11-01",
   // No id on purpose: wrangler provisions the namespace on deploy.
   "kv_namespaces": [{ "binding": "SPIKE" }],
-  // Hourly, UTC: the net for a webhook that never arrived.
-  "triggers": { "crons": ["0 * * * *"] },
+  // Every 10 minutes: the net for a webhook that never arrived, and (in the
+  // hours the secrets list) the moment the job asks the connector for a read.
+  // `worker-setup` keeps this line current in the copy.
+  "triggers": { "crons": ["*/10 * * * *"] },
   // Workers Logs: where CPU time per run is read ($workers.cpuTimeMs).
   "observability": { "enabled": true },
   "vars": { "PLAID_BASE_URL": "https://production.plaid.com" }

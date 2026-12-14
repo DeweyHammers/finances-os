@@ -13,12 +13,14 @@
 //   node cloud/spike/bank-check.mjs watch [min]  run `check` every N minutes (default 30)
 //   node cloud/spike/bank-check.mjs report       what the checks so far say
 //   node cloud/spike/bank-check.mjs disconnect   remove the connection at Plaid and the local token
+//   node cloud/spike/bank-check.mjs status       what the connector says about the connection (downloads nothing)
+//   node cloud/spike/bank-check.mjs refresh [min] ask the connector to read the bank NOW, then watch what happens
 //
 // Check 2 of 3, the cloud job (cloud/spike/worker/, see cloud/spike/README.md):
 //
-//   node cloud/spike/bank-check.mjs worker-setup [--new-keys] write the job's config copy + secrets file
+//   node cloud/spike/bank-check.mjs worker-setup [--new-keys] [--no-asking] [--final-pings] write the job's config copy + secrets file
 //   node cloud/spike/bank-check.mjs worker-webhook <address> point the connector's webhooks at the deployed job
-//   node cloud/spike/bank-check.mjs worker-run [--heavy]     make the job ask the connector now
+//   node cloud/spike/bank-check.mjs worker-run [--heavy] [--ask] make the job ask the connector now (--ask: for a READ of the bank first)
 //   node cloud/spike/bank-check.mjs worker-report            the job's log: the freshness measurement
 //
 // Check 3 of 3, the ping on the phone (needs the Firebase key file in .secrets/):
@@ -147,6 +149,7 @@ async function plaid(config, endpoint, body = {}) {
       `${endpoint} failed: ${json.error_type ?? "?"} / ${json.error_code ?? response.status} — ${json.error_message ?? "no message"}`
     );
     error.plaidCode = json.error_code;
+    error.plaidType = json.error_type;
     throw error;
   }
   return json;
@@ -161,6 +164,65 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  */
 function localTime(iso) {
   return new Date(iso).toLocaleString("sv-SE").slice(0, 16);
+}
+
+/** "3 h ago" / "25 min ago" for an ISO time. */
+function ago(iso) {
+  const minutes = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  return minutes < 90 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`;
+}
+
+// ---------------------------------------------------------------------------
+// What the connector says about the connection itself (/item/get)
+// ---------------------------------------------------------------------------
+
+// Only the connector's own codes, words and times are kept: its free-text
+// messages are never stored or printed from here.
+const codeOf = (value) => (typeof value === "string" && /^[A-Z0-9_]{1,60}$/.test(value) ? value : undefined);
+const wordOf = (value) => (typeof value === "string" && /^[a-z_]{1,40}$/.test(value) ? value : undefined);
+const timeOf = (value) =>
+  typeof value === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)$/.test(value) ? value : null;
+
+/**
+ * The few facts that explain a "last read" time that stands still. Added
+ * Dec 9 2026: a day after connecting, the connector had read the bank once
+ * while the bank had new transactions, and "it did not try" could not be
+ * told from "it tried and was refused". The cloud job logs the same five
+ * (worker/index.ts → readChanges), under the same short names.
+ */
+function itemFacts(itemInfo) {
+  return {
+    lastRead: timeOf(itemInfo.status?.transactions?.last_successful_update),
+    lastFail: timeOf(itemInfo.status?.transactions?.last_failed_update),
+    // e.g. ITEM_LOGIN_REQUIRED: the bank wants the user to log in again.
+    itemErr: codeOf(itemInfo.item?.error?.error_code),
+    // "background", or "user_present_required": the bank only lets the
+    // connector in while the user is there — no reads on its own then.
+    upd: wordOf(itemInfo.item?.update_type),
+    // The last webhook the connector SAYS it sent, to compare with what arrived.
+    hookAt: timeOf(itemInfo.status?.last_webhook?.sent_at),
+    hookCode: codeOf(itemInfo.status?.last_webhook?.code_sent),
+    // Is a webhook address still set at all? (The address itself holds a key: never printed.)
+    hookSet: !!itemInfo.item?.webhook,
+  };
+}
+
+const UPDATE_WORDS = {
+  background: "in the background, on the connector's own schedule",
+  user_present_required: "ONLY while you are logged in (user_present_required) — the connector cannot read this bank on its own",
+};
+
+/** The facts above, in words. Times, codes and yes / no only. */
+function printItemFacts(facts, indent = "") {
+  const line = (label, value) => console.log(`${indent}${label.padEnd(34)}${value}`);
+  line("Connector last read the bank:", facts.lastRead ? `${localTime(facts.lastRead)} (${ago(facts.lastRead)})` : "not reported");
+  line("Last try that FAILED:", facts.lastFail ? `${localTime(facts.lastFail)} (${ago(facts.lastFail)})` : "none reported");
+  line("Error on the connection:", facts.itemErr ?? "none");
+  line("How it is kept up to date:", UPDATE_WORDS[facts.upd] ?? facts.upd ?? "not reported");
+  line(
+    "Last webhook the connector sent:",
+    facts.hookAt ? `${facts.hookCode ?? "?"} at ${localTime(facts.hookAt)}` : facts.hookSet ? "none reported" : "none — NO webhook address is set"
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -279,8 +341,8 @@ async function check({ show = false } = {}) {
 
   // When did the connector itself last look at the bank? This is the number
   // the whole "how fresh" question hangs on.
-  const itemInfo = await plaid(config, "/item/get", { access_token: item.accessToken });
-  const lastSuccessfulUpdate = itemInfo.status?.transactions?.last_successful_update ?? null;
+  const facts = itemFacts(await plaid(config, "/item/get", { access_token: item.accessToken }));
+  const lastSuccessfulUpdate = facts.lastRead;
 
   // --- Bookkeeping: what the pending → posted hand-over looks like ---------
   // Plaid's rule: when a pending transaction posts, the pending one is
@@ -309,6 +371,9 @@ async function check({ show = false } = {}) {
   const entry = {
     at: now,
     lastSuccessfulUpdate,
+    lastFailedUpdate: facts.lastFail,
+    itemError: facts.itemErr,
+    updateType: facts.upd,
     updateStatus,
     added: added.length,
     addedPending: added.filter((t) => t.pending).length,
@@ -322,9 +387,7 @@ async function check({ show = false } = {}) {
 
   // --- Output: counts only -------------------------------------------------
   console.log(`\nChecked at ${localTime(now)}`);
-  console.log(
-    `Connector last read the bank: ${lastSuccessfulUpdate ? localTime(lastSuccessfulUpdate) : "not reported"}`
-  );
+  printItemFacts(facts);
   if (updateStatus && updateStatus !== "HISTORICAL_UPDATE_COMPLETE") {
     console.log(`History is still loading (${updateStatus}); run check again in a minute.`);
   }
@@ -391,10 +454,14 @@ async function watch(minutesArg) {
 
 function report() {
   if (!existsSync(FILES.log)) fail("No checks recorded yet. Run `check` first.");
-  const entries = readFileSync(FILES.log, "utf8")
+  const lines = readFileSync(FILES.log, "utf8")
     .split("\n")
     .filter(Boolean)
     .map((line) => JSON.parse(line));
+  // `refresh` writes a line here too; it is not a check.
+  const asked = lines.filter((e) => e.kind === "refresh");
+  const entries = lines.filter((e) => e.kind !== "refresh");
+  if (!entries.length) fail("No checks recorded yet. Run `check` first.");
 
   // Every DIFFERENT "last read the bank" time is one visit the connector paid
   // to the bank. The PC only sees the latest one per check, so with the PC
@@ -419,7 +486,112 @@ function report() {
     `Pending → posted hand-overs: ${total("postedLinkedToKnownPending")} ` +
       `(${total("postedAmountChanged")} with a changed amount)`
   );
-  console.log(`Removed by the bank: ${total("removed")}\n`);
+  console.log(`Removed by the bank: ${total("removed")}`);
+  const failed = new Set(entries.map((e) => e.lastFailedUpdate).filter(Boolean));
+  if (failed.size) console.log(`Failed tries the connector reported: ${[...failed].map(localTime).sort().join(", ")}`);
+  for (const e of asked) console.log(`Asked for a read at ${localTime(e.at)}: ${e.answer}${e.outcome ? ` → ${e.outcome}` : ""}`);
+  console.log("");
+}
+
+// ---------------------------------------------------------------------------
+// status / refresh — why is the "last read" time standing still?
+// ---------------------------------------------------------------------------
+
+/** status — what the connector says about the connection. Downloads no transactions. */
+async function status() {
+  const config = loadConfig();
+  const item = loadItem();
+  console.log("");
+  printItemFacts(itemFacts(await plaid(config, "/item/get", { access_token: item.accessToken })));
+  console.log("");
+}
+
+/** What a refusal of /transactions/refresh means, by the connector's own code. */
+const REFRESH_REFUSALS = {
+  INVALID_PRODUCT: "This plan does not include asking for a read.",
+  UNAUTHORIZED_ROUTE_ACCESS: "This plan does not include asking for a read (the call must be switched on for the account).",
+  PRODUCTS_NOT_SUPPORTED: "This bank connection cannot be asked for a read.",
+  ADDITIONAL_CONSENT_REQUIRED: "The bank login did not grant this; connecting again would have to ask for it.",
+  ITEM_LOGIN_REQUIRED: "The bank wants you to log in again before the connector may read anything.",
+  RATE_LIMIT_EXCEEDED: "Asked too often; try again later.",
+};
+
+/**
+ * refresh [minutes] — ask the connector to read the bank NOW
+ * (/transactions/refresh), ONCE, and watch for up to [minutes] (default 3)
+ * whether its "last read" time moves. Nothing is downloaded here: when the
+ * read finds something, the connector calls the cloud job's webhook, the job
+ * counts it and the phone gets its notification — the whole chain, end to end.
+ *
+ * Why it matters: if the free plan allows this call, the cloud job can ask
+ * for a read every few hours instead of waiting for the connector's own
+ * schedule. Whether it does, and whether a call is charged, is NOT clear from
+ * the connector's pages (its price list names the call both inside the free
+ * bundle and under per-request fees) — so this makes one call and prints the
+ * answer. It never repeats by itself.
+ */
+async function refresh(minutesArg) {
+  const config = loadConfig();
+  const item = loadItem();
+  const minutes = Math.min(15, Math.max(1, Number(minutesArg) || 3));
+  const read = async () => itemFacts(await plaid(config, "/item/get", { access_token: item.accessToken }));
+  const record = (line) => {
+    mkdirSync(SECRETS_DIR, { recursive: true });
+    appendFileSync(FILES.log, JSON.stringify(line) + "\n");
+  };
+
+  const before = await read();
+  console.log("\nBefore asking:");
+  printItemFacts(before, "  ");
+
+  const at = new Date().toISOString();
+  const started = Date.now();
+  try {
+    await plaid(config, "/transactions/refresh", { access_token: item.accessToken });
+  } catch (e) {
+    if (!e.plaidCode) throw e; // not an answer from the connector (no network, …)
+    record({ at, kind: "refresh", answer: e.plaidCode });
+    console.log(`\nThe connector REFUSED: ${e.plaidType ?? "?"} / ${e.plaidCode}`);
+    console.log(REFRESH_REFUSALS[e.plaidCode] ?? "Not a refusal this script knows; the code above is the connector's own.");
+    console.log("");
+    return;
+  }
+  console.log(`\nThe connector ACCEPTED the request (${((Date.now() - started) / 1000).toFixed(1)} s).`);
+  console.log(`Watching for up to ${minutes} minute${minutes === 1 ? "" : "s"} whether it reads the bank…`);
+
+  // The call usually returns once the read is done, so the first look often
+  // shows the result already.
+  let outcome = "no change seen";
+  const deadline = Date.now() + minutes * 60 * 1000;
+  for (;;) {
+    const now = await read();
+    if (now.lastRead && now.lastRead !== before.lastRead) {
+      outcome = "read the bank";
+      console.log(`\nThe connector READ THE BANK at ${localTime(now.lastRead)}.`);
+      printItemFacts(now, "  ");
+      console.log(
+        now.hookSet
+          ? "\nIf the read found anything new, the cloud job has been told and the phone gets its\n" +
+              "notification within a minute. Then: node cloud/spike/bank-check.mjs worker-report"
+          : "\nNo webhook address is set on the connection, so the cloud job was NOT told (worker-webhook sets it)."
+      );
+      break;
+    }
+    if (now.lastFail && now.lastFail !== before.lastFail) {
+      outcome = `tried and failed${now.itemErr ? ` (${now.itemErr})` : ""}`;
+      console.log(`\nThe connector TRIED and FAILED at ${localTime(now.lastFail)}.`);
+      printItemFacts(now, "  ");
+      break;
+    }
+    if (Date.now() >= deadline) {
+      console.log("\nNothing moved in that time: the request was accepted, but no read is reported yet.");
+      console.log("Look again later: node cloud/spike/bank-check.mjs status");
+      break;
+    }
+    await sleep(15 * 1000);
+  }
+  record({ at, kind: "refresh", answer: "accepted", outcome });
+  console.log("");
 }
 
 // ---------------------------------------------------------------------------
@@ -465,6 +637,49 @@ function loadFirebaseKey() {
   return key;
 }
 
+/**
+ * In every hour, day and night (user decision, Dec 9 2026; it began as every
+ * 3 hours, then 6:00–23:00, the same evening). The job's schedule (CRON,
+ * below) decides how often inside an hour: six times since Dec 11 2026, so
+ * 144 requests a day. The
+ * connector's published limit is 120 an hour per connection, so this is
+ * nowhere near it. Nights are included on purpose: the user's day does not
+ * follow the clock, and the phone's own do-not-disturb keeps a ping quiet
+ * while they sleep. The job still takes a list of hours (REFRESH_HOURS), so
+ * a quiet stretch is a change of this one line.
+ */
+const ASKING_HOURS = Array.from({ length: 24 }, (_, hour) => hour).join(",");
+
+/**
+ * How often the job runs, in minutes (a divisor of 60). Hourly on Dec 9
+ * 2026; 30 on Dec 10, after a day without one refusal (user: "to see if I
+ * don't hit the cap"); 10 on Dec 11, after a day at 30 with 67 of 67
+ * requests accepted (user: "No card, go to 10" — with no card on file at
+ * the connector, the worst a request can meet is a refusal, and the log
+ * shows those). The connector's published limit is 120 requests an hour per
+ * connection; this makes 6. The job writes one log entry per run and the
+ * free plan's storage allows 1,000 writes a day; this makes about 150.
+ */
+const EVERY_MINUTES = 10;
+const CRON = `*/${EVERY_MINUTES} * * * *`;
+const REQUESTS_A_DAY = (24 * 60) / EVERY_MINUTES;
+
+/**
+ * The schedule lives in the job's config, and the copy in .secrets/ was made
+ * once from the template — a change of the template never reaches it. So
+ * `worker-setup` rewrites that one line in the copy (and leaves the rest,
+ * with the storage id wrangler wrote into it, alone). Returns what it did.
+ */
+function setCron(file) {
+  const text = readFileSync(file, "utf8");
+  const pattern = /"crons"\s*:\s*\[[^\]]*\]/;
+  if (!pattern.test(text)) return "missing";
+  const next = text.replace(pattern, `"crons": ["${CRON}"]`);
+  if (next === text) return "unchanged";
+  writeFileSync(file, next);
+  return "changed";
+}
+
 /** A fresh random key (hex), for the job's two doors. */
 function randomKey() {
   return [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -479,8 +694,27 @@ function randomKey() {
  * `--new-keys` replaces both random keys (after one went somewhere it should
  * not have). The job must then be deployed again and `worker-webhook` run
  * again, because the webhook address contains one of them.
+ *
+ * The asking hours (Dec 9 2026): the connector did not read the bank on its
+ * own for a day, but reads at once when asked. So the job asks at
+ * ASKING_HOURS, meant in THIS PC's time zone — both travel in the secrets
+ * file, because a time zone says where the user lives and the repo is
+ * public. `--no-asking` switches it off again (deploy afterwards).
  */
-function workerSetup({ newKeys = false } = {}) {
+/** Dollars at or under which a checking account is "low", unless the user names another number. A round, impersonal default. */
+const DEFAULT_LOW_BALANCE = "100";
+
+/** `--low-balance 250` or `--low-balance off`; undefined when the flag is not there. */
+function lowBalanceArg() {
+  const at = process.argv.indexOf("--low-balance");
+  if (at < 0) return undefined;
+  const value = process.argv[at + 1];
+  if (value === "off") return "off";
+  if (!/^\d+(\.\d{1,2})?$/.test(value ?? "")) fail("--low-balance takes a number of dollars (for example 250) or off.");
+  return value;
+}
+
+function workerSetup({ newKeys = false, noAsking = false, finalPings = false, lowBalance } = {}) {
   const config = loadConfig();
   const item = loadItem();
   const state = readJson(FILES.state, { cursor: null });
@@ -491,6 +725,7 @@ function workerSetup({ newKeys = false } = {}) {
     mkdirSync(SECRETS_DIR, { recursive: true });
     writeFileSync(WORKER_FILES.wranglerConfig, readFileSync(WORKER_FILES.template, "utf8"));
   }
+  const cron = setCron(WORKER_FILES.wranglerConfig);
 
   const secrets = {
     PLAID_CLIENT_ID: config.clientId,
@@ -501,6 +736,17 @@ function workerSetup({ newKeys = false } = {}) {
     INITIAL_CURSOR: before.INITIAL_CURSOR ?? state.cursor ?? "",
     STATUS_KEY: (!newKeys && before.STATUS_KEY) || randomKey(),
     HOOK_KEY: (!newKeys && before.HOOK_KEY) || randomKey(),
+    // "off" and not an empty text: an empty secret may not be accepted on upload.
+    REFRESH_HOURS: noAsking ? "off" : ASKING_HOURS,
+    REFRESH_TZ: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    // While testing (user, Dec 12 2026) a notification says Pending or
+    // Posted on each line and a posting already announced is said too.
+    // `--final-pings` is how it will be in the end: one notification per
+    // purchase, without those words.
+    PING_STAGES: finalPings ? "off" : "on",
+    // The user's own number: once given it is kept from one setup to the
+    // next, and it lives here, in the gitignored secrets, not in the code.
+    LOW_BALANCE: lowBalance ?? before.LOW_BALANCE ?? DEFAULT_LOW_BALANCE,
   };
   // The remembered address belonged to the old keys' webhook.
   if (newKeys) rmSync(WORKER_FILES.worker, { force: true });
@@ -531,6 +777,27 @@ function workerSetup({ newKeys = false } = {}) {
     secrets.FCM_PROJECT_ID
       ? "  The Firebase key is included: the job can send notifications."
       : "  No Firebase key file found: the job cannot send notifications yet (check 3, see the README)."
+  );
+  console.log(
+    noAsking
+      ? "  Asking for reads is OFF: the job only looks when the connector calls it, and once an hour."
+      : `  The job asks the connector to read the bank every ${EVERY_MINUTES} minutes, day and night (${REQUESTS_A_DAY} requests a day).`
+  );
+  console.log(
+    finalPings
+      ? "  Notifications: one per purchase, with its name and amount (the final behaviour)."
+      : "  Notifications: TEST wording — each purchase with its name and amount, said when Pending and again when Posted."
+  );
+  console.log(
+    secrets.LOW_BALANCE === "off"
+      ? "  Balance alerts: OFF."
+      : `  Balance alerts: a checking account at or under $${secrets.LOW_BALANCE}, and again at zero and below (another limit: worker-setup --low-balance <dollars>, or off).`
+  );
+  console.log("  Deposits, bank fees, overdraft fees and returned items are named as such in the notification.");
+  console.log(
+    cron === "missing"
+      ? "  WARNING: no schedule line (\"crons\") found in wrangler.jsonc — the job's schedule was NOT changed."
+      : `  The job's schedule is every ${EVERY_MINUTES} minutes${cron === "changed" ? " (changed just now; it takes effect with the next deploy)" : ""}.`
   );
   console.log("\nNext, in this order:");
   console.log("  npx wrangler@4.172.0 login");
@@ -628,11 +895,29 @@ function describeEntry(e) {
           ? "test notification"
           : e.kind;
   const parts = [`${localTime(e.at)}  ${what.padEnd(36)}`];
+  if (e.ask) parts.push(e.ask === "accepted" ? "asked for a read: accepted" : `asked for a read: REFUSED ${e.ask}`);
   if (e.lastRead !== undefined) parts.push(`bank read ${e.lastRead ? localTime(e.lastRead).slice(5) : "?"}`);
+  // Only when there is something to say: a healthy line stays as short as before.
+  if (e.lastFail) parts.push(`FAILED try ${localTime(e.lastFail).slice(5)}`);
+  if (e.itemErr) parts.push(`connection error ${e.itemErr}`);
+  if (e.upd && e.upd !== "background") parts.push(`updates: ${e.upd}`);
   if (e.added !== undefined) {
     parts.push(`new ${e.added} (${e.pending} pending), changed ${e.modified}, removed ${e.removed}`);
   }
-  if (e.posted) parts.push(`posted ${e.posted} (${e.amountChanged} amount changed)`);
+  if (e.posted) {
+    parts.push(`posted ${e.posted} (${e.amountChanged} amount changed${e.byAmt ? `, ${e.byAmt} recognised by amount` : ""})`);
+    // Posted versions of ones already announced are silent on purpose.
+    if (!e.push && e.added === e.posted && !e.amountChanged) parts.push("no notification: already announced");
+    // (A balance alert can be the reason for the notification instead.)
+    if (e.push && e.added === e.posted && !e.amountChanged && !e.balAlerts) parts.push("test wording: posting announced");
+  }
+  // Why a posted one was (not) recognised: what the connector gave to go on.
+  if (e.postedAdds !== undefined) {
+    parts.push(`pointers ${e.ptrs} of ${e.postedAdds} posted · removals known ${e.rmKnown} of ${e.removed}`);
+  }
+  if (e.mem !== undefined) parts.push(`${e.mem} pending remembered`);
+  if (e.bal !== undefined) parts.push(`balance read for ${e.bal}${e.balAlerts ? `, ${e.balAlerts} balance alert${e.balAlerts === 1 ? "" : "s"}` : ""}`);
+  if (e.tagged) parts.push(`${e.tagged} named as deposit / fee / returned`);
   if (e.db) {
     parts.push(
       e.db.ok
@@ -647,9 +932,13 @@ function describeEntry(e) {
 }
 
 /** worker-run [--heavy] — make the job ask the connector right now. */
-async function workerRun(heavy) {
+async function workerRun(heavy, ask) {
   const { url, statusKey } = loadWorker();
-  const response = await fetch(`${url}/run${heavy ? "?heavy=1" : ""}`, {
+  // --ask: the job first asks the connector to READ the bank (one request to
+  // the connector, like `refresh`, but made by the job — the path its asking
+  // hours use).
+  const query = [heavy && "heavy=1", ask && "ask=1"].filter(Boolean).join("&");
+  const response = await fetch(`${url}/run${query ? `?${query}` : ""}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${statusKey}` },
   });
@@ -735,6 +1024,15 @@ async function workerReport() {
   for (const [day, times] of [...visitsByDay].sort()) {
     console.log(`  ${day}: ${times.length}× — ${times.sort().join(", ")}`);
   }
+  // What the connector itself said about the connection, at the latest run
+  // that asked (lines logged before Dec 9 2026 do not carry these).
+  const latest = entries.filter((e) => e.upd !== undefined || e.lastFail !== undefined || e.hookAt !== undefined).at(-1);
+  if (latest) {
+    console.log(`\nThe connection, as the connector described it at ${localTime(latest.at)}:`);
+    printItemFacts({ ...latest, hookSet: true }, "  ");
+    const failures = new Set(entries.map((e) => e.lastFail).filter(Boolean));
+    if (failures.size) console.log(`  Failed tries seen in this log:    ${failures.size} — ${[...failures].map(localTime).sort().join(", ")}`);
+  }
   const pings = entries.filter((e) => e.push);
   if (pings.length) {
     console.log(`\nNotifications: ${pings.filter((e) => e.push === "sent").length} of ${pings.length} sent`);
@@ -742,13 +1040,21 @@ async function workerReport() {
   console.log(
     `\nWebhooks: ${count((e) => e.kind === "webhook")} ` +
       `(${count((e) => e.code === "SYNC_UPDATES_AVAILABLE")} "something changed") · ` +
-      `hourly runs: ${count((e) => e.kind === "cron")} · runs with an error: ${count((e) => e.error)}`
+      `scheduled runs: ${count((e) => e.kind === "cron")} · runs with an error: ${count((e) => e.error)}`
   );
   console.log(
     `Transactions seen: ${total("added")} (${total("pending")} while pending) · ` +
-      `pending → posted: ${total("posted")} (${total("amountChanged")} with a changed amount) · ` +
+      `pending → posted: ${total("posted")} (${total("amountChanged")} with a changed amount, ${total("byAmt")} recognised by amount) · ` +
       `removed: ${total("removed")}`
   );
+  const asks = entries.filter((e) => e.ask);
+  if (asks.length) {
+    const refused = asks.filter((e) => e.ask !== "accepted");
+    console.log(
+      `Reads the job asked for: ${asks.length} · accepted: ${asks.length - refused.length}` +
+        (refused.length ? ` · REFUSED: ${refused.length} (${[...new Set(refused.map((e) => e.ask))].join(", ")})` : "")
+    );
+  }
   const dbRuns = entries.filter((e) => e.db);
   if (dbRuns.length) {
     const ok = dbRuns.filter((e) => e.db.ok);
@@ -767,9 +1073,17 @@ const commands = {
   watch: () => watch(args[0]),
   report,
   disconnect,
-  "worker-setup": () => workerSetup({ newKeys: args.includes("--new-keys") }),
+  status,
+  refresh: () => refresh(args[0]),
+  "worker-setup": () =>
+    workerSetup({
+      newKeys: args.includes("--new-keys"),
+      noAsking: args.includes("--no-asking"),
+      finalPings: args.includes("--final-pings"),
+      lowBalance: lowBalanceArg(),
+    }),
   "worker-webhook": () => workerWebhook(args[0]),
-  "worker-run": () => workerRun(args.includes("--heavy")),
+  "worker-run": () => workerRun(args.includes("--heavy"), args.includes("--ask")),
   "worker-report": workerReport,
   "worker-pair": workerPair,
   // Everything after the command is the text, so it needs no quotes.
@@ -780,7 +1094,10 @@ try {
   if (!commands[command]) {
     fail(
       "Usage: node cloud/spike/bank-check.mjs <connect | check [--show] | watch [minutes] | report | disconnect |\n" +
-        "         worker-setup [--new-keys] | worker-webhook <address> | worker-run [--heavy] | worker-report |\n" +
+        "         status | refresh [minutes] |\n" +
+        "         worker-setup [--new-keys] [--no-asking] [--final-pings] [--low-balance <dollars>|off] |\n" +
+        "         worker-webhook <address> |\n" +
+        "         worker-run [--heavy] [--ask] | worker-report |\n" +
         "         worker-pair | worker-push [text]>"
     );
   }
