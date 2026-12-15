@@ -55,14 +55,41 @@ export interface ListResult {
   total: number;
 }
 
-/** One write inside `DataStore.batch()` — the same inputs as the matching single call. */
+/**
+ * One write inside `DataStore.batch()` — the same inputs as the matching
+ * single call. A create's `id` is honoured ONLY in replay mode (below); a
+ * client never chooses an id.
+ */
 export type BatchOperation =
-  | { op: "create"; model: Model; values: Record_ }
+  | { op: "create"; model: Model; values: Record_; id?: string }
   | { op: "update"; model: Model; id: string; values: Record_ }
   | { op: "delete"; model: Model; id: string };
 
-/** The stored row for a create / update, `{ success: true }` for a delete. */
-export type BatchResult = Record_ | { success: true };
+/**
+ * The stored row for a create / update, `{ success: true }` for a delete,
+ * and — in replay mode only — `{ skipped: true }` for an update or delete
+ * whose row is no longer there.
+ */
+export type BatchResult = Record_ | { success: true } | { skipped: true };
+
+export interface BatchOptions {
+  /**
+   * Replay mode (Dec 2026, main/sync.ts → conflict replay): the operations
+   * are writes this device ALREADY made once, being made again on top of a
+   * copy that other devices changed in the meantime. So:
+   *   - a create keeps the id it had the first time (rows written later
+   *     point at it), and if that id is already there the row is updated
+   *     with the same values instead — the operation may have reached this
+   *     copy before;
+   *   - an update or delete of a row that is gone (another device deleted
+   *     it) is skipped and reported, instead of failing the whole batch.
+   * Everything else — the rules, the validation, all or nothing — is the
+   * ordinary batch. A constraint that no longer holds (a unique key taken
+   * by another device's row) still fails it; that is for the caller to
+   * hand to the user.
+   */
+  replay?: boolean;
+}
 
 /** Body keys the routes always dropped (relation names + the id). */
 const CREATE_STRIP = ["id", "client", "contracts"];
@@ -381,20 +408,39 @@ export class DataStore {
    * pushes to send (the run ended in a sync conflict). Anything that writes
    * many rows should come through here.
    */
-  batch(operations: readonly BatchOperation[]): Promise<BatchResult[]> {
+  batch(operations: readonly BatchOperation[], options: BatchOptions = {}): Promise<BatchResult[]> {
+    const replay = options.replay === true;
     return this.transaction(async (exec) => {
       const results: BatchResult[] = [];
       for (const op of operations) {
         switch (op.op) {
           case "create":
-            results.push(await this.applyCreate(exec, op.model, op.values));
+            if (replay && typeof op.id === "string") {
+              // Made before: same id; and if it is here already, the same values again.
+              results.push(
+                (await this.findById(exec, op.model, op.id))
+                  ? await this.applyUpdate(exec, op.model, op.id, op.values)
+                  : await this.applyCreate(exec, op.model, op.values, op.id),
+              );
+            } else {
+              results.push(await this.applyCreate(exec, op.model, op.values));
+            }
             break;
           case "update":
-            results.push(await this.applyUpdate(exec, op.model, op.id, op.values));
+            // AppSettings/global is created by its first save, so it is never "gone".
+            if (replay && !(op.model.name === "AppSettings" && op.id === "global") && !(await this.findById(exec, op.model, op.id))) {
+              results.push({ skipped: true });
+            } else {
+              results.push(await this.applyUpdate(exec, op.model, op.id, op.values));
+            }
             break;
           case "delete":
-            await this.applyRemove(exec, op.model, op.id);
-            results.push({ success: true });
+            if (replay && !(await this.findById(exec, op.model, op.id))) {
+              results.push({ skipped: true });
+            } else {
+              await this.applyRemove(exec, op.model, op.id);
+              results.push({ success: true });
+            }
             break;
           default:
             throw new DataError("VALIDATION", `Unknown batch operation "${String((op as { op: unknown }).op)}".`);
@@ -412,9 +458,14 @@ export class DataStore {
     return body.isPrimary === true || body.isPrimary === "true";
   }
 
-  /** create(): plus the Income single-primary rule (a new primary demotes the others). */
-  private async applyCreate(exec: Exec, model: Model, body: Record_): Promise<Record_> {
+  /**
+   * create(): plus the Income single-primary rule (a new primary demotes the
+   * others). `fixedId` (replay only) is the id the row had when it was first
+   * created; without it the id is generated, whatever the body says.
+   */
+  private async applyCreate(exec: Exec, model: Model, body: Record_, fixedId?: string): Promise<Record_> {
     const data = this.prepareCreate(body);
+    if (fixedId !== undefined) data[model.idColumn] = fixedId;
     if (model.name === "Income") {
       const isPrimary = this.primaryFlag(data);
       if (isPrimary) await exec('UPDATE "Income" SET "isPrimary" = 0');

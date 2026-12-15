@@ -342,6 +342,16 @@ what the connector gave to go on ("pointers 2 of 2 posted · removals known
 2 of 2"). Tested against the stand-in, whose story now follows this
 pattern (11 runs, 6 notifications).
 
+**Confirmed on the real connection, 2026-12-15.** The first postings since
+the job went back to the pointer alone: three pending purchases posted in
+one answer, all three were recognised through their pointers (none by any
+other means, none with a changed amount), and the user got one
+notification naming the three as already announced. Two of the three were
+entries put back into the job's memory by hand on the 12th, so a pointer
+finds an entry however it got there. New pending purchases on the 14th and
+15th were announced as they appeared. Over a week: 648 requests for a
+read, 648 accepted, no run in error.
+
 **For the real build:**
 
 - Join pending and posted by the connector's pointer. Keep a second rule
@@ -758,6 +768,37 @@ the conflict rule.
 Rejected: pulling before every save. It puts the network back in front of
 each write, which is what the user threw out on Oct 29 2026.
 
+**Built: replay (2026-12-15, 0.17.0).** As proposed, with one change of
+order that makes it safe: the replay is done on a SECOND local copy of the
+cloud, and this PC's own copy is replaced only after the cloud has accepted
+the result. So a replay that fails for any reason — the cloud gone, a
+write that no longer fits, the app closed in the middle — leaves this PC
+exactly as it was. What was built:
+
+- a journal of this PC's unpushed writes (the stored row for a create, the
+  body for an update), kept in memory and in a file beside the copy, so it
+  survives the app closing with changes waiting;
+- on a refused push: a safety copy of this PC's rows, the cloud's copy
+  fetched beside the real one, the journal made again on it by the data
+  layer's own batch in a replay mode (same id for a create; an edit of a
+  row the other device deleted is left out and reported), the push, and
+  only then the swap;
+- for the seconds of the swap the data routes wait instead of failing, so
+  a save made in that moment is neither lost nor refused;
+- the user is still asked — with the reason, and with both old answers —
+  when the journal does not cover everything unpushed or a write no longer
+  fits the cloud's data.
+
+Proven against the sync mock with the real libsql client: both sides'
+rows survive with their ids, on this PC, in the cloud and on the other
+device; so does a phone's write over Hrana. Not proven: the live run
+against Turso (the mock is faithful to libsql's client, not to Turso's
+servers) — the first real conflict on the installed app is that run, and
+its safety copy is there if anything looks wrong.
+
+For the import this means: the job may write to the cloud while the user
+works at the PC, and nothing has to be asked.
+
 ### The cursor lives with the rows
 
 The connector hands out changes from a cursor. **The cursor is stored in the
@@ -807,6 +848,8 @@ usual rule.
    - Also read: the connector's terms for long-term personal use of a free
      plan.
 2. **Conflict replay on the desktop.** Independent of the bank.
+   **Built 2026-12-15 as 0.17.0** (see "Built: replay" under "what has
+   to change first"); not yet deployed to the installed app.
 3. **Schema 5, the matching module, the desktop's side:** the Bank section in
    Settings (the connections with add / remove / log in again, which account
    is which, rules, last checked), the inbox, the badge, pending rows. Tested

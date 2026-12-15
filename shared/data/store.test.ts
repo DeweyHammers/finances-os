@@ -293,3 +293,93 @@ describe("concurrency", () => {
     expect(primaries).toHaveLength(1);
   });
 });
+
+describe("batch — replay mode (writes this device already made once, made again on another copy)", () => {
+  /** A stored row as the journal keeps it: through JSON, so dates are ISO text. */
+  const asJournaled = (row: unknown) => JSON.parse(JSON.stringify(row)) as Record<string, unknown>;
+
+  it("a create keeps the id and the dates it had the first time", async () => {
+    const first = await store.create(M("Bill"), { name: "Phone plan", amount: 30, dueDate: 5 });
+    await store.remove(M("Bill"), first.id as string);
+
+    const [again] = await store.batch(
+      [{ op: "create", model: M("Bill"), id: first.id as string, values: asJournaled(first) }],
+      { replay: true },
+    );
+    expect(again).toEqual(first);
+    expect((await store.list(M("Bill"))).items).toEqual([first]);
+  });
+
+  it("outside replay mode a create never takes an id from the caller", async () => {
+    const [row] = (await store.batch([
+      { op: "create", model: M("Bill"), id: "chosen-by-the-caller", values: { id: "also-chosen", name: "Phone plan", amount: 30, dueDate: 5 } },
+    ])) as any[];
+    expect(row.id).not.toBe("chosen-by-the-caller");
+    expect(row.id).not.toBe("also-chosen");
+  });
+
+  it("a create whose row is already there (it reached this copy before) becomes the same values again", async () => {
+    const first = await store.create(M("Bill"), { name: "Phone plan", amount: 30, dueDate: 5 });
+    const results = await store.batch(
+      [{ op: "create", model: M("Bill"), id: first.id as string, values: asJournaled(first) }],
+      { replay: true },
+    );
+    expect(results).toEqual([first]);
+    expect((await store.list(M("Bill"))).total).toBe(1);
+  });
+
+  it("an update or delete of a row that is gone is skipped and reported; the rest of the batch goes through", async () => {
+    const kept = await store.create(M("Bill"), { name: "Kept", amount: 1, dueDate: 1 });
+    const results = await store.batch(
+      [
+        { op: "update", model: M("Bill"), id: "deleted-elsewhere", values: { amount: 99 } },
+        { op: "delete", model: M("Bill"), id: "deleted-elsewhere" },
+        { op: "update", model: M("Bill"), id: kept.id as string, values: { amount: 2 } },
+      ],
+      { replay: true },
+    );
+    expect(results[0]).toEqual({ skipped: true });
+    expect(results[1]).toEqual({ skipped: true });
+    expect((results[2] as any).amount).toBe(2);
+    // Outside replay mode the same batch fails as a whole, as it always did.
+    await expect(
+      store.batch([
+        { op: "update", model: M("Bill"), id: kept.id as string, values: { amount: 3 } },
+        { op: "delete", model: M("Bill"), id: "deleted-elsewhere" },
+      ]),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect((await store.getOne(M("Bill"), kept.id as string))!.amount).toBe(2);
+  });
+
+  it("the settings row is created by its first save, in replay as anywhere", async () => {
+    const [row] = (await store.batch(
+      [{ op: "update", model: M("AppSettings"), id: "global", values: { wifeWeeklyTargetCents: 12345 } }],
+      { replay: true },
+    )) as any[];
+    expect(row).toMatchObject({ id: "global", wifeWeeklyTargetCents: 12345 });
+  });
+
+  it("the rules run again: a primary income made again demotes the one that is primary on this copy", async () => {
+    const theirs = await store.create(M("Income"), { name: "Theirs", amount: 1, isPrimary: true });
+    const mine = { id: "income-mine", name: "Mine", amount: 2, isPrimary: true };
+    await store.batch([{ op: "create", model: M("Income"), id: mine.id, values: mine }], { replay: true });
+    const incomes = (await store.list(M("Income"))).items;
+    expect(incomes.find((i) => i.id === mine.id)!.isPrimary).toBe(true);
+    expect(incomes.find((i) => i.id === theirs.id)!.isPrimary).toBe(false);
+  });
+
+  it("is still all or nothing: a write that no longer fits (a unique name taken on this copy) rolls the whole batch back", async () => {
+    await store.create(M("Payee"), { name: "Corner Shop" });
+    await expect(
+      store.batch(
+        [
+          { op: "create", model: M("Bill"), id: "bill-mine", values: { name: "Would have fitted", amount: 1, dueDate: 1 } },
+          { op: "create", model: M("Payee"), id: "payee-mine", values: { name: "Corner Shop" } },
+        ],
+        { replay: true },
+      ),
+    ).rejects.toThrow();
+    expect((await store.list(M("Bill"))).total).toBe(0);
+    expect((await store.list(M("Payee"))).total).toBe(1);
+  });
+});

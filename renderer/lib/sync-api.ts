@@ -11,6 +11,19 @@ export type SyncState = "local" | "synced" | "syncing" | "offline" | "paused" | 
 export interface SyncConflict {
   message: string;
   since: string;
+  /** Why the app could not combine the two sides by itself, in words for the user. */
+  reason?: string;
+}
+
+/** The last time this PC's changes were combined with another device's by the app itself (this run only). */
+export interface SyncReplay {
+  at: string;
+  /** This PC's changes that were made again on top of the cloud's data. */
+  applied: number;
+  /** Changes left out because the row they belonged to had been deleted on another device. */
+  skipped: number;
+  /** This PC's data from just before, kept beside the database. */
+  backupPath: string | null;
 }
 
 export interface SyncStatus {
@@ -28,8 +41,13 @@ export interface SyncStatus {
   /** Changes saved on this PC that have not reached the cloud yet. */
   pendingChanges: number;
   pendingPush: boolean;
-  /** The cloud changed while this PC had unpushed changes; the user chooses a side. */
+  /**
+   * The cloud changed while this PC had unpushed changes AND the app could
+   * not combine the two by itself (Dec 2026: it usually can — `lastReplay`):
+   * the user chooses a side.
+   */
   conflict: SyncConflict | null;
+  lastReplay?: SyncReplay | null;
   /**
    * Counts the times a sync brought in rows this PC did not write (another
    * device's changes). `SyncPullRefresh` reloads the page's data when it

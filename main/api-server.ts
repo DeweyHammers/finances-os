@@ -21,6 +21,7 @@ import {
   exportDatabase,
   getSyncStatus,
   importDatabase,
+  enterDataRoute,
   noteLocalWrite,
   probeRemote,
   syncNow,
@@ -333,8 +334,18 @@ app.post(
 // (schema-version gate) or when a synced device has no local copy yet and
 // the cloud can't be reached to fetch one. Reads keep working either way.
 // A synchronous check: no probe, no network on the write path.
-app.use("/api/:resource", (req: Request, res: Response, next: NextFunction) => {
-  if (req.method === "GET" || req.method === "OPTIONS") {
+//
+// First, the replay's door (main/sync.ts → enterDataRoute, Dec 2026): while a
+// sync conflict is being settled the local copy is swapped for the cloud's,
+// and for those few seconds every data request WAITS here instead of failing
+// — a read would hit a closing store, a save would land in the copy that is
+// about to go. A save also tells the door when it is over (its journal entry
+// is written before its answer goes out).
+app.use("/api/:resource", async (req: Request, res: Response, next: NextFunction) => {
+  const isWrite = req.method !== "GET" && req.method !== "OPTIONS";
+  const leave = await enterDataRoute(isWrite);
+  res.once("close", leave);
+  if (!isWrite) {
     next();
     return;
   }
@@ -395,7 +406,17 @@ app.post("/api/batch", async (req: Request, res: Response) => {
   console.log(`POST /api/batch - ${operations.length} operations`);
   try {
     const results = await getStore().batch(operations);
-    noteLocalWrite(operations.length);
+    // What was written, row by row — a create with the row it became (its id
+    // is what later operations point at).
+    noteLocalWrite(
+      operations.map((op, i) =>
+        op.op === "create"
+          ? { op: "create" as const, resource: op.model.name, id: String((results[i] as any)[op.model.idColumn]), values: results[i] as Record<string, unknown> }
+          : op.op === "update"
+            ? { op: "update" as const, resource: op.model.name, id: op.id, values: op.values }
+            : { op: "delete" as const, resource: op.model.name, id: op.id },
+      ),
+    );
     res.json({ results });
   } catch (error: any) {
     failed(req, res, error, true);
@@ -436,7 +457,8 @@ app.post("/api/:resource", async (req: Request, res: Response) => {
     // The store normalises the body, drops a client-sent id and the legacy
     // relation keys, fills defaults and applies the Income primary rule.
     const item = await getStore().create(model, req.body ?? {});
-    noteLocalWrite();
+    // Noted as the row it became: a replay makes it again under the same id.
+    noteLocalWrite([{ op: "create", resource: model.name, id: String(item[model.idColumn]), values: item }]);
     res.json(item);
   } catch (error: any) {
     failed(req, res, error, true);
@@ -480,7 +502,8 @@ app.patch("/api/:resource/:id", async (req: Request, res: Response) => {
     // first save (a brand-new database has no settings row yet); every other
     // missing row is a 500, as under Prisma.
     const item = await getStore().update(model, id, req.body ?? {});
-    noteLocalWrite();
+    // Noted as the body that was sent: a replay changes the same fields again.
+    noteLocalWrite([{ op: "update", resource: model.name, id, values: req.body ?? {} }]);
     res.json(item);
   } catch (error: any) {
     failed(req, res, error, true);
@@ -500,7 +523,7 @@ app.delete("/api/:resource/:id", async (req: Request, res: Response) => {
     // BudgetCategoryItem: the store snapshots the item's name onto its
     // transactions first, so the historical category stays visible.
     await getStore().remove(model, id);
-    noteLocalWrite();
+    noteLocalWrite([{ op: "delete", resource: model.name, id }]);
     res.json({ success: true });
   } catch (error: any) {
     failed(req, res, error);
