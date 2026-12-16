@@ -55,6 +55,7 @@ import { useSettingsDialog } from "../settings/SettingsDialogContext";
 import { SIDER_BREAKPOINT } from "../../lib/constants";
 import { useList } from "@refinedev/core";
 import { computeAccountBalance } from "../../lib/budget-utils";
+import { inboxCounts } from "../../lib/bank-inbox";
 import { formatMoney } from "../../lib/cents";
 import { SiderAccountRow } from "./SiderAccountRow";
 import { AddAccountModal } from "../accounts/AddAccountModal";
@@ -203,6 +204,12 @@ const SiderContent = ({ onAddAccount, onEditAccount }: SiderContentProps) => {
     return map;
   }, [accounts, allTxns]);
 
+  // ── Derived: the bank inbox's count per account ──
+  // Imported transactions that still wait for a category (plans/bank-import.md
+  // → the inbox above an account's ledger). Shown as a small count on the
+  // account's row; an account with nothing waiting has no entry and no badge.
+  const waitingCounts = useMemo(() => inboxCounts(allTxns), [allTxns]);
+
   // Sum of all open-account balances shown next to the "Cash" section header.
   const cashTotal = useMemo(
     () =>
@@ -320,6 +327,7 @@ const SiderContent = ({ onAddAccount, onEditAccount }: SiderContentProps) => {
                 id={a.id}
                 name={a.name}
                 balanceCents={balances.get(a.id) || 0}
+                waitingCount={waitingCounts.get(a.id) || 0}
                 onEdit={onEditAccount}
               />
             ))}

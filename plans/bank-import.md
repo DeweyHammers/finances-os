@@ -639,6 +639,112 @@ badge sits on the account in the sider. (Proposed to the user as the
 recommendation; the phone's side — the Notifications part with a switch
 per alert, and assigning from a notification — was shown and found fine.)
 
+**Built 2026-12-16 (0.20.0, step 3 part 3) — the inbox, the badges and
+rule learning, on the desktop. Tried with made-up rows only: nothing real
+is imported until part 4.**
+
+- **The block.** "Needs a category", with a count, above the account's
+  table; it is not there at all while nothing waits. Each row shows the
+  name (the specific one, "Corner Market Fuel", when the bank's line said
+  more), the Bank / Pending badges, the date and the bank's own line small
+  underneath, the amount, and "Assign". The list is capped in height and
+  scrolls, and the table under it keeps room for a few rows, so a long
+  inbox never pushes the table off the page.
+- **Assign** opens a small dialog: the same Plan item picker as the
+  transaction form (the same groups, order and Available amounts — it is
+  one piece of code now), the payee, and a card "From now on" whose switch
+  is ON. Saving writes the row and the rule together, as one change that
+  either happens completely or not at all, and a line at the bottom of the
+  page says what was learned ("From now on: Corner Market Fuel → Gas").
+  Switch off = "just this once". Only with the switch off, a tick box
+  offers the third kind of rule: "Always ask about <name>".
+- **Money coming in** has "Income (a paycheck)" as the first choice: no
+  Plan item, memo "Income", and an Income rule. A Plan item is allowed too
+  (money back into an envelope) and gets its own rule for money coming in.
+- **The suggestion** is one button beside Assign — "Same as Corner Market
+  → Groceries" — for another spelling of a merchant, and for a line that
+  says more than its merchant's rule knows. One click assigns the row and
+  stores the second rule under the row's own name, so it is asked once.
+  The other answer is Assign with another Plan item: a separate rule under
+  the specific name ("Corner Market Fuel → Gas").
+- **Changing a rule-assigned row** in the ledger's ordinary edit form asks
+  "Use this from now on?" right after the save: "A payment to City Diner
+  goes to Dining Out by rule. Send it to Groceries from now on?" — "Yes,
+  from now on" changes the rule, "Just this one" changes nothing more.
+- **Badges.** "Bank" on every row the import made or linked, "Pending" on
+  one the bank has not posted yet — in the table (under the name) and in
+  the inbox. In the table a waiting row says "Needs a category" where a
+  typed row says "Ready to Assign", and shows the bank's name, dimmed,
+  until it has a payee.
+- **A row the bank dropped** after the user had edited it reads as such
+  ("Your bank dropped this purchase … You had edited it, so it was kept
+  for you to decide") with Delete and Keep instead of Assign.
+- **The count** sits on the account in the sider's Cash list while that
+  account has rows waiting, and is gone with the last one.
+- **To look at it without a bank:** `npx tsx scripts/demo/bank-rows.ts`
+  loads made-up imported rows into the DEMO database only (it asks the
+  server which database it has before every write). The rows come out of
+  the real matching, fed a made-up answer of the connector, so they are
+  exactly what the import will write.
+
+**Decided while building — confirmed by the user on 2026-12-16 ("Keep
+them", shown all seven):**
+
+1. **A new rule also answers the other waiting rows of that name.** Two
+   purchases at a new shop are one question: the second is assigned in
+   the same save, in whichever account it sits, and the line at the bottom
+   says so ("· 1 more waiting transaction assigned"). Only rows that still
+   wait exactly as imported — one the user wrote on is left alone. (Part 1
+   had left this open. The import already does the same when the bank
+   reports such a row again; this only does not make the user wait.)
+2. **The payee.** With the Payee field left empty, the merchant's name
+   becomes the payee (the user's existing payee of that name when there is
+   one, a new one otherwise) — so assigning is "pick the Plan item, save".
+   The one-click suggestion uses the payee of the rule it copies.
+3. **"Always ask" is offered only with the switch off**, and a name that
+   already always asks opens with the switch off (it is one more choice by
+   hand; turning the switch on replaces "always ask" with the rule).
+4. **"Use this from now on?" is also asked when the name has no rule yet**
+   (a row assigned "just this once" and changed later, or given its Plan
+   item in the edit form straight from the inbox) — then "yes" makes the
+   rule. It is never asked for a name that always asks, nor for a row the
+   bank gave no name.
+5. **Keep on a dropped row also stops it counting as "not posted yet".**
+   The import leaves such a row marked as pending, and with its link to
+   the bank gone nothing would ever change that.
+6. **The edit form on a row from the bank** keeps a pending row pending
+   and keeps its amount (the form was written for typed rows, where
+   picking a category empties the money-in field — on a refund the import
+   had put into an envelope that would have saved the row with no amount).
+   A waiting row that gets its Plan item there leaves the inbox.
+7. A row the import found no name for (neither from the connector nor
+   from the bank's line) can be assigned but has no "From now on" card:
+   there is nothing to recognise it by again.
+
+**Not built here, and what it means:**
+
+- **The phone knows nothing of this yet** (its inbox is step 5). Its edit
+  form still marks every row it saves as posted, so once rows are
+  imported (part 4), editing a still-pending row on the phone shows it as
+  posted until the bank reports it again. To settle in part 4: build that
+  small part into the new APK, or accept it until step 5.
+- The "is this your paycheck?" hint: the dialog offers Income for any
+  money coming in, without the connector's hint (it is not stored on the
+  row).
+- Making a transfer out of a waiting row: through the pencil in the table,
+  as for any row; the inbox has no button for it.
+- Still open from part 1: an imported row the user deletes comes back
+  when the bank reports that transaction again.
+
+Checked in the browser on the demo app: the block and its rows, both
+answers to the suggestion, Assign with the switch on and off, Income, two
+waiting rows answered by one rule, Keep, the block and the count
+disappearing with the last row, the learned rules on the Bank page, the
+"Use this from now on?" question, and a phone-wide window. Not checked in
+a browser (tests only): "Always ask", Delete on a dropped row. Not
+checked at all: the installed app's window, a synced install, the Plan
+page reacting to an imported paycheck.
+
 ### Connections in Settings (decided: point 14; the design is proposed)
 
 Settings gets a **Bank** section. What it shows per connection: the bank's
@@ -1174,9 +1280,12 @@ usual rule.
    **Part 2 built 2026-12-16 as 0.19.0: the rule-key fix ("One merchant,
    several envelopes") and the Bank page with the keys in Settings** (see
    "The Bank page" → Built). Tested with a made-up stand-in for the job;
-   not deployed, for the same reason as part 1. Still to come: 3. the inbox
-   above the ledger, the Bank / Pending badges and rule learning,
-   4. the job's doors and the real transport, deploy + APK.
+   not deployed, for the same reason as part 1.
+   **Part 3 built 2026-12-16 as 0.20.0: the inbox above the ledger, the
+   Bank / Pending badges and rule learning** (see "The Bank page" → the
+   inbox, Built). Tried with made-up rows in the demo database; not
+   deployed, for the same reason. Still to come: 4. the job's doors and
+   the real transport, deploy + APK.
 4. **The cloud job for real**, writing rows, no push yet. First week in
    **suggest-only** mode: everything lands in the inbox with what a rule
    would have done, so wrong matches cost nothing.

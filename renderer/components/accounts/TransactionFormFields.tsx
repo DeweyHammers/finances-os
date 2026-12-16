@@ -23,7 +23,6 @@ import {
 import SwapHorizIcon from "@mui/icons-material/SwapHoriz";
 import { useList } from "@refinedev/core";
 import { PayeeAutocomplete } from "../payees/PayeeAutocomplete";
-import { formatMoney } from "../../lib/cents";
 import { resolveItemDisplay } from "../../lib/budget-display";
 import {
   computeAvailableByItemId,
@@ -31,6 +30,7 @@ import {
   type CategoryPickerSection,
 } from "../../lib/category-picker";
 import { TRANSFER_PREFIX, type TransactionFormState } from "../../lib/transaction-form";
+import { categoryMenuItems } from "./CategoryMenuItems";
 
 // The form's state shape and its conversions to / from a transaction row are
 // pure and live in lib/transaction-form.ts (the phone app writes rows through
@@ -44,14 +44,6 @@ export {
 } from "../../lib/transaction-form";
 export type { TransactionFormState } from "../../lib/transaction-form";
 
-// Color-code the "available" amount shown next to each category in the picker.
-// Red = overspent, green = has funds, dim white = exactly zero.
-const availableColor = (cents: number): string => {
-  if (cents < 0) return "#f43f5e";
-  if (cents > 0) return "#3DBC83";
-  return "rgba(255,255,255,0.45)";
-};
-
 interface TransactionFormFieldsProps {
   accountId: string;
   state: TransactionFormState;
@@ -60,6 +52,17 @@ interface TransactionFormFieldsProps {
   // see `set` below for why a plain "next state" callback is not enough.
   onChange: Dispatch<SetStateAction<TransactionFormState>>;
   onCreatingChange?: (creating: boolean) => void;
+  /**
+   * The row being edited mirrors a BANK transaction (Dec 2026, the bank
+   * import): its amount and its direction are the bank's. The form was written
+   * for typed rows, where picking a category means "money out" and therefore
+   * empties the Inflow field — on a refund the import put into an envelope
+   * (money IN with a Plan item) that would save the row with no amount at all.
+   * With this set, picking a category never touches the amount, and the amount
+   * field shown is the one that holds it. Leave it out for a typed row:
+   * nothing changes there.
+   */
+  bankRow?: boolean;
 }
 
 export const TransactionFormFields = ({
@@ -67,6 +70,7 @@ export const TransactionFormFields = ({
   state,
   onChange,
   onCreatingChange,
+  bankRow = false,
 }: TransactionFormFieldsProps) => {
   // Merge a patch into the LATEST state via a functional updater, never into
   // the `state` prop captured by this render. PayeeAutocomplete emits its
@@ -175,18 +179,24 @@ export const TransactionFormFields = ({
       });
       return;
     }
-    // Regular category selected — outflow only; clear inflow.
-    set({
-      categoryItemId: raw,
-      transferAccountId: null,
-      inflow: "",
-    });
+    // Regular category selected — outflow only; clear inflow. Not for a row
+    // from the bank: its amount is the bank's, whichever way it went (see the
+    // `bankRow` prop).
+    set(
+      bankRow
+        ? { categoryItemId: raw, transferAccountId: null }
+        : { categoryItemId: raw, transferAccountId: null, inflow: "" },
+    );
   };
 
   // Only "Ready to Assign / Uncategorized" allows an inflow amount — every
   // other choice implies outflow. This drives which amount field renders below.
-  const isInflowMode =
-    !state.categoryItemId && !state.transferAccountId;
+  // A row from the bank shows the field that HOLDS its amount instead: a
+  // purchase still waiting for a category is an outflow without one, and a
+  // refund is an inflow with one — neither may show up as an empty field.
+  const isInflowMode = bankRow
+    ? state.outflow === ""
+    : !state.categoryItemId && !state.transferAccountId;
 
   return (
     <Grid container spacing={2}>
@@ -337,101 +347,10 @@ export const TransactionFormFields = ({
               </Box>
             </MenuItem>
           ))}
-          {grouped.flatMap((g) => {
-            const renderItemMenu = (it: any, indent: boolean) => {
-              const avail = availableByItemId.get(it.id) ?? 0;
-              return (
-                <MenuItem
-                  key={it.id}
-                  value={it.id}
-                  sx={{
-                    py: 0.85,
-                    pl: indent ? 4 : 2,
-                    pr: 2,
-                    display: "flex",
-                    justifyContent: "space-between",
-                    gap: 2,
-                    alignItems: "center",
-                    "&:hover": { bgcolor: "rgba(129, 140, 248, 0.08)" },
-                  }}
-                >
-                  <Typography
-                    sx={{
-                      color: "white",
-                      fontWeight: 500,
-                      fontSize: "0.9rem",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {resolveItemLabel(it)}
-                  </Typography>
-                  <Typography
-                    sx={{
-                      color: availableColor(avail),
-                      fontWeight: 700,
-                      fontSize: "0.85rem",
-                      fontVariantNumeric: "tabular-nums",
-                      flexShrink: 0,
-                    }}
-                  >
-                    {formatMoney(avail)}
-                  </Typography>
-                </MenuItem>
-              );
-            };
-            return [
-              <ListSubheader
-                key={`h-${g.groupId}`}
-                sx={{
-                  bgcolor: "#1e293b",
-                  top: 0,
-                  zIndex: 2,
-                  color: "rgba(255,255,255,0.45)",
-                  fontWeight: 700,
-                  fontSize: "0.75rem",
-                  letterSpacing: 0.5,
-                  textTransform: "uppercase",
-                  lineHeight: 1.5,
-                  pt: 1.25,
-                  pb: 0.25,
-                  px: 2,
-                }}
-              >
-                {g.groupName}
-              </ListSubheader>,
-              ...g.rows.flatMap((row) => {
-                if (row.kind === "item") {
-                  return [renderItemMenu(row.item, false)];
-                }
-                if (row.items.length === 0) return [];
-                return [
-                  <ListSubheader
-                    key={`sh-${row.subsection.id}`}
-                    sx={{
-                      bgcolor: "#1e293b",
-                      top: 0,
-                      zIndex: 1,
-                      color: "primary.light",
-                      fontWeight: 700,
-                      fontSize: "0.7rem",
-                      letterSpacing: 0.5,
-                      textTransform: "uppercase",
-                      lineHeight: 1.5,
-                      pt: 0.75,
-                      pb: 0.25,
-                      pl: 3,
-                      pr: 2,
-                    }}
-                  >
-                    {row.subsection.name}
-                  </ListSubheader>,
-                  ...row.items.map((it: any) => renderItemMenu(it, true)),
-                ];
-              }),
-            ];
-          })}
+          {/* The Plan's items, grouped as on the Plan page, each with its
+              Available money. Shared with the bank inbox's Assign dialog
+              (CategoryMenuItems.tsx). */}
+          {categoryMenuItems({ grouped, availableByItemId, resolveItemLabel })}
         </TextField>
       </Grid>
       <Grid size={{ xs: 12 }}>

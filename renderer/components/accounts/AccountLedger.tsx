@@ -8,6 +8,16 @@
  * searchable, paginated DataGrid of every AccountTransaction on this account.
  * Row-level edit and delete open the Edit/Add transaction modals or the shared
  * ConfirmDeleteDialog.
+ *
+ * THE BANK IMPORT (Dec 2026, plans/bank-import.md) adds four things here, all
+ * of which show nothing for an account no bank feeds:
+ *   - the inbox: a "Needs a category" block above the table while imported
+ *     transactions wait (BankInbox.tsx) — a block, not rows in the table,
+ *     because the table is paged, searchable and sortable;
+ *   - the BANK / PENDING badges beside a row's name (BankBadges.tsx);
+ *   - "Use this from now on?" after the edit form changed the Plan item of a
+ *     row that came from the bank (BankRuleQuestion.tsx);
+ *   - one toast for what the inbox and that question learned.
  */
 
 import { useMemo, useState } from "react";
@@ -20,6 +30,8 @@ import {
   IconButton,
   TextField,
   InputAdornment,
+  Snackbar,
+  Fade,
 } from "@mui/material";
 import { ConfirmDeleteDialog } from "../shared/ConfirmDeleteDialog";
 import { DataGrid, GridColDef } from "@mui/x-data-grid";
@@ -34,6 +46,11 @@ import { formatMoney } from "../../lib/cents";
 import { formatDate } from "../../lib/date-utils";
 import { AddTransactionModal } from "./AddTransactionModal";
 import { EditTransactionModal } from "./EditTransactionModal";
+import { BankInbox } from "./BankInbox";
+import { BankBadges } from "./BankBadges";
+import { BankRuleQuestion } from "./BankRuleQuestion";
+import { isWaitingRow, type EditedValues } from "../../lib/bank-inbox";
+import { isDroppedByBank, rowMerchantKey, type LedgerRow } from "../../lib/bank-matching";
 
 interface AccountLedgerProps {
   accountId: string;
@@ -65,6 +82,21 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
 
+  // ── Toast (CLAUDE.md → "Toast pattern": the text outlives the open flag) ──
+  // Says what the bank inbox or the rule question just did ("From now on:
+  // Corner Market → Groceries").
+  const [toastOpen, setToastOpen] = useState(false);
+  const [toastMsg, setToastMsg] = useState("");
+  const toast = (message: string) => {
+    setToastMsg(message);
+    setToastOpen(true);
+  };
+
+  // A row from the bank whose Plan item the edit form just changed: the row as
+  // it was, and what was saved. BankRuleQuestion decides whether to ask "Use
+  // this from now on?" and clears this when it is done.
+  const [editedBankRow, setEditedBankRow] = useState<{ before: LedgerRow; saved: EditedValues } | null>(null);
+
   const account = accountQuery.data?.data as any;
   const transactions = (txnsQuery.data?.data as any[]) || [];
   const payees = (payeesQuery.data?.data as any[]) || [];
@@ -85,6 +117,10 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
     [transactions],
   );
   const uncleared = balance - cleared;
+
+  // Is the bank inbox showing above the table? (Imported rows of this account
+  // that still wait — see BankInbox.) Only used for the table's height below.
+  const inboxShowing = useMemo(() => transactions.some((t) => isWaitingRow(t)), [transactions]);
 
   const payeeName = (id: string | null) =>
     payees.find((p) => p.id === id)?.name || "";
@@ -107,6 +143,9 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
         : isTransfer
           ? "Transfer"
           : payeeName(t.payeeId);
+      // A row from the bank is also found by the bank's name for the other
+      // party and by the bank's own line (a row still waiting has no payee).
+      const bankText = `${t.bankMerchant || ""} ${t.bankDescription || ""}`;
       const liveCat = t.categoryItemId ? itemName(t.categoryItemId) : "";
       const category =
         liveCat || (t.categoryName as string) || "Ready to Assign";
@@ -120,7 +159,7 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
         t.inflowCents > 0
           ? `${formatMoney(t.inflowCents)} ${formatMoney(t.inflowCents).replace(/[$,]/g, "")}`
           : "";
-      return [payee, category, t.memo || "", outflowStr, inflowStr]
+      return [payee, bankText, category, t.memo || "", outflowStr, inflowStr]
         .join(" ")
         .toLowerCase()
         .includes(q);
@@ -148,19 +187,39 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
         //  1. Balance adjustments (isAdjustment=true) show a fixed label.
         //  2. Transfers (no category + memo starts with Transfer to/from) show "Transfer".
         //  3. Normal transactions display the resolved payee name.
-        renderCell: (p) => (
-          <Typography
-            sx={{ fontWeight: 600, color: "white", fontSize: "0.95rem" }}
-          >
-            {p.row.isAdjustment
-              ? "Manual Balance Adjustment"
-              : !p.row.categoryItemId &&
-                  (p.row.memo?.startsWith("Transfer to ") ||
-                    p.row.memo?.startsWith("Transfer from "))
-                ? "Transfer"
-                : payeeName(p.value)}
-          </Typography>
-        ),
+        // A row from the bank also carries its BANK / PENDING badges here —
+        // on a second line under the name, so the name keeps the column's
+        // whole width — and one that has no payee yet (it waits in the inbox)
+        // shows the bank's name for the other party, dimmed, instead of an
+        // empty cell.
+        renderCell: (p) => {
+          const label = p.row.isAdjustment
+            ? "Manual Balance Adjustment"
+            : !p.row.categoryItemId &&
+                (p.row.memo?.startsWith("Transfer to ") ||
+                  p.row.memo?.startsWith("Transfer from "))
+              ? "Transfer"
+              : payeeName(p.value);
+          const bankName = !label ? (p.row.bankMerchant as string | null) || "" : "";
+          return (
+            <Box sx={{ display: "flex", flexDirection: "column", justifyContent: "center", gap: 0.25, minWidth: 0, width: "100%" }}>
+              <Typography
+                sx={{
+                  fontWeight: 600,
+                  color: bankName ? "text.secondary" : "white",
+                  fontSize: "0.95rem",
+                  lineHeight: 1.25,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {label || bankName}
+              </Typography>
+              <BankBadges row={p.row} />
+            </Box>
+          );
+        },
       },
       {
         field: "categoryItemId",
@@ -176,11 +235,16 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
           const liveName = p.value ? itemName(p.value) : "";
           const snapshot = (p.row.categoryName as string | undefined) || "";
           const isDeleted = !p.value && !!snapshot;
-          const label = liveName || snapshot || "Ready to Assign";
+          //  4. An imported row that still waits in the inbox above the table
+          //     says so, in the inbox's amber, instead of "Ready to Assign" —
+          //     and one the bank dropped says that (it waits for a decision,
+          //     not for a category).
+          const waits = !liveName && !snapshot && isWaitingRow(p.row);
+          const label = liveName || snapshot || (waits ? (isDroppedByBank(p.row) ? "Dropped by your bank" : "Needs a category") : "Ready to Assign");
           return (
             <Typography
               sx={{
-                color: isDeleted ? "text.disabled" : "text.secondary",
+                color: waits ? "#fbbf24" : isDeleted ? "text.disabled" : "text.secondary",
                 fontSize: "0.95rem",
                 fontStyle: isDeleted ? "italic" : "normal",
               }}
@@ -385,6 +449,9 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
         </Button>
       </Box>
 
+      {/* The bank inbox: there only while imported transactions wait. */}
+      <BankInbox accountId={accountId} transactions={transactions} onToast={toast} />
+
       <Paper
         sx={{
           flex: 1,
@@ -394,7 +461,12 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
           overflow: "hidden",
           display: "flex",
           flexDirection: "column",
-          minHeight: 0,
+          // The table normally takes whatever height is left and shrinks with
+          // the window. While the inbox is showing above it, a short window
+          // (a phone, a small desktop window) would leave it a header and no
+          // rows — so it keeps room for a few and the page scrolls instead.
+          minHeight: inboxShowing ? 300 : 0,
+          flexShrink: inboxShowing ? 0 : 1,
         }}
       >
         <Box
@@ -502,7 +574,24 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
         transactionId={editTxnId}
         accountId={accountId}
         onClose={() => setEditTxnId(null)}
+        onSaved={(before, values) => {
+          // Only a row the bank named, whose Plan item was changed to another
+          // one, can lead to "Use this from now on?" — everything else is an
+          // ordinary edit and mounts nothing.
+          const saved = values as EditedValues;
+          if (rowMerchantKey(before) && saved.categoryItemId && saved.categoryItemId !== (before.categoryItemId ?? null)) {
+            setEditedBankRow({ before, saved });
+          }
+        }}
       />
+      {editedBankRow && (
+        <BankRuleQuestion
+          before={editedBankRow.before}
+          saved={editedBankRow.saved}
+          onToast={toast}
+          onDone={() => setEditedBankRow(null)}
+        />
+      )}
       <ConfirmDeleteDialog
         open={!!deleteId}
         title="Delete transaction?"
@@ -518,6 +607,15 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
           setDeleteId(null);
         }}
         onClose={() => setDeleteId(null)}
+      />
+      <Snackbar
+        open={toastOpen}
+        autoHideDuration={5000}
+        onClose={() => setToastOpen(false)}
+        message={toastMsg}
+        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+        slots={{ transition: Fade }}
+        slotProps={{ transition: { onExited: () => setToastMsg("") } as any }}
       />
     </Box>
   );
