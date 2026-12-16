@@ -1143,6 +1143,16 @@ describe("while synced", () => {
       await cloud.exec('DROP TABLE "IncomeOverride"');
       await cloud.exec('DROP TABLE "BillNoCharge"'); // schema 3
       await cloud.exec('DROP TABLE "BillOverride"'); // schema 4
+      // Schema 5 (bank import): three tables, and columns on two existing
+      // tables. A column with a unique index cannot be dropped while the
+      // index exists, so the two indexes go first.
+      for (const table of ["BankRule", "BankSync", "PushDevice"]) await cloud.exec(`DROP TABLE "${table}"`);
+      await cloud.exec('DROP INDEX "Account_bankAccountId_key"');
+      await cloud.exec('DROP INDEX "AccountTransaction_bankTransactionId_key"');
+      await cloud.exec('ALTER TABLE "Account" DROP COLUMN "bankAccountId"');
+      for (const column of ["needsReview", "importedAt", "bankMerchant", "bankDescription", "bankTransactionId"]) {
+        await cloud.exec(`ALTER TABLE "AccountTransaction" DROP COLUMN "${column}"`);
+      }
       for (const column of ["workWeekStart", "baseFlatDeductions", "baseTaxes", "baseHours"]) {
         await cloud.exec(`ALTER TABLE "Income" DROP COLUMN "${column}"`);
       }
@@ -1186,7 +1196,16 @@ describe("while synced", () => {
       expect(await cloudTables()).toContain("IncomeOverride");
       expect(await cloudTables()).toContain("BillNoCharge");
       expect(await cloudTables()).toContain("BillOverride");
+      for (const table of ["BankRule", "BankSync", "PushDevice"]) expect(await cloudTables()).toContain(table);
       for (const column of ["baseHours", "baseTaxes", "baseFlatDeductions", "workWeekStart"]) expect(await cloudIncomeSql()).toContain(`"${column}"`);
+      // Schema 5's columns on the two existing tables, and their unique indexes.
+      const cloudSqlOf = async (name: string) => String((await cloudRows(`SELECT sql FROM sqlite_master WHERE name = '${name}'`))[0]?.sql ?? "");
+      expect(await cloudSqlOf("Account")).toContain('"bankAccountId"');
+      for (const column of ["bankTransactionId", "bankDescription", "bankMerchant", "importedAt", "needsReview"]) {
+        expect(await cloudSqlOf("AccountTransaction")).toContain(`"${column}"`);
+      }
+      expect(await cloudSqlOf("Account_bankAccountId_key")).toContain("CREATE UNIQUE INDEX");
+      expect(await cloudSqlOf("AccountTransaction_bankTransactionId_key")).toContain("CREATE UNIQUE INDEX");
       expect(await cloudVersion()).toBe(SCHEMA_VERSION);
       expect(await cloudRows('SELECT "payDate", "amount", "hours" FROM "IncomeOverride"')).toEqual([{ payDate: 20261118, amount: 560, hours: 32 }]);
       expect(await billNames()).toEqual(["Seed"]);
@@ -1212,6 +1231,7 @@ describe("while synced", () => {
       expect(await cloudTables()).toContain("IncomeOverride");
       expect(await cloudTables()).toContain("BillNoCharge");
       expect(await cloudTables()).toContain("BillOverride");
+      for (const table of ["BankRule", "BankSync", "PushDevice"]) expect(await cloudTables()).toContain(table);
       expect(await cloudVersion()).toBe(SCHEMA_VERSION);
       expect(await cloudRows('SELECT "name", "baseHours" FROM "Income"')).toEqual([{ name: "Paycheck", baseHours: 40 }]);
       expect(await billNames()).toEqual(["Kept", "Seed"]);

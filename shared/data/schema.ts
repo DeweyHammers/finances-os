@@ -34,8 +34,12 @@
  *      month — Plan page only; Nov 2026)
  *   4  the BillOverride table (a bill's temporary amount for one month — a
  *      plan input; Nov 2026)
+ *   5  bank import (Dec 2026, plans/bank-import.md): Account.bankAccountId,
+ *      AccountTransaction.bankTransactionId / bankDescription / bankMerchant /
+ *      importedAt / needsReview, and the BankRule, BankSync and PushDevice
+ *      tables. None of it is a plan input.
  */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export type ScalarType = "String" | "Int" | "Float" | "Boolean" | "DateTime";
 
@@ -214,7 +218,16 @@ export const MODELS: readonly Model[] = [
   ]),
   model("YearlyCost", ["id String cuid", "name String", "amount Float", "month Int", "day Int"]),
   model("JobReported", ["id String cuid", "employerName String", "date DateTime now"]),
-  model("Account", ["id String cuid", "name String", "notes String?", "closed Boolean", "sortOrder Int"]),
+  model("Account", [
+    "id String cuid",
+    "name String",
+    "notes String?",
+    "closed Boolean",
+    "sortOrder Int",
+    // Schema version 5, appended (see migrations.ts): the connector's id of
+    // the bank account this app account mirrors. Unique; null = not fed.
+    "bankAccountId String?",
+  ]),
   model("AccountTransaction", [
     "id String cuid",
     "accountId String",
@@ -226,7 +239,13 @@ export const MODELS: readonly Model[] = [
     "inflowCents Int",
     "outflowCents Int",
     "isAdjustment Boolean",
-    "cleared Boolean",
+    "cleared Boolean", // false = still pending at the bank (bank import only)
+    // Schema version 5, appended: where a row came from at the bank.
+    "bankTransactionId String?", // the connector's id (pending, then posted); unique
+    "bankDescription String?", // the bank's own line, as last reported
+    "bankMerchant String?", // the other party's name; its normalised form is the rule key
+    "importedAt DateTime?", // when the import created the row; null = typed by hand
+    "needsReview Boolean?", // the inbox; null (a row loaded from an older build's dump) reads as false
   ]),
   model("Payee", ["id String cuid", "name String"]),
   model("BudgetCategoryGroup", ["id String cuid", "name String", "sortOrder Int"]),
@@ -244,6 +263,44 @@ export const MODELS: readonly Model[] = [
     "customCycle String?",
   ]),
   model("BudgetMonth", ["id String cuid", "month DateTime", "categoryItemId String", "assignedCents Int"]),
+  // ── Schema version 5: bank import (plans/bank-import.md) ──────────────────
+  // What to do with a bank transaction from one merchant, learned once.
+  // Unique on merchantKey + direction.
+  model("BankRule", [
+    "id String cuid",
+    "merchantKey String", // normalised, e.g. "corner market"
+    "direction String", // "OUT" | "IN"
+    "kind String", // "CATEGORY" | "INCOME" | "ASK"
+    "merchantName String", // as first seen, for display
+    "payeeId String?",
+    "categoryItemId String?",
+    "createdAt DateTime now",
+  ]),
+  // One row per bank connection: the Bank page's list and the cloud job's
+  // place (the cursor lives with the rows it filled). No key or token.
+  model("BankSync", [
+    "id String cuid",
+    "connectionId String", // the connector's id of the connection; unique
+    "bankName String",
+    "importFromDay Int?", // YYYYMMDD, the day the import began
+    "cursor String?",
+    "accounts String?", // JSON: the connection's bank accounts and "don't import"
+    "lastCheckedAt DateTime?",
+    "lastTransactionAt DateTime?",
+    "lastError String?", // an error CODE, never message text
+    "needsReconnect Boolean",
+    "removedAt DateTime?",
+    "createdAt DateTime now",
+  ]),
+  // A phone that wants notifications: its push address. Written by the phone.
+  model("PushDevice", [
+    "id String cuid",
+    "address String", // unique
+    "platform String",
+    "name String?",
+    "settings String?", // JSON: which alerts this device wants
+    "updatedAt DateTime now",
+  ]),
   model("SchemaVersion", ["version Int", "appliedAt DateTime now"], { internal: true }),
 ];
 

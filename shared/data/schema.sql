@@ -2,7 +2,7 @@
 -- Regenerate with: npx tsx scripts/generate-schema-sql.ts
 --
 -- Creates every table of an EMPTY Finances OS database and stamps it with
--- schema version 4 (shared/data/schema.ts → SCHEMA_VERSION).
+-- schema version 5 (shared/data/schema.ts → SCHEMA_VERSION).
 
 -- CreateTable
 CREATE TABLE "Income" (
@@ -188,7 +188,8 @@ CREATE TABLE "Account" (
     "name" TEXT NOT NULL,
     "notes" TEXT,
     "closed" BOOLEAN NOT NULL DEFAULT false,
-    "sortOrder" INTEGER NOT NULL DEFAULT 0
+    "sortOrder" INTEGER NOT NULL DEFAULT 0,
+    "bankAccountId" TEXT
 );
 
 -- CreateTable
@@ -204,6 +205,11 @@ CREATE TABLE "AccountTransaction" (
     "outflowCents" INTEGER NOT NULL DEFAULT 0,
     "isAdjustment" BOOLEAN NOT NULL DEFAULT false,
     "cleared" BOOLEAN NOT NULL DEFAULT true,
+    "bankTransactionId" TEXT,
+    "bankDescription" TEXT,
+    "bankMerchant" TEXT,
+    "importedAt" DATETIME,
+    "needsReview" BOOLEAN DEFAULT false,
     CONSTRAINT "AccountTransaction_accountId_fkey" FOREIGN KEY ("accountId") REFERENCES "Account" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "AccountTransaction_payeeId_fkey" FOREIGN KEY ("payeeId") REFERENCES "Payee" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "AccountTransaction_categoryItemId_fkey" FOREIGN KEY ("categoryItemId") REFERENCES "BudgetCategoryItem" ("id") ON DELETE SET NULL ON UPDATE CASCADE
@@ -257,6 +263,46 @@ CREATE TABLE "BudgetMonth" (
 );
 
 -- CreateTable
+CREATE TABLE "BankRule" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "merchantKey" TEXT NOT NULL,
+    "direction" TEXT NOT NULL,
+    "kind" TEXT NOT NULL DEFAULT 'CATEGORY',
+    "merchantName" TEXT NOT NULL,
+    "payeeId" TEXT,
+    "categoryItemId" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "BankRule_payeeId_fkey" FOREIGN KEY ("payeeId") REFERENCES "Payee" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT "BankRule_categoryItemId_fkey" FOREIGN KEY ("categoryItemId") REFERENCES "BudgetCategoryItem" ("id") ON DELETE SET NULL ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "BankSync" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "connectionId" TEXT NOT NULL,
+    "bankName" TEXT NOT NULL,
+    "importFromDay" INTEGER,
+    "cursor" TEXT,
+    "accounts" TEXT,
+    "lastCheckedAt" DATETIME,
+    "lastTransactionAt" DATETIME,
+    "lastError" TEXT,
+    "needsReconnect" BOOLEAN NOT NULL DEFAULT false,
+    "removedAt" DATETIME,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- CreateTable
+CREATE TABLE "PushDevice" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "address" TEXT NOT NULL,
+    "platform" TEXT NOT NULL DEFAULT 'android',
+    "name" TEXT,
+    "settings" TEXT,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- CreateTable
 CREATE TABLE "SchemaVersion" (
     "version" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     "appliedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -275,11 +321,26 @@ CREATE UNIQUE INDEX "BillNoCharge_billId_dueDateKey_key" ON "BillNoCharge"("bill
 CREATE UNIQUE INDEX "BillOverride_billId_dueMonth_key" ON "BillOverride"("billId", "dueMonth");
 
 -- CreateIndex
+CREATE UNIQUE INDEX "Account_bankAccountId_key" ON "Account"("bankAccountId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "AccountTransaction_bankTransactionId_key" ON "AccountTransaction"("bankTransactionId");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "Payee_name_key" ON "Payee"("name");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "BudgetMonth_month_categoryItemId_key" ON "BudgetMonth"("month", "categoryItemId");
 
+-- CreateIndex
+CREATE UNIQUE INDEX "BankRule_merchantKey_direction_key" ON "BankRule"("merchantKey", "direction");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "BankSync_connectionId_key" ON "BankSync"("connectionId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "PushDevice_address_key" ON "PushDevice"("address");
+
 -- SchemaVersion stamp (appliedAt = Unix milliseconds, the DateTime storage
 -- format shared with Prisma).
-INSERT INTO "SchemaVersion" ("version", "appliedAt") VALUES (4, CAST(strftime('%s', 'now') AS INTEGER) * 1000);
+INSERT INTO "SchemaVersion" ("version", "appliedAt") VALUES (5, CAST(strftime('%s', 'now') AS INTEGER) * 1000);

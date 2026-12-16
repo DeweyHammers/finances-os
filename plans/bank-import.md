@@ -690,7 +690,96 @@ The first that applies wins.
    spelling as another name for the same rule.
 8. **Nothing.** The inbox, uncategorised.
 
+**Built: the matching module — 2026-12-15 (0.18.0, step 3 part 1).**
+`renderer/lib/bank-matching.ts` and `bank-merchant-key.ts`: pure code with
+no database, network or clock in it, so the cloud job, the desktop and the
+phone all run the same file. It takes the connector's transaction and the
+rows the app has, and returns what to write; a whole answer of the
+connector comes back as one batch. The eight steps are as listed above.
+What the list left open, and how it was settled:
+
+- **Pending → posted is the connector's pointer and nothing else.** The
+  "second rule" of "For the real build" (account, amount, merchant) turned
+  out to be step 4 itself: a posted transaction whose pointer names a
+  pending one the app never had is new to the app, and from there it can
+  only meet rows that have NO bank id. Every pending row has one, so a row
+  that is still pending can never be paired by amount. Tested with two
+  pending rows of the same amount on consecutive days: a third purchase of
+  that amount uses up neither, and each posting finds its own day whatever
+  order they arrive in.
+- **Order inside one answer.** Added and modified first (pending before
+  posted), the removed ones last. The connector takes the pending one away
+  in the same answer that adds the posted one; the other order would
+  delete the row a moment before its posted version looks for it.
+- **Dates.** The row keeps the pending record's date. A date moves only
+  while the transaction is still pending and the import made the row. A
+  transaction first seen already posted gets the connector's purchase date
+  when it gives one, else the posting day — the purchase day is NOT fished
+  out of the bank's line (its wording was never looked at).
+- **Gone (step 1), "never touched" defined:** the row is as the import
+  wrote it — nothing chosen, or exactly what a rule gives that merchant —
+  and the memo is still the bank's line. Such a row is deleted. Anything
+  else the import made is kept, loses its bank id and goes to the inbox as
+  "the bank dropped this"; without the id, a later report of the same
+  purchase finds it again through step 4 and what the user set survives. A
+  row the user TYPED is never deleted: it only loses the link.
+- **Typed in already (step 4):** the nearest date wins, then the earlier
+  row. A typed row linked to a pending purchase shows as pending until it
+  posts; nothing the user typed changes, the date included.
+- **Transfers (step 5):** the connector has to file this side under
+  transfers, and the other side has to be in the app, in the other
+  connected account, the opposite direction, the same amount, within three
+  days and still unassigned. Both sides in one answer become the pair at
+  once. When the second side comes in a later answer, the first waits in
+  the inbox until then (and may be announced as new once — the one case
+  where a transfer can ask for a Plan item; not seen on real data). A side
+  the user already gave a Plan item stays as they decided.
+- **Rules (step 6):** a rule whose Plan item was deleted sends its
+  transactions to the inbox with its payee. An Income rule only ever
+  applies to money coming in.
+- **A refund is assigned by itself:** money IN from a merchant that has
+  only a rule for money going OUT goes back into that rule's Plan item (an
+  "always ask" store asks). A rule for money coming in from that merchant,
+  when the user makes one, wins.
+- **A row still waiting untouched in the inbox** is given to a rule that
+  exists by the time the bank reports it again (the posted version often
+  carries a clearer name than the pending one).
+- **The paycheck needs its rule once.** A deposit the connector files under
+  income, from a name with no rule, is NOT made Income silently: it goes to
+  the inbox with a hint, so the inbox can ask "is this your paycheck?".
+- **Close to a rule (step 7)** is decided on the keys: the same letters
+  without spaces, one name opening the other, word-for-word abbreviations
+  ("mkt" for "market"), or a small typo. It is only ever a suggestion.
+- **What is not imported:** a bank account the user did not map, a $0
+  entry, and anything that POSTED before the connection's first day. A
+  pending transaction is always taken, whatever its date.
+
+Not verified — written against invented data: a transfer whose sides come
+in different answers, a refund, a bank fee, a returned item, and all of
+the description clean-up below.
+
+Known and left for later: an imported row the user DELETES comes back when
+the bank reports that transaction again (its posted version, or a
+re-read). Whether deleting should be remembered is a question for the
+inbox's design.
+
 ### The merchant key
+
+*Built 2026-12-15 (`bank-merchant-key.ts`).* The order is: a
+person-to-person payment's recipient → the connector's merchant name → a
+party the connector calls a merchant or marketplace → the bank's line,
+cleaned. A payment is person-to-person when the CONNECTOR calls one of its
+parties a payment app (the labels the spike saw); the app's name is taken
+from that label, so no list of apps has to name the user's — a few widely
+used ones are also recognised by wording, as the fallback for a connector
+that labels nothing. A payment-app line that names nobody gets NO key (it
+can never match or make a rule), so a rule can never be learned on the
+app's name.
+The clean-up was written against invented lines in the usual shapes of US
+bank lines; **no real line was looked at**, and where the recipient's name
+sits in the user's bank's lines is still unknown. A line it cleans badly
+still gives a stable key for that merchant, so the cost of a miss is one
+extra question.
 
 The connector's cleaned merchant name when it gives one; otherwise the bank's
 description with the noise removed (dates, card digits, reference and store
@@ -738,7 +827,10 @@ finding an uncategorised inflow whose memo is exactly "Income"
   so a row carries the purchase date, not the posting date.
 - **Pending.** `AccountTransaction.cleared` exists and every form writes
   `true`; a pending import is `false` and the ledger shows it as pending.
-  (That no calculation reads `cleared` today is to be confirmed in piece 3.)
+  (Confirmed 2026-12-15: the only reader is the account ledger's header,
+  which totals Cleared and Uncleared; no Plan or Overview calculation reads
+  it. A pending import therefore counts in the account's balance and shows
+  under Uncleared, which is right.)
 - **A refund** is an inflow from a merchant: back into that merchant's
   envelope, never Income. This is why rules carry the direction.
 - **Bills need nothing new.** A payment assigned to a bill's envelope settles
@@ -808,24 +900,77 @@ backup) the cursor goes back with them, the job fetches the gap again, and
 step 2 of the matching keeps the overlap from doubling. A cursor kept in the
 job would silently lose every transaction imported during a sandbox.
 
-## Proposed: data model (schema 5)
+## Data model (schema 5) — built 2026-12-15 (0.18.0), not deployed
 
-New columns go last and are nullable or defaulted, per the migration rules.
+A migration like the four before it: the desktop changes its own copy on
+first use and the next sync gives the cloud the new shape. **It must not
+reach the installed app before the new APK and the job's new deploy
+exist** — the phone and the job refuse a database of another version.
 
-- `AccountTransaction`: `bankTransactionId`, `bankDescription`, `importedAt`,
-  `needsReview` (the inbox). Pending uses the existing `cleared`.
-- `Account`: `bankAccountId` (which bank account it mirrors).
-- `BankRule`: merchant key, direction, kind (category / income / always ask),
-  payee, Plan item. Unique on key + direction; another spelling of the same
-  merchant is another row.
-- `BankSync`: one row per connection: the bank's name, cursor, last
-  checked, last new transaction, last error, "needs reconnecting", removed
-  at. It is what Settings lists. Each bank account of a connection that
-  feeds an app account is that `Account`'s `bankAccountId`; the choice
-  "don't import" is kept on the connection's row.
-- `PushDevice`: the phone's push address.
+New columns are last in their table and nullable.
 
-None of these is an Optimize input, so no signature changes and no re-plan.
+**`AccountTransaction`** (pending uses the existing `cleared`: `false` =
+still pending at the bank, which only the import writes)
+
+| Column | Type | What it is |
+|---|---|---|
+| `bankTransactionId` | text, unique | The connector's id of the bank transaction the row mirrors: the pending id, then the posted id on the same row. Empty = not linked. |
+| `bankDescription` | text | The bank's own line, as last reported. The user cannot edit it (the memo they can). |
+| `bankMerchant` | text | The other party's name as the import settled it ("Corner Market"). Shown in the inbox; its key form is what a rule is found by. **Added to the proposal:** without it the desktop could not learn a rule for a row, because the connector's merchant name is not in the bank's line. |
+| `importedAt` | date-time | When the import CREATED the row. Empty = typed by hand (also when a typed row was later linked). |
+| `needsReview` | yes/no, default no | The inbox. May be empty on a row loaded from an older export: read as no. |
+
+**`Account`**: `bankAccountId` (text, unique) — the connector's id of the
+bank account it mirrors.
+
+**`BankRule`** — unique on `merchantKey` + `direction`; another spelling of
+the same merchant is another row.
+
+| Column | Type | What it is |
+|---|---|---|
+| `merchantKey` | text | The key form of the name ("corner market"). |
+| `direction` | text | `OUT` (money leaves the account) or `IN`. |
+| `kind` | text, default `CATEGORY` | `CATEGORY` (payee + Plan item), `INCOME` (no category, memo "Income"), `ASK` (always the inbox). |
+| `merchantName` | text | The name as first seen, for the rules list. |
+| `payeeId` | text | The payee; emptied if the payee is deleted. |
+| `categoryItemId` | text | The Plan item; emptied if it is deleted (the rule then sends to the inbox). |
+| `createdAt` | date-time | When it was learned. |
+
+**`BankSync`** — one row per connection; what the Bank page lists. No key
+or token is ever stored here.
+
+| Column | Type | What it is |
+|---|---|---|
+| `connectionId` | text, unique | The connector's id of the connection (not a secret). |
+| `bankName` | text | |
+| `importFromDay` | number YYYYMMDD | Nothing posted before this day is imported. |
+| `cursor` | text | The connector's place; lives here so it goes back with the rows. |
+| `accounts` | text (JSON) | The connection's bank accounts: id, name, last four digits, kind, and `skip` for "don't import". Written by the job. |
+| `lastCheckedAt` | date-time | |
+| `lastTransactionAt` | date-time | The last check that brought something new. |
+| `lastError` | text | The connector's error code (never its message). |
+| `needsReconnect` | yes/no | The bank wants a new login. |
+| `removedAt` | date-time | Set when the user removes the connection. |
+| `createdAt` | date-time | |
+
+**`PushDevice`** — one row per install of the phone app.
+
+| Column | Type | What it is |
+|---|---|---|
+| `address` | text, unique | The push service's address for this install. |
+| `platform` | text, default `android` | |
+| `name` | text | A label for the device. |
+| `settings` | text (JSON) | Which alerts this device wants (point 18), and the low-balance limit. Shape to be fixed with the phone piece; a JSON column so that piece needs no further migration. |
+| `updatedAt` | date-time | The last time the phone confirmed the address. |
+
+None of these is an Optimize input, so no signature changes and no re-plan
+(pinned by a test).
+
+Two things the migration itself taught, now rules in `migrations.ts`: a
+column added to an existing table must be nullable even with a default
+(an export made by the older build has no such column, and loading it
+into a "must not be empty" column failed), and a unique column is added
+plain with its index as a separate step.
 
 ## Order of work
 
@@ -859,6 +1004,12 @@ usual rule.
    and then the connector's keys, which it hands to the job (point 17) —
    so the job is deployed as a generic program from here on, with no
    secrets file.
+   **Part 1 of four built 2026-12-15 as 0.18.0: schema 5 and the matching
+   module** (see "Built: the matching module" and "Data model"). No
+   screen, nothing imports yet, and it is NOT deployed: the migration goes
+   out together with the new APK in part 4. Still to come: 2. the Bank
+   page (and the keys in Settings), 3. the inbox above the ledger, the
+   Bank / Pending badges and rule learning, 4. deploy + APK.
 4. **The cloud job for real**, writing rows, no push yet. First week in
    **suggest-only** mode: everything lands in the inbox with what a rule
    would have done, so wrong matches cost nothing.
