@@ -31,9 +31,13 @@
  *   5. TRANSFER    both sides of a move between two connected accounts become
  *                  the app's transfer pair, not a purchase plus a deposit.
  *   6. RULE        a learned rule for this merchant AND direction: a Plan item
- *                  (and payee), Income, or "always ask".
+ *                  (and payee), Income, or "always ask". Looked up by the
+ *                  SPECIFIC key first ("corner market fuel") — see "One
+ *                  merchant, several envelopes" below.
  *   7. SUGGESTION  close to a rule but not equal: NEVER assigned silently —
- *                  the inbox, with "Same as Corner Market?".
+ *                  the inbox, with "Same as Corner Market?". Also where a
+ *                  line that says more than its merchant's name goes when
+ *                  only the merchant has a rule.
  *   8. INBOX       nothing known: the inbox, uncategorised.
  *
  * FACTS FROM THE SPIKE THAT SHAPE THIS FILE (all in the plan, Dec 2026):
@@ -55,11 +59,40 @@
  *     and modified transactions BEFORE its removed ones: by then the row
  *     carries the posted id and the removal finds nothing to delete.
  *
+ * ONE MERCHANT, SEVERAL ENVELOPES (Dec 16 2026, plan section of that name).
+ * A chain's shop and its pumps reach the bank under one merchant name; only
+ * the bank's line tells them apart ("… MARKET FUEL2409"). A transaction
+ * therefore has a GENERAL key (the merchant: "corner market") and, when the
+ * line says more, a SPECIFIC one ("corner market fuel"); a BankRule may be
+ * stored under either — it is just another `merchantKey`. The lookup:
+ *
+ *   1. the specific key (or the general one when there is no specific);
+ *   2. if that has no rule and the transaction HAS a specific key, the
+ *      merchant's own rule is NOT applied: the row goes to the inbox with
+ *      that rule as the suggestion ("Same as Corner Market?"). Only an
+ *      "always ask" rule of the merchant still applies — it asks anyway.
+ *
+ * The row's `bankMerchant` is the specific name ("Corner Market Fuel"), so
+ * everything that works from a row — `rowMerchantKey`, rule learning with
+ * `bankRuleValues`, the inbox's `closestBankRule` — works with the specific
+ * key without knowing about any of this: a rule learned from the row is
+ * stored under the specific key, whether the user picked another Plan item
+ * ("Corner Market Fuel → Gas") or said "same" (another row with the
+ * merchant rule's target, the way step 7 saves another spelling).
+ *
  * NOT VERIFIED (written against invented data): the wording of real bank
  * lines (bank-merchant-key.ts), a transfer whose two sides arrive in
  * different answers, a bank fee, a returned item, a refund.
  */
-import { merchantIdentity, merchantKeySimilarity, normalizeMerchantKey, MERCHANT_SUGGESTION_THRESHOLD, type MerchantIdentity } from "./bank-merchant-key";
+import {
+  merchantIdentity,
+  merchantKeySimilarity,
+  normalizeMerchantKey,
+  ruleLookupKey,
+  shownMerchantName,
+  MERCHANT_SUGGESTION_THRESHOLD,
+  type MerchantIdentity,
+} from "./bank-merchant-key";
 
 // ── Constants ───────────────────────────────────────────────────────────────
 
@@ -217,7 +250,7 @@ export interface BankDecision {
    *   typed       linked | relinked (a row the bank had dropped)
    *   transfer    paired
    *   rule        category | income | ask | refund
-   *   suggestion  close-name
+   *   suggestion  close-name | general-rule (the line says more than the merchant's name, and only the merchant has a rule)
    *   inbox       no-rule | no-merchant | rule-without-item
    */
   detail: string;
@@ -418,14 +451,20 @@ interface Assignment {
  *     it goes back into the envelope the purchases come out of (the OUT
  *     rule's Plan item) — never to Income. That is why rules carry the
  *     direction. An IN rule for the merchant, when the user made one, wins.
+ *
+ * `refunds: false` switches that last fallback off. It is for a PERSON: money
+ * coming from someone the user also sends money to is not a refund of a
+ * purchase (they may be paying their half of dinner back), so money in and
+ * money out never share a rule there — the first payment FROM a person asks
+ * once, like the first payment TO them (plan → "Person-to-person payments").
  */
-function assignmentFor(rules: readonly BankRuleRow[], key: string | null, direction: BankDirection | null): Assignment {
+function assignmentFor(rules: readonly BankRuleRow[], key: string | null, direction: BankDirection | null, options: { refunds?: boolean } = {}): Assignment {
   const none: Assignment = { outcome: "none", rule: null, refund: false, payeeId: null, categoryItemId: null };
   if (!key || !direction) return none;
 
   let rule = findBankRule(rules, key, direction);
   let refund = false;
-  if (!rule && direction === "IN") {
+  if (!rule && direction === "IN" && options.refunds !== false) {
     const purchases = findBankRule(rules, key, "OUT");
     // Only a rule that names an envelope (or says "always ask") says anything
     // about a refund.
@@ -551,7 +590,8 @@ function newRow(t: BankTransaction, accountId: string, ctx: BankMatchContext, as
     cleared: !t.pending, // a pending import is the one row with cleared = false
     bankTransactionId: t.id,
     bankDescription: t.description || null,
-    bankMerchant: t.identity?.name ?? null,
+    // The specific name when the bank's line gave one ("Corner Market Fuel").
+    bankMerchant: shownMerchantName(t.identity),
     importedAt: ctx.now,
     needsReview: assigned.needsReview,
   };
@@ -589,7 +629,8 @@ function decide(t: BankTransaction, step: BankStep, detail: string, extra: Parti
     suggestion: null,
     amountChange: null,
     announce: "none",
-    merchant: t.identity?.name ?? null,
+    // The specific name, so the notification can tell the pumps from the shop.
+    merchant: shownMerchantName(t.identity),
     direction: t.direction,
     amountCents: t.amountCents,
     pending: t.pending,
@@ -638,6 +679,16 @@ function isUntouchedImport(row: LedgerRow, rules: readonly BankRuleRow[]): boole
   if (a.outcome === "category") return memoIsBankLine && categoryItemId === a.categoryItemId && payeeId === a.payeeId;
   if (a.outcome === "income") return (row.memo ?? "").trim() === INCOME_MEMO && !categoryItemId && payeeId === a.payeeId;
   if (a.outcome === "ask" || a.outcome === "broken") return memoIsBankLine && !categoryItemId && payeeId === a.payeeId;
+
+  // A row with a specific name ("Megamart Fuel") that the MERCHANT's "always
+  // ask" rule sent to the inbox with its payee (step 6): still exactly as the
+  // import wrote it. The row does not store the merchant's own key, so the
+  // rule is recognised by its key opening the row's.
+  const key = rowMerchantKey(row);
+  const direction = rowDirection(row);
+  if (key && direction && memoIsBankLine && !categoryItemId) {
+    return rules.some((r) => r.kind === "ASK" && r.direction === direction && key.startsWith(r.merchantKey + " ") && (r.payeeId ?? null) === payeeId);
+  }
   return false;
 }
 
@@ -686,13 +737,16 @@ function refreshRow(t: BankTransaction, row: LedgerRow, ctx: BankMatchContext, p
     patch.bankDescription = t.description;
     if (row.importedAt != null && (row.memo ?? null) === (row.bankDescription ?? null)) patch.memo = memoOf(t);
   }
-  if (t.identity && (row.bankMerchant ?? null) !== t.identity.name) patch.bankMerchant = t.identity.name;
+  const shownName = shownMerchantName(t.identity);
+  if (shownName && (row.bankMerchant ?? null) !== shownName) patch.bankMerchant = shownName;
 
   // A row still waiting, exactly as imported: a rule that exists now takes it.
   let ruleId: string | null = null;
   if (isWaitingUntouched(row)) {
-    const key = t.identity?.key ?? rowMerchantKey(row);
-    const a = assignmentFor(ctx.rules, key, t.direction ?? rowDirection(row));
+    // Its own key only (the specific one when the line gives one): a rule of
+    // the merchant is never applied to a line that says more — see step 6.
+    const key = ruleLookupKey(t.identity) ?? rowMerchantKey(row);
+    const a = assignmentFor(ctx.rules, key, t.direction ?? rowDirection(row), { refunds: !t.identity?.personToPerson });
     if (a.outcome === "category" || a.outcome === "income") {
       patch.payeeId = a.payeeId;
       patch.categoryItemId = a.categoryItemId;
@@ -826,7 +880,7 @@ export function matchBankTransaction(raw: ConnectorTransaction, ctx: BankMatchCo
   const typed = findTypedRow(t, account.id, ctx.transactions);
   if (typed) {
     const update: BankRowPatch = { bankTransactionId: t.id, bankDescription: t.description || null };
-    if (t.identity) update.bankMerchant = t.identity.name;
+    if (t.identity) update.bankMerchant = shownMerchantName(t.identity);
     if ((typed.cleared !== false) !== !t.pending) update.cleared = !t.pending;
     // A row the bank had dropped and now reports again (step 1 flagged it):
     // the flag goes, unless the row still has nothing assigned.
@@ -866,10 +920,36 @@ export function matchBankTransaction(raw: ConnectorTransaction, ctx: BankMatchCo
     }
   }
 
-  // 6. A rule, by merchant key AND direction.
-  const key = t.identity?.key ?? null;
-  const a = assignmentFor(ctx.rules, key, t.direction);
+  // 6. A rule, by merchant key AND direction. The key is the SPECIFIC one
+  //    when the bank's line says more than the merchant's name ("corner
+  //    market fuel"), else the merchant's ("corner market").
+  const key = ruleLookupKey(t.identity);
+  const generalKey = t.identity?.key ?? null;
+  // Money from a PERSON is never a "refund" of what was sent to them.
+  const refunds = { refunds: !t.identity?.personToPerson };
+  let a = assignmentFor(ctx.rules, key, t.direction, refunds);
   const common = { pointerUnknown, announce: "new" as const };
+
+  // The line says more than the merchant's name and has no rule of its own.
+  // The merchant's rule is NOT applied silently — the pumps would land in the
+  // envelope of the shop. What the merchant's rule says decides what happens:
+  //   a Plan item / Income → the inbox, with that rule as the suggestion
+  //                          ("Same as Corner Market?");
+  //   "always ask"         → it asks, as that rule says (with its payee);
+  //   its Plan item is gone → the inbox with its payee, as for the merchant.
+  if (a.outcome === "none" && key && generalKey && key !== generalKey) {
+    const general = assignmentFor(ctx.rules, generalKey, t.direction, refunds);
+    if (general.outcome === "category" || general.outcome === "income") {
+      return decide(t, "suggestion", "general-rule", {
+        ...common,
+        create: newRow(t, account.id, ctx, { payeeId: null, categoryItemId: null, memo: memoOf(t), needsReview: true }),
+        // The same score the inbox computes from the stored row (closestBankRule).
+        suggestion: { ruleId: general.rule!.id, merchantName: general.rule!.merchantName, score: merchantKeySimilarity(key, generalKey) },
+      });
+    }
+    if (general.outcome === "ask" || general.outcome === "broken") a = general;
+  }
+
   switch (a.outcome) {
     case "category":
       return decide(t, "rule", a.refund ? "refund" : "category", {

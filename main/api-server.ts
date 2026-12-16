@@ -28,6 +28,16 @@ import {
   resolveConflict,
   writeBlockReason,
 } from "./sync";
+import {
+  BankError,
+  forgetBankJob,
+  getBankStatus,
+  reconnectBank,
+  removeBank,
+  saveConnectorKeys,
+  setUpBankJob,
+  startBankConnection,
+} from "./bank";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -328,6 +338,80 @@ app.post(
     }
   },
 );
+
+// ── Bank import: the connection to the cloud job (main/bank.ts) ──────────────
+// Registered BEFORE /api/:resource like the others, so "bank" is never taken
+// for a model. The keys travel only in POST bodies, are never logged (these
+// routes print no body) and never come back out: every answer is the status
+// (address + yes / no facts) or the address of a login page.
+function bankFailed(req: Request, res: Response, error: any) {
+  const status = error instanceof BankError ? error.status : 500;
+  if (status >= 500 && status !== 501 && status !== 502) console.error(`API Error ${req.method} ${req.url}:`, error);
+  res.status(status).json({
+    error: error.message,
+    ...(error instanceof BankError && error.code ? { code: error.code, details: error.detail } : {}),
+  });
+}
+
+app.get("/api/bank", (req: Request, res: Response) => {
+  try {
+    res.json(getBankStatus());
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+// Settings → Bank: the job's address and key, the connector's keys, forget.
+app.post("/api/bank/setup", async (req: Request, res: Response) => {
+  try {
+    res.json(await setUpBankJob({ url: req.body?.url, key: req.body?.key }));
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+app.post("/api/bank/connector-keys", async (req: Request, res: Response) => {
+  try {
+    res.json(await saveConnectorKeys({ clientId: req.body?.clientId, secret: req.body?.secret }));
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+app.post("/api/bank/forget", (req: Request, res: Response) => {
+  try {
+    res.json(forgetBankJob());
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+// The Bank page: add a bank, log in again, remove. The connection id is not
+// a secret (it is in the database), but it goes in the body like everything
+// else here.
+app.post("/api/bank/connections/start", async (req: Request, res: Response) => {
+  try {
+    res.json(await startBankConnection());
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+app.post("/api/bank/connections/reconnect", async (req: Request, res: Response) => {
+  try {
+    res.json(await reconnectBank(typeof req.body?.connectionId === "string" ? req.body.connectionId : ""));
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+app.post("/api/bank/connections/remove", async (req: Request, res: Response) => {
+  try {
+    res.json(await removeBank(typeof req.body?.connectionId === "string" ? req.body.connectionId : ""));
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
 
 // Writes are local even while synced (local-first since Oct 29 2026), so
 // they are refused only when the cloud database is newer than this app

@@ -17,6 +17,9 @@ import {
   merchantKeySimilarity,
   normalizeMerchantKey,
   personToPersonParty,
+  ruleLookupKey,
+  shownMerchantName,
+  specificMerchantName,
 } from "./bank-merchant-key";
 
 describe("normalizeMerchantKey — the key form of a name", () => {
@@ -235,5 +238,130 @@ describe("merchantKeySimilarity — \"close to a rule, not equal\"", () => {
   it("is 0 when either side is empty", () => {
     expect(merchantKeySimilarity("", "corner market")).toBe(0);
     expect(merchantKeySimilarity("corner market", "")).toBe(0);
+  });
+});
+
+// ── One merchant, several envelopes (Dec 16 2026) ───────────────────────────
+//
+// A chain's shop and its pumps reach the bank under ONE merchant name. Only
+// the bank's line tells them apart, by a word glued to the store number.
+// Made-up lines in that shape.
+
+const SHOP_LINE = "PURCHASE AUTHORIZED ON 12/14 CORNER MARKET #2409 ANYTOWN CA S586274123456789 CARD 1234";
+const FUEL_LINE = "PURCHASE AUTHORIZED ON 12/14 CORNER MARKET FUEL2409 ANYTOWN CA S586281765432100 CARD 1234";
+
+describe("cleanBankDescription — a word glued to a store number is kept", () => {
+  it("\"FUEL2409\" gives the word, and the number ends the name like any store number", () => {
+    expect(cleanBankDescription(FUEL_LINE)).toBe("Corner Market Fuel");
+    expect(cleanBankDescription(SHOP_LINE)).toBe("Corner Market");
+  });
+
+  it("is the same on another day, with another reference and another store", () => {
+    expect(cleanBankDescription("PURCHASE AUTHORIZED ON 12/20 CORNER MARKET FUEL0731 SPRINGFIELD IL S586299000000001 CARD 9876")).toBe("Corner Market Fuel");
+  });
+
+  it.each([
+    // [the bank's line, the name] — what must NOT be taken for a word
+    ["CORNER MARKET S586274123456 ANYTOWN CA", "Corner Market"], // one letter and a long number: a reference
+    ["CORNER MARKET REF123456 ANYTOWN CA", "Corner Market"], // a label glued to its number
+    ["CORNER MARKET CARD1234", "Corner Market"],
+    ["CORNER MARKET PP0ABC12XYZ", "Corner Market"], // letters and digits mixed
+    ["CORNER MARKET ABC5862741234567", "Corner Market"], // too long for a store number
+    ["STUDIO54 ANYTOWN CA", "Studio54"], // one or two digits: part of a name, kept whole as before
+  ])("%s → %s", (line, name) => {
+    expect(cleanBankDescription(line)).toBe(name);
+  });
+});
+
+describe("the specific name — what the bank's line says beyond the merchant's name", () => {
+  it("the shop has only the merchant's key; the pumps get a specific one on top of it", () => {
+    const shop = merchantIdentity({ merchantName: "Corner Market", description: SHOP_LINE });
+    const fuel = merchantIdentity({ merchantName: "Corner Market", description: FUEL_LINE });
+    // Both are the same merchant …
+    expect(shop).toEqual({ name: "Corner Market", key: "corner market", personToPerson: false, source: "merchant-name" });
+    expect(fuel).toMatchObject({ name: "Corner Market", key: "corner market", source: "merchant-name" });
+    // … and only the fuel line says more.
+    expect(shop!.specific).toBeUndefined();
+    expect(fuel!.specific).toEqual({ name: "Corner Market Fuel", key: "corner market fuel" });
+    // What is shown, and what a rule is looked up by first.
+    expect(shownMerchantName(shop)).toBe("Corner Market");
+    expect(shownMerchantName(fuel)).toBe("Corner Market Fuel");
+    expect(ruleLookupKey(shop)).toBe("corner market");
+    expect(ruleLookupKey(fuel)).toBe("corner market fuel");
+  });
+
+  it("without the connector's merchant name the two lines still get different keys", () => {
+    const shop = merchantIdentity({ merchantName: null, description: SHOP_LINE, counterparties: [] });
+    const fuel = merchantIdentity({ merchantName: null, description: FUEL_LINE, counterparties: [] });
+    expect(shop).toMatchObject({ name: "Corner Market", key: "corner market", source: "description" });
+    expect(fuel).toMatchObject({ name: "Corner Market Fuel", key: "corner market fuel", source: "description" });
+    // The line IS the name here, so there is no second key beside it.
+    expect(fuel!.specific).toBeUndefined();
+    expect(ruleLookupKey(fuel)).toBe("corner market fuel");
+    // Close enough for the inbox to ask "Same as Corner Market?".
+    expect(merchantKeySimilarity(fuel!.key, shop!.key)).toBeGreaterThanOrEqual(MERCHANT_SUGGESTION_THRESHOLD);
+  });
+
+  it("is the same key on another day, at another store of the chain", () => {
+    const other = merchantIdentity({ merchantName: "Corner Market", description: "PURCHASE AUTHORIZED ON 12/20 CORNER MARKET FUEL0731 SPRINGFIELD IL S586299000000001 CARD 9876" });
+    expect(other!.specific).toEqual({ name: "Corner Market Fuel", key: "corner market fuel" });
+  });
+
+  it("is built on the MERCHANT's spelling, however the bank abbreviates the chain", () => {
+    expect(specificMerchantName("Corner Market", "PURCHASE AUTHORIZED ON 12/14 CRNR MKT FUEL2409 ANYTOWN CA")).toEqual({ name: "Corner Market Fuel", key: "corner market fuel" });
+    expect(specificMerchantName("Corner Market", "CORNERMARKET FUEL2409 ANYTOWN CA")).toEqual({ name: "Corner Market Fuel", key: "corner market fuel" });
+    // A card processor's tag in front of the name is not "more".
+    expect(specificMerchantName("Coffee Cart", "SQ *COFFEE CART ANYTOWN CA")).toBeNull();
+    expect(specificMerchantName("Corner Market", "TST* CORNER MARKET FUEL2409")).toEqual({ name: "Corner Market Fuel", key: "corner market fuel" });
+  });
+
+  it("a party the connector calls a merchant gets one the same way", () => {
+    expect(merchantIdentity({ merchantName: null, description: FUEL_LINE, counterparties: [{ name: "Corner Market", type: "merchant" }] })).toMatchObject({
+      key: "corner market",
+      source: "counterparty",
+      specific: { key: "corner market fuel" },
+    });
+  });
+
+  it("there is none when the merchant's name cannot be found in the line", () => {
+    // The line is written too differently to say what is "more": the
+    // merchant's own key is all there is, exactly as before.
+    expect(specificMerchantName("Corner Market", "POS 1234 CM HOLDINGS FUEL2409 ANYTOWN")).toBeNull();
+    expect(specificMerchantName("Corner Market", "")).toBeNull();
+    expect(specificMerchantName("Corner Market", null)).toBeNull();
+  });
+
+  it("words that say nothing about the purchase never make one", () => {
+    expect(specificMerchantName("Streambox", "RECURRING PAYMENT AUTHORIZED ON 12/03 STREAMBOX.COM 800-555-0100 CA")).toBeNull();
+    expect(specificMerchantName("City Power & Light", "CITY POWER & LIGHT BILL PAY 251201")).toBeNull();
+    expect(specificMerchantName("Acme Payroll", "ACME PAYROLL INC DIRECT DEP 121226 XXXXX1234 RIVERA ALEX")).toBeNull();
+    expect(specificMerchantName("Corner Market", "CORNER MARKET STORE 12 ANYTOWN CA")).toBeNull();
+  });
+
+  it("takes at most three extra words", () => {
+    expect(specificMerchantName("Corner Market", "CORNER MARKET GARDEN AND PATIO FURNITURE OUTLET #12")!.name).toBe("Corner Market Garden Patio Furniture");
+  });
+});
+
+describe("a person-to-person payment keeps its one key, whatever else the line says", () => {
+  const PAYDASH = [{ name: "Paydash", type: "payment_app" }];
+  const viaPaydash = (description: string) => ({ merchantName: "Paydash", description, counterparties: PAYDASH });
+
+  it("the same person on other days, with other reference codes: the same key, and no specific one", () => {
+    const first = merchantIdentity(viaPaydash("PAYDASH TO RIVERA ALEX ON 12/01 REF # PP0ABC12XYZ"));
+    const second = merchantIdentity(viaPaydash("PAYDASH TO RIVERA ALEX ON 12/20 REF # PP0QRS56TUV"));
+    const third = merchantIdentity(viaPaydash("PAYDASH TO RIVERA ALEX ON 01/03 REF # ABC123456"));
+    expect(first).toEqual({ name: "Rivera Alex", key: "rivera alex", personToPerson: true, source: "recipient" });
+    expect(second).toEqual(first);
+    expect(third).toEqual(first);
+    expect(first!.specific).toBeUndefined();
+    expect(ruleLookupKey(first)).toBe("rivera alex");
+  });
+
+  it("without the connector's label it is keyed on \"app to person\" — still one key per person", () => {
+    const first = merchantIdentity({ description: "PAYDASH TO RIVERA ALEX ON 12/01 REF # PP0ABC12XYZ" });
+    const second = merchantIdentity({ description: "PAYDASH TO RIVERA ALEX ON 12/20 REF # PP0QRS56TUV" });
+    expect(first!.key).toBe("paydash to rivera alex");
+    expect(second).toEqual(first);
   });
 });

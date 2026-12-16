@@ -53,6 +53,11 @@ _archived
 /prisma/sync.json
 /prisma/replica.db*
 
+# Bank import (plans/bank-import.md): the cloud job's address and its key
+# (encrypted in the app, plain text outside Electron), beside the database
+# like sync.json. Never in git.
+/prisma/bank-job.json
+
 # Phone app (plans/phone-app.md). keystore/ holds the key every APK is signed
 # with, and its password — it lives ONLY on the dev PC (plus the user's private
 # backup) and must never reach this public repo. dist/ is Vite's output and

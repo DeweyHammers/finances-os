@@ -25,6 +25,11 @@ process.env.FINANCES_OS_TEST_DB_URL = `file:${demoDb.replace(/\\/g, "/")}`;
 // "Installed app", not "Development" (main/meta.ts → getAppMode). Nothing
 // else reads the mode.
 process.env.FINANCES_OS_MODE ??= "electron";
+// The Bank page's "cloud job" is the made-up stand-in here
+// (main/bank-job-standin.ts): Add a bank gives an invented bank with invented
+// accounts, and nothing leaves this PC. Only this demo server and the tests
+// switch it on — the installed app never does.
+process.env.FINANCES_OS_BANK_STANDIN ??= "1";
 
 // `--port N` (or DEMO_API_PORT) runs the demo API on another port, e.g. while
 // the installed app still owns 5858. Point the renderer at it with

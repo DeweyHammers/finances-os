@@ -20,9 +20,11 @@ import { useRouter } from "next/navigation";
 import { SIDER_BREAKPOINT } from "../../lib/constants";
 import { loadBackups, loadMeta } from "../../lib/meta-api";
 
-export type SettingsTab = "general" | "budget" | "data" | "sync";
+// "bank" (Dec 2026): the keys of the bank import. The Bank page's "Open
+// Settings" button opens it (plans/bank-import.md → "The Bank page").
+export type SettingsTab = "general" | "budget" | "data" | "sync" | "bank";
 
-export const SETTINGS_TABS: readonly SettingsTab[] = ["general", "budget", "data", "sync"];
+export const SETTINGS_TABS: readonly SettingsTab[] = ["general", "budget", "data", "sync", "bank"];
 
 /** The tab for a `?tab=` value; anything unknown opens General. */
 export function resolveSettingsTab(value: string | null | undefined): SettingsTab {

@@ -16,6 +16,10 @@
  *  sync     — run mode, then SyncSection.tsx: Local only / Synced, the
  *             cloud URL + token and Connect, Sync now, Forget this device,
  *             Export / Import (plans/phone-app-and-sync.md Phase B)
+ *  bank     — BankSection.tsx: the keys of the bank import, typed once (the
+ *             cloud job's address and key, the bank connector's keys). The
+ *             banks themselves are on the Bank page, which opens this tab
+ *             (plans/bank-import.md → "The Bank page")
  *
  * The open tab is a prop: dialog state in the popup, the `?tab=` query on
  * the page (read by app/Settings/page.tsx). Below the `md` breakpoint the
@@ -47,6 +51,7 @@ import TuneIcon from "@mui/icons-material/Tune";
 import SavingsIcon from "@mui/icons-material/Savings";
 import StorageIcon from "@mui/icons-material/Storage";
 import SyncIcon from "@mui/icons-material/Sync";
+import AssuredWorkloadIcon from "@mui/icons-material/AssuredWorkload";
 import { useOne, useUpdate } from "@refinedev/core";
 import { useRouter } from "next/navigation";
 import { fromCents, toCents } from "../../lib/cents";
@@ -67,6 +72,7 @@ import { SandboxButton } from "../sandbox/SandboxButton";
 import { takeSettingsToast, type SettingsTab } from "./SettingsDialogContext";
 import { Row, Section } from "./SettingsRows";
 import { SyncSection } from "./SyncSection";
+import { BankSection } from "./BankSection";
 
 // ── Tabs ────────────────────────────────────────────────────────────────────
 
@@ -75,6 +81,7 @@ const TABS: { id: SettingsTab; label: string; blurb: string; icon: React.ReactNo
   { id: "budget", label: "Budget", blurb: "The numbers the plan is built around.", icon: <SavingsIcon /> },
   { id: "data", label: "Data", blurb: "Where your data lives, backups and the sandbox.", icon: <StorageIcon /> },
   { id: "sync", label: "Phone & sync", blurb: "Keep this PC and your other devices in step through a cloud database you own.", icon: <SyncIcon /> },
+  { id: "bank", label: "Bank", blurb: "The keys of the bank import: your cloud job and your bank connector. Typed once.", icon: <AssuredWorkloadIcon /> },
 ];
 
 // ── Layout helpers ──────────────────────────────────────────────────────────
@@ -437,7 +444,23 @@ export const SettingsPage = ({ tab: active, onTabChange: selectTab, onClose }: S
   // elements across tabs (same component types at the same positions), and
   // a button that changes variant - "Back up now" (contained) becoming "Open
   // Income" (outlined) - animates between the two for a moment.
-  const sections: Record<SettingsTab, React.ReactNode> = { general, budget, data, sync };
+  // The keys of the bank import (BankSection.tsx). The banks themselves are
+  // on the Bank page, which sends the user here the one time it is needed.
+  const bank = (
+    <Section key="bank" title="Bank" blurb={activeTab.blurb}>
+      <BankSection
+        docsUrl={meta?.docsUrl}
+        toast={toast}
+        onOpenBankPage={() => {
+          // Leaving for another page: the popup closes behind the navigation.
+          onClose?.();
+          router.push("/Bank");
+        }}
+      />
+    </Section>
+  );
+
+  const sections: Record<SettingsTab, React.ReactNode> = { general, budget, data, sync, bank };
 
   const toastEl = (
     <Snackbar

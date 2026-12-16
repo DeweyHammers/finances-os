@@ -43,6 +43,7 @@ import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
 import PersonIcon from "@mui/icons-material/Person";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
 import SavingsIcon from "@mui/icons-material/Savings";
+import AssuredWorkloadIcon from "@mui/icons-material/AssuredWorkload";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ExpandLessIcon from "@mui/icons-material/ExpandLess";
 import AddIcon from "@mui/icons-material/Add";
@@ -367,6 +368,9 @@ const SiderContent = ({ onAddAccount, onEditAccount }: SiderContentProps) => {
         icon={<CalendarMonthIcon />}
       />
       <NavLeaf href="/Income" label="Income" icon={<SavingsIcon />} />
+      {/* The bank connections and the rules the import learned (Dec 2026;
+          its own page under Income by user decision, plans/bank-import.md). */}
+      <NavLeaf href="/Bank" label="Bank" icon={<AssuredWorkloadIcon />} />
 
       {/* Flex spacer pushes the sync status to the very bottom of the sider
           (user request, Oct 29 2026: the status card is the last thing in the

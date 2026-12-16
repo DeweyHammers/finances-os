@@ -565,6 +565,70 @@ style: each bank in its own card.** So:
   and Log in again do, desktop only, the phone's read-only lines) stands;
   read "Settings" there as "the Bank page" except for the keys.
 
+**Built 2026-12-16 (0.19.0, step 3 part 2) — the page, the keys in
+Settings, and the app's side of Add / Remove / Log in again. Nothing real
+is connected by it yet: the cloud job's doors are part 4.**
+
+- **The page** as described: `/Bank` in the sider under Income, the shared
+  page panel, "Add a bank" at the right of the title; one card per bank
+  (name, WORKING / LOG IN AGAIN, "Last checked … · last new transaction …",
+  Remove behind a confirm that names the accounts that stop being fed);
+  under it the accounts as tiles; under the banks the rules (merchant, money
+  in / out, Plan item / Income / Always ask, edit and delete).
+- **A tile's dialog** has the plan's three answers: one of the user's
+  accounts, a new account (named after the bank account, starts empty), or
+  "don't import". An account that another bank account already feeds is
+  shown and cannot be picked. A bank that was just added shows its tiles in
+  amber, "Choose where it goes", until each has an answer.
+- **Rules are not typed here.** They are learned from a transaction (part
+  3), so the list has edit and delete and no "add". Editing changes what a
+  rule does — another Plan item, Income (money coming in only), Always ask —
+  never the merchant.
+- **Settings got a fifth tab, "Bank"**, with the two things typed once:
+  1 · the cloud job's address and key, saved only after the job at that
+  address answered as the job and accepted the key (a typo leaves nothing
+  behind); 2 · the connector's two keys.
+- **Where the keys end up.** The job's key is kept like the cloud database's
+  token: encrypted with the system's key store in a file beside the
+  database (`bank-job.json`), never in the database, never sent back to the
+  page. **The connector's keys are not kept on the PC at all** — they are
+  handed to the job, as point 17 says ("the app does not need to keep them
+  afterwards"), and the PC only remembers the day it was done. A job that
+  already holds them (a reinstall, a second PC) does not ask again.
+- **Add a bank does not get a bank back.** The app asks the job for the
+  login page, opens it in the system browser, and then watches the list:
+  the job writes the connection into the database and it arrives like any
+  other device's change. The page says "Waiting for your bank…" meanwhile
+  and can be closed; the bank simply appears.
+- **One client module, one stand-in.** Everything the desktop asks the job
+  goes through five calls in `main/bank-job.ts`, built on one function that
+  sends a request to one of the job's doors. Part 4 writes that function for
+  the real job (and the job's side of the five doors); no screen or test
+  changes. Until then a made-up stand-in answers — invented banks, no
+  network — only in the demo app and the tests; the installed app would say
+  plainly that this version cannot reach a job yet.
+- **Decided while building, to confirm:**
+  - Removing a bank also empties which accounts it fed (so a later reconnect
+    starts clean). What was imported and the rules stay, as decided.
+  - "Don't import" is remembered on the connection (the `skip` flag in its
+    account list), written by the desktop. **For part 4: when the job
+    rewrites that list it must keep the flags.**
+  - "Forget this job" in Settings removes the address and key from the PC
+    only. Connected banks keep importing and stay on the page, greyed for
+    Remove and Log in again until the set-up is back.
+  - A bank the job no longer knows is taken off the list by the desktop
+    when the user removes it.
+  - Adding, removing and re-logging a bank wait while a sandbox is open (the
+    job writes to the real database; the app shows a copy). Account choices
+    and rules can still be changed there — they are rows, and follow the
+    sandbox.
+  - The form has no example address in the job's field: a made-up one could
+    be somebody's real host, and the next thing typed beside it is a key.
+- **Not built here:** the proposed rules from the 90 days of history (the
+  one-time list at set-up needs the job), the count of used connections, the
+  phone's read-only lines, and the guide the page links to (the tour's bank
+  step is written at the end — the link has nothing to land on yet).
+
 **The inbox** (same conversation): imported transactions that no rule
 covers are a short "Needs a category" block ABOVE the account's
 transaction table, not rows inside it — the table is paged, searchable
@@ -787,6 +851,105 @@ numbers, the city at the end). A person-to-person payment is keyed on the
 **recipient**, so money sent to one person never lands in another person's
 item, and a first payment to someone new asks once.
 
+### One merchant, several envelopes (user, 2026-12-16 — to build at the start of part 2)
+
+Raised by the user before part 2, from the spike's notifications: the same
+chain sells groceries and fuel, the connector gives both the SAME merchant
+name, and the bank's lines differ only by a word ("… MARKET #2409" against
+"… MARKET FUEL2409"). A rule on the merchant alone would send fuel to
+wherever the small daily purchase goes.
+
+**Checked against the module as built (made-up lines of those shapes):**
+both lines get the same key today, with and without the connector's name —
+the clean-up throws "FUEL2409" away whole, as a store number. So the
+concern is real and part 1's key is too coarse here.
+
+**What changes:**
+
+- The clean-up keeps a word that is glued to a number ("FUEL2409" → "fuel"),
+  so the bank's line can tell the two apart.
+- A transaction has TWO keys: the general one (the merchant, as now) and a
+  specific one from the bank's line when that says more ("corner market
+  fuel"). A rule can be stored under either.
+- Lookup: the specific key first. If it has no rule and it differs from
+  the general key, a rule on the general key is NOT applied silently — the
+  transaction goes to the inbox as a suggestion ("Same as Corner Market?"),
+  exactly like the plan's "close to a rule" step. "Yes" keeps one rule for
+  both; another Plan item saves a rule under the specific key ("Corner
+  Market Fuel → Gas"), and from then on each goes its own way.
+- The notification names the specific one too ("Corner Market Fuel"), so
+  the user can tell them apart on the phone.
+- The plain "always ask" rule stays for a shop where even the line does not
+  say what was bought.
+
+**Built 2026-12-16 (0.19.0, step 3 part 2), in `bank-merchant-key.ts` and
+`bank-matching.ts`.** As described above. What the description left open,
+and how it was settled:
+
+- **When does the line "say more"?** The merchant's name has to be FOUND in
+  the cleaned line (word for word; a word may be abbreviated, "MKT" for
+  "market", or written together), and only the words right AFTER it count —
+  words in front are the card processor's tags. Words that say nothing about
+  the purchase are skipped (web endings, "inc", "store", "bill pay",
+  "payment" …), at most three are taken, and the specific name is built on
+  the MERCHANT's spelling ("Corner Market Fuel" however the bank abbreviates
+  the chain). When the name cannot be found in the line there is no specific
+  key and everything is as before.
+- **The glued word is kept narrowly:** at least three letters, then three to
+  six digits ("FUEL2409" → "fuel"). One letter and a long number, letters and
+  digits mixed, a label glued to its number ("REF123456", "CARD1234") are
+  still references; a word with one or two digits ("STUDIO54") is still a
+  name, kept whole.
+- **Without the connector's merchant name** the cleaned line IS the name, so
+  the pumps get "corner market fuel" and the shop "corner market": two keys,
+  and it is the existing "close to a rule" step that asks.
+- **The row stores the specific name** (`bankMerchant` = "Corner Market
+  Fuel"), and the notification's name is the same. So everything that works
+  from a row — the inbox's suggestion, learning a rule — uses the specific
+  key without any new code.
+- **"Yes, same as Corner Market" is stored as a second rule row** under the
+  specific key with the merchant rule's target — the way step 7 already
+  saves another spelling. For the user it is one envelope for both, asked
+  once; in the rules list it is two lines ("Corner Market → Groceries",
+  "Corner Market Fuel → Groceries"), which is also where the pumps can later
+  be sent somewhere else. Without a stored answer the next fuel purchase
+  would be asked about again.
+- **An "always ask" rule on the merchant still applies to a line that says
+  more** (it asks anyway, and carries the payee). A merchant rule whose Plan
+  item was deleted behaves as for the merchant. Only a rule that would
+  ASSIGN (a Plan item, Income) is held back and offered as the suggestion.
+- **A refund from the pumps** goes to the pumps' envelope when they have
+  their own rule; with only the shop's rule it asks.
+
+Not verified, as for the rest of the clean-up: no real line was looked at.
+The shapes are the two the user described. A line whose extra word is not
+about the purchase (a town with no state behind it) costs one question,
+answered once.
+
+**Found on the way, and corrected — money FROM a person:** the paragraph
+below said that money from someone never shares a rule with money sent to
+them. Part 1's code did not do that: its refund rule ("money IN from a
+merchant that only has a rule for money OUT goes back into that envelope")
+also applied to people, so money FROM Alex landed in the envelope the
+payments TO Alex come out of. The refund rule is now switched off for
+person-to-person payments: the first payment FROM a person asks once, and a
+rule for it is its own row. A merchant's refund is unchanged.
+
+**Person-to-person payments (the same conversation):** a payment-app line
+of the shape "<APP> TO <LAST FIRST> ON <date> REF # <code>" was run through
+the module with made-up names: two payments to the same person on
+different days get the same key (the date and the reference are dropped),
+keyed on the person when the connector labels the app and on "app to
+person" when it does not — stable either way, so one rule sends every
+payment to that person to their Plan item (decided point 6). Money FROM
+someone is keyed on the sender and is a different direction, so it never
+shares a rule with money sent TO them.
+
+**Moves between the user's own accounts (same conversation):** they are
+imported as one transfer in both ledgers (decided point 10) and change
+nothing in the Plan: the total is the same, and which envelope the money
+belongs to is still the user's move in the Plan, as today.
+
 ### How a rule is learned
 
 - Assigning a Plan item to an imported row that has no rule **creates the
@@ -1007,9 +1170,13 @@ usual rule.
    **Part 1 of four built 2026-12-15 as 0.18.0: schema 5 and the matching
    module** (see "Built: the matching module" and "Data model"). No
    screen, nothing imports yet, and it is NOT deployed: the migration goes
-   out together with the new APK in part 4. Still to come: 2. the Bank
-   page (and the keys in Settings), 3. the inbox above the ledger, the
-   Bank / Pending badges and rule learning, 4. deploy + APK.
+   out together with the new APK in part 4.
+   **Part 2 built 2026-12-16 as 0.19.0: the rule-key fix ("One merchant,
+   several envelopes") and the Bank page with the keys in Settings** (see
+   "The Bank page" → Built). Tested with a made-up stand-in for the job;
+   not deployed, for the same reason as part 1. Still to come: 3. the inbox
+   above the ledger, the Bank / Pending badges and rule learning,
+   4. the job's doors and the real transport, deploy + APK.
 4. **The cloud job for real**, writing rows, no push yet. First week in
    **suggest-only** mode: everything lands in the inbox with what a rule
    would have done, so wrong matches cost nothing.

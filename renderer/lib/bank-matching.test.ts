@@ -1214,3 +1214,211 @@ describe("rowsToLoadFor — the rows an answer needs", () => {
     expect(rowsToLoadFor({})).toEqual({ bankTransactionIds: [], fromDay: null, toDay: null });
   });
 });
+
+// ── One merchant, several envelopes (Dec 16 2026) ───────────────────────────
+//
+// Corner Market sells groceries and fuel. The connector calls both "Corner
+// Market"; only the bank's line tells them apart ("… MARKET #2409" against
+// "… MARKET FUEL2409"). A rule for the shop must never send the pumps to
+// Groceries by itself.
+
+describe("one merchant, several envelopes — the shop and the pumps of one chain", () => {
+  const SHOP_LINE = "PURCHASE AUTHORIZED ON 12/14 CORNER MARKET #2409 ANYTOWN CA S586274123456789 CARD 1234";
+  const FUEL_LINE = "PURCHASE AUTHORIZED ON 12/14 CORNER MARKET FUEL2409 ANYTOWN CA S586281765432100 CARD 1234";
+  const shop = (id: string, overrides: Partial<ConnectorTransaction> = {}) => txn(id, { amount: 23.4, original_description: SHOP_LINE, ...overrides });
+  const fuel = (id: string, overrides: Partial<ConnectorTransaction> = {}) => txn(id, { amount: 41.07, original_description: FUEL_LINE, ...overrides });
+  /** The same two, as a connector that names no merchant would report them. */
+  const unnamed = { merchant_name: null, counterparties: [], name: "CORNER MARKET" };
+
+  /** What the user saves when they pick ANOTHER Plan item for the pumps. */
+  const FUEL_RULE: BankRuleRow = { id: "r-fuel", merchantKey: "corner market fuel", direction: "OUT", kind: "CATEGORY", merchantName: "Corner Market Fuel", payeeId: "p-market", categoryItemId: "c-gas" };
+
+  it("the shop is assigned by the merchant's rule, as before", () => {
+    const d = matchBankTransaction(shop("s1"), context());
+    expect(d).toMatchObject({ step: "rule", detail: "category", ruleId: "r-market", merchant: "Corner Market" });
+    expect(d.create).toMatchObject({ categoryItemId: "c-groceries", bankMerchant: "Corner Market", needsReview: false });
+  });
+
+  it("the pumps are NOT given the merchant's rule silently: the inbox, with that rule as the suggestion", () => {
+    const d = matchBankTransaction(fuel("f1"), context());
+    expect(d).toMatchObject({ step: "suggestion", detail: "general-rule", ruleId: null, announce: "new" });
+    expect(d.suggestion).toMatchObject({ ruleId: "r-market", merchantName: "Corner Market" });
+    // Nothing of the shop's rule is written on the row …
+    expect(d.create).toMatchObject({ payeeId: null, categoryItemId: null, needsReview: true, memo: FUEL_LINE });
+    // … and the row and the notification name the pumps, not just the chain.
+    expect(d.create!.bankMerchant).toBe("Corner Market Fuel");
+    expect(d.merchant).toBe("Corner Market Fuel");
+  });
+
+  it("the same without the connector's merchant name: the line alone keeps them apart", () => {
+    const s = matchBankTransaction(shop("s1", unnamed), context());
+    expect(s).toMatchObject({ step: "rule", ruleId: "r-market", merchant: "Corner Market" });
+    const f = matchBankTransaction(fuel("f1", unnamed), context());
+    // Here it is the "close to a rule" step that asks (the keys differ by a word).
+    expect(f).toMatchObject({ step: "suggestion", detail: "close-name", ruleId: null, merchant: "Corner Market Fuel" });
+    expect(f.suggestion).toMatchObject({ ruleId: "r-market" });
+    expect(f.create).toMatchObject({ categoryItemId: null, needsReview: true, bankMerchant: "Corner Market Fuel" });
+  });
+
+  it("the inbox finds the same suggestion from the stored row alone", () => {
+    const d = matchBankTransaction(fuel("f1"), context());
+    const stored = row("x1", { ...d.create! });
+    expect(rowMerchantKey(stored)).toBe("corner market fuel");
+    expect(findBankRule(RULES, rowMerchantKey(stored), rowDirection(stored))).toBeNull();
+    expect(closestBankRule(RULES, rowMerchantKey(stored), rowDirection(stored))).toMatchObject({ rule: { id: "r-market" } });
+  });
+
+  it("another Plan item for the pumps is saved under the SPECIFIC key, and from then on each goes its own way", () => {
+    const first = matchBankTransaction(fuel("f1"), context());
+    // Learned from the row, like every rule: its name is the specific one.
+    const learned = bankRuleValues({ merchantName: first.create!.bankMerchant!, direction: "OUT", kind: "CATEGORY", payeeId: "p-market", categoryItemId: "c-gas" });
+    expect(learned).toEqual({ merchantKey: "corner market fuel", direction: "OUT", kind: "CATEGORY", merchantName: "Corner Market Fuel", payeeId: "p-market", categoryItemId: "c-gas" });
+
+    // Both rules live side by side: same merchant, two keys.
+    const rules = [...RULES, { id: "r-fuel", ...learned }];
+    expect(findBankRule(rules, "corner market", "OUT")).toMatchObject({ id: "r-market", categoryItemId: "c-groceries" });
+    expect(findBankRule(rules, "corner market fuel", "OUT")).toMatchObject({ id: "r-fuel", categoryItemId: "c-gas" });
+
+    const nextFuel = matchBankTransaction(fuel("f2", { date: "2026-12-20" }), context([], { rules }));
+    expect(nextFuel).toMatchObject({ step: "rule", detail: "category", ruleId: "r-fuel", suggestion: null });
+    expect(nextFuel.create).toMatchObject({ categoryItemId: "c-gas", needsReview: false, bankMerchant: "Corner Market Fuel" });
+    const nextShop = matchBankTransaction(shop("s2", { date: "2026-12-20" }), context([], { rules }));
+    expect(nextShop).toMatchObject({ step: "rule", detail: "category", ruleId: "r-market" });
+    expect(nextShop.create).toMatchObject({ categoryItemId: "c-groceries", bankMerchant: "Corner Market" });
+
+    // And the same two rules serve a connector that names no merchant.
+    expect(matchBankTransaction(fuel("f3", unnamed), context([], { rules }))).toMatchObject({ step: "rule", ruleId: "r-fuel" });
+    expect(matchBankTransaction(shop("s3", unnamed), context([], { rules }))).toMatchObject({ step: "rule", ruleId: "r-market" });
+  });
+
+  it("\"same as Corner Market\" saves the pumps' name with the shop's target: one envelope for both, asked once", () => {
+    const first = matchBankTransaction(fuel("f1"), context());
+    const general = RULES.find((r) => r.id === first.suggestion!.ruleId)!;
+    const same = bankRuleValues({ merchantName: first.create!.bankMerchant!, direction: "OUT", kind: "CATEGORY", payeeId: general.payeeId, categoryItemId: general.categoryItemId });
+    expect(same).toMatchObject({ merchantKey: "corner market fuel", categoryItemId: "c-groceries" });
+    const next = matchBankTransaction(fuel("f2"), context([], { rules: [...RULES, { id: "r-same", ...same }] }));
+    expect(next).toMatchObject({ step: "rule", detail: "category", ruleId: "r-same", suggestion: null });
+    expect(next.create).toMatchObject({ categoryItemId: "c-groceries", needsReview: false });
+  });
+
+  it("a rule learned for the pumps FIRST never takes the shop along", () => {
+    // No rule for the merchant itself yet: only the pumps were ever assigned.
+    const rules = [...RULES.filter((r) => r.id !== "r-market"), FUEL_RULE];
+    expect(matchBankTransaction(fuel("f1"), context([], { rules }))).toMatchObject({ step: "rule", ruleId: "r-fuel" });
+    const s = matchBankTransaction(shop("s1"), context([], { rules }));
+    expect(s).toMatchObject({ step: "suggestion", detail: "close-name", ruleId: null });
+    expect(s.suggestion).toMatchObject({ ruleId: "r-fuel" });
+    expect(s.create).toMatchObject({ categoryItemId: null, needsReview: true });
+  });
+
+  it("an \"always ask\" rule on the merchant still asks for a line that says more, with its payee", () => {
+    const megaFuel = txn("g1", { amount: 38, name: "MEGAMART", merchant_name: "Megamart", original_description: "MEGAMART FUEL0077 ANYTOWN CA", counterparties: [] });
+    const d = matchBankTransaction(megaFuel, context());
+    expect(d).toMatchObject({ step: "rule", detail: "ask", ruleId: "r-mega", merchant: "Megamart Fuel", suggestion: null });
+    expect(d.create).toMatchObject({ payeeId: "p-mega", categoryItemId: null, needsReview: true, bankMerchant: "Megamart Fuel" });
+    // A fuel hold the bank releases is deleted like any untouched import.
+    const held = row("x1", { ...d.create!, cleared: false });
+    expect(matchRemovedTransaction({ transaction_id: "g1" }, context([held]))).toMatchObject({ step: "gone", detail: "deleted", remove: true });
+  });
+
+  it("a refund from the pumps goes back to the pumps' envelope; with only the shop's rule it asks", () => {
+    const refund = fuel("f9", { amount: -41.07 });
+    expect(matchBankTransaction(refund, context([], { rules: [...RULES, FUEL_RULE] })).create).toMatchObject({ categoryItemId: "c-gas", inflowCents: 4107 });
+    const asked = matchBankTransaction(refund, context());
+    expect(asked).toMatchObject({ step: "suggestion", detail: "general-rule" });
+    expect(asked.create).toMatchObject({ categoryItemId: null, needsReview: true });
+  });
+
+  it("a fuel purchase waiting in the inbox is taken by ITS rule once there is one — never by the shop's", () => {
+    const waiting = row("x1", {
+      outflowCents: 4107,
+      memo: FUEL_LINE,
+      cleared: false,
+      bankTransactionId: "f1",
+      bankDescription: FUEL_LINE,
+      bankMerchant: "Corner Market Fuel",
+      importedAt: NOW,
+      needsReview: true,
+    });
+    // Reported again while only the shop has a rule: nothing is assigned.
+    const still = matchBankTransaction(fuel("f1", { pending: true }), context([waiting]));
+    expect(still).toMatchObject({ step: "known", detail: "unchanged", update: null, ruleId: null });
+    // Posted after the user made the pumps their own rule: assigned.
+    const posted = matchBankTransaction(fuel("f1-posted", { pending_transaction_id: "f1" }), context([waiting], { rules: [...RULES, FUEL_RULE] }));
+    expect(posted).toMatchObject({ step: "posted", ruleId: "r-fuel" });
+    expect(posted.update).toMatchObject({ categoryItemId: "c-gas", payeeId: "p-market", needsReview: false, bankTransactionId: "f1-posted" });
+  });
+
+  it("the thing bought every day still matches its own rule, with the pumps' rule beside it", () => {
+    const rules = [...RULES, FUEL_RULE];
+    for (const [id, day] of [["j1", "2026-12-13"], ["j2", "2026-12-14"], ["j3", "2026-12-15"]]) {
+      const d = matchBankTransaction(juice(id, { date: day, pending: true }), context([], { rules }));
+      expect(d).toMatchObject({ step: "rule", detail: "category", ruleId: "r-juice", merchant: "Juice Bar" });
+      expect(d.create).toMatchObject({ categoryItemId: "c-fun", outflowCents: 450 });
+    }
+  });
+
+  it("one answer with both: one batch, the shop assigned, the pumps waiting under their own name", () => {
+    const plan = planBankSync({ added: [shop("s1", { pending: true }), fuel("f1", { pending: true })] }, context());
+    expect(plan.decisions.map((d) => [d.step, d.merchant])).toEqual([
+      ["rule", "Corner Market"],
+      ["suggestion", "Corner Market Fuel"],
+    ]);
+    const rows = applyPlan([], plan, "n");
+    expect(rows.map((r) => [r.bankMerchant, r.categoryItemId, r.needsReview])).toEqual([
+      ["Corner Market", "c-groceries", false],
+      ["Corner Market Fuel", null, true],
+    ]);
+  });
+});
+
+describe("person-to-person payments are untouched by the specific key", () => {
+  const paydash = (id: string, line: string, amount: number, day: string) =>
+    txn(id, {
+      amount,
+      date: day,
+      name: line.split(" ON ")[0],
+      merchant_name: "Paydash",
+      original_description: line,
+      counterparties: [{ name: "Paydash", type: "payment_app" }],
+      personal_finance_category: { primary: amount > 0 ? "TRANSFER_OUT" : "TRANSFER_IN", detailed: "TRANSFER_ACCOUNT_TRANSFER" },
+    });
+
+  it("payments to one person on different days, with different reference codes, all find that person's rule", () => {
+    for (const [id, line, day] of [
+      ["z1", "PAYDASH TO RIVERA ALEX ON 12/01 REF # PP0ABC12XYZ", "2026-12-01"],
+      ["z2", "PAYDASH TO RIVERA ALEX ON 12/14 REF # PP0QRS56TUV", "2026-12-14"],
+      ["z3", "PAYDASH TO RIVERA ALEX ON 12/20 REF # ABC123456", "2026-12-20"],
+    ]) {
+      const d = matchBankTransaction(paydash(id, line, 60, day), context());
+      expect(d).toMatchObject({ step: "rule", detail: "category", ruleId: "r-alex", merchant: "Rivera Alex" });
+      expect(d.create).toMatchObject({ categoryItemId: "c-alex", bankMerchant: "Rivera Alex" });
+    }
+  });
+
+  it("money FROM that person never shares the rule for money sent TO them", () => {
+    // Alex has a rule for money sent TO them (r-alex, money out). Money coming
+    // FROM Alex is not a refund of a purchase: it asks once, like any first
+    // payment, instead of landing in the envelope the payments come out of.
+    const received = matchBankTransaction(paydash("z4", "PAYDASH FROM RIVERA ALEX ON 12/15 REF # PP0JKL78MNO", -25, "2026-12-15"), context());
+    expect(received).toMatchObject({ step: "inbox", detail: "no-rule", ruleId: null, merchant: "Rivera Alex", direction: "IN" });
+    expect(received.create).toMatchObject({ categoryItemId: null, payeeId: null, needsReview: true, inflowCents: 2500 });
+    expect(findBankRule(RULES, "rivera alex", "IN")).toBeNull();
+
+    // The rule the user then makes for money IN from Alex is its own row.
+    const inRule: BankRuleRow = { id: "r-alex-in", merchantKey: "rivera alex", direction: "IN", kind: "CATEGORY", merchantName: "Rivera Alex", payeeId: "p-alex", categoryItemId: "c-shared" };
+    const rules = [...RULES, inRule];
+    const next = matchBankTransaction(paydash("z5", "PAYDASH FROM RIVERA ALEX ON 12/22 REF # PP0XYZ11ABC", -25, "2026-12-22"), context([], { rules }));
+    expect(next).toMatchObject({ step: "rule", detail: "category", ruleId: "r-alex-in" });
+    expect(next.create).toMatchObject({ categoryItemId: "c-shared", inflowCents: 2500 });
+    // … and money sent TO Alex still goes where it always went.
+    const sent = matchBankTransaction(paydash("z6", "PAYDASH TO RIVERA ALEX ON 12/23 REF # PP0LMN22DEF", 60, "2026-12-23"), context([], { rules }));
+    expect(sent).toMatchObject({ step: "rule", ruleId: "r-alex" });
+    expect(sent.create).toMatchObject({ categoryItemId: "c-alex" });
+  });
+
+  it("a MERCHANT's refund is still assigned by itself (the fallback is switched off for people only)", () => {
+    const refund = matchBankTransaction(txn("r1", { amount: -12.5 }), context());
+    expect(refund).toMatchObject({ step: "rule", detail: "refund", ruleId: "r-market" });
+  });
+});

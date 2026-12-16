@@ -45,6 +45,7 @@ export const FORBIDDEN_PATHS = [
   [/firebase-adminsdk[^/]*\.json$|(^|\/)firebase-service-account\.json$/, "a Firebase service-account key"],
   [/(^|\/)worker-secrets\.json$|(^|\/)\.dev\.vars$/, "the cloud job's secrets"],
   [/(^|\/)sync\.json$/, "the app's sync settings hold the cloud database's token"],
+  [/(^|\/)bank-job\.json$/, "the app's bank settings hold the cloud job's key"],
   [/(^|\/)\.private-words\.txt$/, "the list of words that must stay out of the repo"],
   [/\.(jks|keystore|p12|pfx|pem|key)$|(^|\/)keystore\.properties$/, "a signing key or its password"],
   [/(^|\/)\.env\.(?!example$)[^/]+$/, "a local environment file"],

@@ -38,6 +38,7 @@ describe("secret-scan: paths that never belong in a commit", () => {
     "cloud/spike/worker-secrets.json",
     "cloud/spike/.dev.vars",
     "prisma/sync.json",
+    "prisma/bank-job.json",
     ".private-words.txt",
     "phone/keystore/release.jks",
     "phone/keystore/keystore.properties",

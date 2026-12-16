@@ -23,6 +23,20 @@
  *   4. the bank's own description with the noise removed: dates, card digits,
  *      reference and store numbers, the city at the end.
  *
+ * ONE MERCHANT, SEVERAL ENVELOPES (Dec 16 2026). A chain that sells groceries
+ * and fuel reaches the bank under ONE merchant name; only the bank's line
+ * tells the two apart, by a word:
+ *
+ *   PURCHASE AUTHORIZED ON 12/14 CORNER MARKET #2409 ANYTOWN CA …      (the shop)
+ *   PURCHASE AUTHORIZED ON 12/14 CORNER MARKET FUEL2409 ANYTOWN CA …   (the pumps)
+ *
+ * So a transaction has up to TWO names: the GENERAL one (the merchant, steps
+ * 1–4 above: `name` / `key`) and, when the bank's line says more than the
+ * merchant's name, a SPECIFIC one (`specific`: "Corner Market Fuel" /
+ * "corner market fuel"). A rule may be stored under either key. The matching
+ * (bank-matching.ts) looks the specific key up first and never applies a rule
+ * of the general key to a line that says more — it asks instead.
+ *
  * This file is pure (no React, no Refine, no Node APIs): the desktop, the
  * phone and the cloud job all import it, so a row's key is computed the same
  * way wherever it is looked at.
@@ -57,6 +71,25 @@ export interface MerchantIdentity {
   personToPerson: boolean;
   /** Which of the four sources the name came from (for logs and tests). */
   source: "recipient" | "merchant-name" | "counterparty" | "description";
+  /**
+   * Present only when the bank's line says MORE than the merchant's name: the
+   * merchant's name with the line's extra words ("Corner Market Fuel") and its
+   * key ("corner market fuel"). This is then the name shown for the
+   * transaction and the first key a rule is looked up by. Absent for a
+   * person-to-person payment (keyed on the person, whatever the line says)
+   * and when the name itself came from the line (there is nothing to compare).
+   */
+  specific?: { name: string; key: string };
+}
+
+/** The name to show for a transaction: the specific one when the bank's line gave one. Stored on the row as `bankMerchant`. */
+export function shownMerchantName(identity: MerchantIdentity | null | undefined): string | null {
+  return identity ? (identity.specific?.name ?? identity.name) : null;
+}
+
+/** The FIRST key a rule for a transaction is looked up by: the specific one when there is one, else the merchant's. */
+export function ruleLookupKey(identity: MerchantIdentity | null | undefined): string | null {
+  return identity ? (identity.specific?.key ?? identity.key) : null;
 }
 
 /**
@@ -135,6 +168,31 @@ function isNumberNoise(token: string): boolean {
   return digitCount(token) >= 3;
 }
 
+/**
+ * Labels a bank glues to a reference number ("REF123456", "CARD1234"). A
+ * token that starts with one of these is a reference, not a word of the name.
+ */
+const GLUED_LABELS = new Set(
+  "ref card id conf auth trace trn txn seq term pos atm store str loc acct tel ck chk check inv invoice order ord web tid mid".split(" "),
+);
+
+/**
+ * A WORD glued to a store number: "FUEL2409" → "FUEL". Null for anything else.
+ *
+ * The bank writes the pumps of a chain as "… MARKET FUEL2409" and its shop as
+ * "… MARKET #2409": the word is the only thing that tells the two apart, so
+ * it must survive the clean-up (it used to be thrown away whole, as a store
+ * number). Deliberately narrow: at least three letters, then three to six
+ * digits and nothing else. One letter and a long number ("S586274123456") is a
+ * reference; letters and digits mixed ("PP0ABC12XYZ") are one too; a word with
+ * one or two digits ("STUDIO54") is a name and is kept whole, as before.
+ */
+function gluedWord(token: string): string | null {
+  const match = /^([A-Za-z]{3,})\d{3,6}$/.exec(token);
+  if (!match || GLUED_LABELS.has(match[1].toLowerCase())) return null;
+  return match[1];
+}
+
 /** "CORNER MARKET" → "Corner Market". Only applied to a line with no lower-case letters. */
 function titleCase(words: string[]): string {
   return words.map((w) => (/[a-z]/.test(w) ? w : w.charAt(0) + w.slice(1).toLowerCase())).join(" ");
@@ -146,6 +204,7 @@ function titleCase(words: string[]): string {
  *   "PURCHASE AUTHORIZED ON 12/01 CORNER MARKET #12 ANYTOWN CA S586274123456 CARD 1234" → "Corner Market"
  *   "ACME PAYROLL DIRECT DEP 121226 XXXXX1234 RIVERA ALEX"                              → "Acme Payroll"
  *   "CHECKCARD 1203 DINER ANYTOWN CA 24000000000000000000000"                           → "Diner"
+ *   "PURCHASE AUTHORIZED ON 12/14 CORNER MARKET FUEL2409 ANYTOWN CA S58… CARD 1234"     → "Corner Market Fuel"
  *
  * Returns "" when nothing is left (a line made of numbers only).
  */
@@ -188,6 +247,14 @@ export function cleanBankDescription(raw: string): string {
   let sawNameWord = false;
   for (const token of text.split(" ")) {
     if (!token) continue;
+    // A word glued to a store number ("FUEL2409"): the word belongs to the
+    // name, and the number ends it like any other store number.
+    const glued = gluedWord(token);
+    if (glued) {
+      kept.push(glued);
+      sawNameWord = true;
+      break;
+    }
     if (isNumberNoise(token)) {
       if (sawNameWord) break; // the name is over
       if (/^\d{1,4}$/.test(token)) kept.push(token); // a leading number that may be part of the name
@@ -286,6 +353,100 @@ export function personToPersonParty(source: MerchantSource): { name: string } | 
   return name && /[a-z]/i.test(name) ? { name } : "unnamed";
 }
 
+// ── What the bank's line says beyond the merchant's name ────────────────────
+
+/**
+ * Words that follow a merchant's name in a bank line and say nothing about
+ * WHAT was bought: web endings, company forms, payment wording. "Streambox"
+ * and "STREAMBOX.COM", "City Power" and "CITY POWER BILL PAY" are one
+ * merchant with one envelope, so these never make a specific name.
+ */
+const LINE_FILLER = new Set(
+  (
+    "com www net org inc llc ltd co corp company the and of store stores shop online web internet " +
+    "pos purchase payment payments pmt pymt pay bill billpay autopay auto recurring debit credit card ach epay " +
+    "usa us"
+  ).split(" "),
+);
+
+/** How many extra words a specific name takes from the line at most (what follows is rarely about the purchase). */
+const SPECIFIC_MAX_WORDS = 3;
+
+/**
+ * The SPECIFIC name of a transaction: the merchant's name plus the words the
+ * bank's line puts right after it — or null when the line says nothing more.
+ *
+ *   merchant "Corner Market", line "… CORNER MARKET FUEL2409 ANYTOWN CA …" → "Corner Market Fuel"
+ *   merchant "Corner Market", line "… CORNER MARKET #2409 ANYTOWN CA …"    → null
+ *
+ * How the line is read:
+ *   - the merchant's name has to be FOUND in the cleaned line, word for word
+ *     (a word may be abbreviated — "MKT" for "market" — or written together,
+ *     "CORNERMARKET"). When it cannot be found the line is written too
+ *     differently to say what is "more", and there is no specific name: the
+ *     merchant's own key is all there is, as before;
+ *   - only the words AFTER the name count. Words in front of it are the card
+ *     processor's tags ("SQ", "TST");
+ *   - filler words (LINE_FILLER) are skipped, and at most SPECIFIC_MAX_WORDS
+ *     are taken;
+ *   - the name is built on the MERCHANT's spelling, not the line's, so the key
+ *     is "corner market fuel" however the bank abbreviates the chain.
+ *
+ * Not verified on real lines (see the file header). A miss costs one
+ * question: a line whose extra word is not about the purchase (a town with no
+ * state behind it) is asked about once — "Same as Corner Market?" — and a
+ * yes saves it for good.
+ */
+export function specificMerchantName(merchantName: string, description: string | null | undefined): { name: string; key: string } | null {
+  const general = normalizeMerchantKey(merchantName);
+  const cleaned = cleanBankDescription(description ?? "");
+  if (!general || !cleaned) return null;
+
+  // The cleaned line as display words, each with its key form. One display
+  // word can give several key words ("STREAMBOX.COM" → "streambox", "com").
+  const display = cleaned.split(" ").filter(Boolean);
+  const lineWords: { word: string; from: number }[] = [];
+  display.forEach((token, index) => {
+    for (const word of normalizeMerchantKey(token).split(" ")) if (word) lineWords.push({ word, from: index });
+  });
+  const generalWords = general.split(" ");
+  const generalCompact = generalWords.join("");
+
+  // Where the merchant's name ends in the line: the first place it is found.
+  let endsAt = -1;
+  for (let start = 0; start < lineWords.length && endsAt < 0; start++) {
+    // Word for word (abbreviations allowed) …
+    const window = lineWords.slice(start, start + generalWords.length);
+    if (
+      window.length === generalWords.length &&
+      window.every((w, i) => w.word === generalWords[i] || abbreviates(w.word, generalWords[i]) || abbreviates(generalWords[i], w.word))
+    ) {
+      endsAt = start + generalWords.length;
+      break;
+    }
+    // … or the same letters, split differently ("CORNERMARKET", "7ELEVEN").
+    let joined = "";
+    for (let end = start; end < lineWords.length && joined.length < generalCompact.length; end++) {
+      joined += lineWords[end].word;
+      if (joined === generalCompact) endsAt = end + 1;
+    }
+  }
+  if (endsAt < 0) return null;
+
+  // The words after it that say something, in the line's own spelling.
+  const extra: string[] = [];
+  for (const { word } of lineWords.slice(endsAt)) {
+    if (extra.length >= SPECIFIC_MAX_WORDS) break;
+    if (LINE_FILLER.has(word) || !/[a-z]/.test(word)) continue;
+    extra.push(word.charAt(0).toUpperCase() + word.slice(1));
+  }
+  if (extra.length === 0) return null;
+
+  const name = `${merchantName.replace(/\s+/g, " ").trim()} ${extra.join(" ")}`;
+  const key = normalizeMerchantKey(name);
+  return key && key !== general ? { name, key } : null;
+}
+
 // ── The identity ────────────────────────────────────────────────────────────
 
 /**
@@ -306,8 +467,16 @@ export function merchantIdentity(source: MerchantSource): MerchantIdentity | nul
   if (person === "unnamed") return null;
   if (person) return build(person.name, "recipient", true);
 
+  // The merchant's name is known (steps 2 and 3): see whether the bank's line
+  // says more than that name, which gives the transaction its specific name.
+  const withSpecific = (identity: MerchantIdentity | null): MerchantIdentity | null => {
+    if (!identity) return null;
+    const specific = specificMerchantName(identity.name, source.description);
+    return specific ? { ...identity, specific } : identity;
+  };
+
   // 2. The connector's cleaned merchant name.
-  if (source.merchantName?.trim()) return build(source.merchantName, "merchant-name");
+  if (source.merchantName?.trim()) return withSpecific(build(source.merchantName, "merchant-name"));
 
   // 3. A party the connector calls a merchant or a marketplace. Parties of
   //    other kinds (a financial institution, a payment app) are not used: the
@@ -315,9 +484,10 @@ export function merchantIdentity(source: MerchantSource): MerchantIdentity | nul
   const party = (source.counterparties ?? []).find(
     (c) => ["merchant", "marketplace"].includes((c.type ?? "").toLowerCase()) && (c.name ?? "").trim(),
   );
-  if (party?.name) return build(party.name, "counterparty");
+  if (party?.name) return withSpecific(build(party.name, "counterparty"));
 
-  // 4. The bank's own line, cleaned.
+  // 4. The bank's own line, cleaned. The line IS the name here, extra words
+  //    included ("Corner Market Fuel"), so there is nothing to compare it with.
   return build(cleanBankDescription(source.description ?? ""), "description");
 }
 
