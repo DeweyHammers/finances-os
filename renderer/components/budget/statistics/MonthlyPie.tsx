@@ -7,14 +7,23 @@
  * donut (no charting lib) where each arc is one budget item or payee, and pairs
  * it with a scrollable legend that mirrors hover state. The center label
  * swaps to the hovered slice's name + amount for a scannable at-a-glance read.
+ *
+ * Side by side (md and wider) the donut stays where it is and ONLY the legend
+ * scrolls: the page gives this component a bounded height (StatisticsPage →
+ * the monthly view) and the grid's one row is held to it, so a long list of
+ * items scrolls inside its own column instead of pushing the page down.
+ * Hovering a slice whose row is scrolled out of sight brings that row into
+ * view. Nothing here is clickable — hovering is the whole interaction (a tap
+ * on a touch screen arrives as a hover too).
  */
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Box, Typography } from "@mui/material";
 import { formatMoney } from "../../../lib/cents";
 import {
   MonthlySpend,
   itemColor,
+  scrollTopToReveal,
 } from "./stats-utils";
 
 interface Props {
@@ -100,6 +109,25 @@ export const MonthlyPie = ({
   // two views stay in visual sync.
   const [hoverItemId, setHoverItemId] = useState<string | null>(null);
 
+  // The legend's scrolling box and its rows, so a slice can bring its row
+  // into view. The list is `position: relative`, which makes each row's
+  // offsetTop a distance from the list's own top.
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const rowRefs = useRef(new Map<string, HTMLDivElement>());
+  const revealRow = useCallback((itemId: string) => {
+    const list = listRef.current;
+    const row = rowRefs.current.get(itemId);
+    if (!list || !row) return;
+    const top = scrollTopToReveal({
+      scrollTop: list.scrollTop,
+      viewHeight: list.clientHeight,
+      rowTop: row.offsetTop,
+      rowHeight: row.offsetHeight,
+    });
+    // Only the LIST is moved (never scrollIntoView, which may scroll the page too).
+    if (top !== list.scrollTop) list.scrollTo({ top, behavior: "smooth" });
+  }, []);
+
   // Walk the item list once, accumulating a running angular cursor. Each item's
   // slice is (item.cents / total) * 360 wide, laid out in the order the parent
   // computed (already sorted descending by amount in stats-utils).
@@ -162,6 +190,11 @@ export const MonthlyPie = ({
         // minimum width, and the legend used to inherit the donut's 320px
         // inside a ~270px phone card — clipping every amount on the right.
         gridTemplateColumns: { xs: "minmax(0, 1fr)", md: `${SIZE}px minmax(0, 1fr)` },
+        // Side by side, the one row is exactly as tall as this box — never as
+        // tall as the legend's content. That is what lets the legend scroll
+        // inside its column while the donut stays centred beside it. (Stacked
+        // on a phone the row is as tall as its content and the page scrolls.)
+        gridTemplateRows: { md: "minmax(0, 1fr)" },
         gap: 4,
         alignItems: { xs: "stretch", md: "center" },
         flex: 1,
@@ -204,16 +237,16 @@ export const MonthlyPie = ({
                 opacity={hoverItemId && !isHover ? 0.4 : 1}
                 stroke="#0f172a"
                 strokeWidth={2}
-                onMouseEnter={() => setHoverItemId(item.itemId)}
+                onMouseEnter={() => {
+                  setHoverItemId(item.itemId);
+                  // The slice's row may be scrolled out of the legend: show it.
+                  revealRow(item.itemId);
+                }}
                 onMouseLeave={() => setHoverItemId(null)}
-                // Tap toggles the highlight on touch screens (no hover there).
-                // On a mouse the hover handlers above already own it.
-                onClick={() =>
-                  setHoverItemId((prev) =>
-                    prev === item.itemId ? null : item.itemId,
-                  )
-                }
-                style={{ cursor: "pointer", transition: "opacity 120ms" }}
+                // No click and no pointer cursor: a slice does nothing when
+                // clicked, so it must not look as if it did (user report,
+                // Dec 2026 — the old click un-highlighted the hovered slice).
+                style={{ cursor: "default", transition: "opacity 120ms" }}
               />
             );
           })}
@@ -294,7 +327,11 @@ export const MonthlyPie = ({
         </Typography>
 
         <Box
+          ref={listRef}
+          data-testid="monthly-pie-legend"
           sx={{
+            // relative: the rows measure their offsetTop from this box (revealRow).
+            position: "relative",
             display: "flex",
             flexDirection: "column",
             gap: 0.5,
@@ -313,12 +350,12 @@ export const MonthlyPie = ({
             return (
               <Box
                 key={it.itemId}
+                ref={(node: HTMLDivElement | null) => {
+                  if (node) rowRefs.current.set(it.itemId, node);
+                  else rowRefs.current.delete(it.itemId);
+                }}
                 onMouseEnter={() => setHoverItemId(it.itemId)}
                 onMouseLeave={() => setHoverItemId(null)}
-                // Tap toggles the highlight on touch screens (see the slices).
-                onClick={() =>
-                  setHoverItemId((prev) => (prev === it.itemId ? null : it.itemId))
-                }
                 sx={{
                   display: "grid",
                   gridTemplateColumns: "auto 1fr auto auto",
@@ -329,7 +366,11 @@ export const MonthlyPie = ({
                   px: { xs: 1, md: 1.5 },
                   py: 0.75,
                   borderRadius: 1,
-                  cursor: "pointer",
+                  // Rows only highlight; they are not buttons either.
+                  cursor: "default",
+                  // A row must keep its height when the list is shorter than
+                  // its content — it scrolls instead of being squeezed.
+                  flexShrink: 0,
                   bgcolor: isHover
                     ? "rgba(129, 140, 248, 0.12)"
                     : "rgba(255,255,255,0.02)",

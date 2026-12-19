@@ -337,3 +337,27 @@ export const itemColor = (
   }
   return ITEM_PALETTE[idx % ITEM_PALETTE.length];
 };
+
+// Where a scrolling list has to stand so that one of its rows is fully in
+// view. Returns the list's new scrollTop — the current one when the row is
+// already visible, so nothing moves for a row the user can see. A row above
+// the visible part comes to the top edge, one below it to the bottom edge
+// (the shortest move), each with a little breathing room.
+//
+// Used by the Month-to-Month legend: hovering a slice of the donut brings its
+// row into view when the list is scrolled away from it.
+export const scrollTopToReveal = (list: {
+  scrollTop: number;
+  viewHeight: number;
+  rowTop: number;
+  rowHeight: number;
+  margin?: number;
+}): number => {
+  const margin = list.margin ?? 4;
+  const viewTop = list.scrollTop;
+  const viewBottom = list.scrollTop + list.viewHeight;
+  const rowBottom = list.rowTop + list.rowHeight;
+  if (list.rowTop < viewTop) return Math.max(0, list.rowTop - margin);
+  if (rowBottom > viewBottom) return Math.max(0, rowBottom + margin - list.viewHeight);
+  return list.scrollTop;
+};
