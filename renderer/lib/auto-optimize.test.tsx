@@ -164,6 +164,14 @@ describe("isOptimizeInputWrite — which writes schedule a re-plan", () => {
     expect(isOptimizeInputWrite("AppSettings", { optimizedInputsSig: "{}" })).toBe(false);
     expect(isOptimizeInputWrite("AccountTransaction", { amount: 1 })).toBe(false);
     expect(isOptimizeInputWrite("YearlyCost", { amount: 1 })).toBe(false);
+    // The bank import's tables and columns (schema 5) are not plan inputs: an
+    // imported row, a learned rule, a connection's status or a phone's push
+    // address must never start a re-plan.
+    expect(isOptimizeInputWrite("AccountTransaction", { bankTransactionId: "bank-1", needsReview: true })).toBe(false);
+    expect(isOptimizeInputWrite("Account", { bankAccountId: "bank-acc-1" })).toBe(false);
+    expect(isOptimizeInputWrite("BankRule", { merchantKey: "corner market", direction: "OUT" })).toBe(false);
+    expect(isOptimizeInputWrite("BankSync", { cursor: "c2" })).toBe(false);
+    expect(isOptimizeInputWrite("PushDevice", { address: "made-up" })).toBe(false);
     expect(isOptimizeInputWrite(undefined)).toBe(false);
   });
   it("a mixed AppSettings save (baseline + a real input) still fires", () => {

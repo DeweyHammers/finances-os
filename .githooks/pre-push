@@ -8,7 +8,17 @@
 # CI=true makes Vitest FAIL on missing snapshots instead of silently writing
 # new ones — the lock-in tests must match what's already recorded.
 #
-# Emergency escape hatch (skips the tests): git push --no-verify
+# Before the tests, the commits about to be sent are read once more for
+# anything private (scripts/secret-scan.mjs --push; git hands the hook the
+# refs being pushed on stdin). pre-commit does the same per commit, but a
+# commit made with --no-verify, or before that hook existed, passes it by.
+#
+# Emergency escape hatch (skips the tests AND that check): git push --no-verify
+
+if ! node scripts/secret-scan.mjs --push "$1"; then
+  echo "pre-push: push cancelled."
+  exit 1
+fi
 
 echo "pre-push: running tests (npm run test)..."
 

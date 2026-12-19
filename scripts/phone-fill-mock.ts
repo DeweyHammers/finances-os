@@ -8,7 +8,7 @@
  *   npx tsx scripts/phone-fill-mock.ts --cash                        # …plus made-up rows for the Cash tab (see cashExtras)
  *   npx tsx scripts/phone-fill-mock.ts --cash --overview             # …and the Overview tab's made-up household instead of the tour's bills and income (see overviewRows)
  *   npx tsx scripts/phone-fill-mock.ts --plan                        # …or the Plan tab's made-up household: the Overview's plus envelopes, assignments and a ledger (see planRows)
- *   npx tsx scripts/phone-fill-mock.ts --stamp 5                     # …then stamp another schema version (the "Update needed" state)
+ *   npx tsx scripts/phone-fill-mock.ts --stamp 6                     # …then stamp another schema version (the "Update needed" state)
  *   npm run phone:dev                                                # connect to http://127.0.0.1:18081, any token
  *
  * The rows come from prisma/demo/demo.db — the picture tour's made-up
@@ -56,7 +56,7 @@ if (host !== "127.0.0.1" && host !== "localhost") {
 if (!fs.existsSync(source)) {
   fail("prisma/demo/demo.db is missing. Create it with:  node scripts/demo/create-db.mjs   (and fill it with the tour: scripts/demo/tour.mjs)");
 }
-if (stamp !== undefined && !/^\d+$/.test(stamp)) fail("--stamp takes a whole number, e.g. --stamp 5");
+if (stamp !== undefined && !/^\d+$/.test(stamp)) fail("--stamp takes a whole number, e.g. --stamp 6");
 
 /**
  * Made-up rows that give the Cash tab every case it has to draw (`--cash`).

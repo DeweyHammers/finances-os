@@ -70,4 +70,19 @@ describe("SiderAccountRow", () => {
     // Pencil exists in DOM at all times (opacity-only hide)
     expect(pencil).toBeInTheDocument();
   });
+
+  // The bank inbox's count (Dec 2026): imported transactions of this account
+  // that still wait for a category.
+  it("shows how many imported transactions wait for a category", () => {
+    render(<SiderAccountRow id="acc-1" name="Checking" balanceCents={0} waitingCount={3} onEdit={vi.fn()} />);
+    const badge = screen.getByRole("status", { name: "3 transactions need a category" });
+    expect(badge).toHaveTextContent("3");
+  });
+
+  it("shows no count when nothing waits (0, or the prop left out)", () => {
+    const { rerender } = render(<SiderAccountRow id="acc-1" name="Checking" balanceCents={0} waitingCount={0} onEdit={vi.fn()} />);
+    expect(screen.queryByTestId("sider-inbox-count")).toBeNull();
+    rerender(<SiderAccountRow id="acc-1" name="Checking" balanceCents={0} onEdit={vi.fn()} />);
+    expect(screen.queryByTestId("sider-inbox-count")).toBeNull();
+  });
 });

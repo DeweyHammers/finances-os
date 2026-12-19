@@ -179,6 +179,37 @@ describe("a transaction saved on the phone is the row the desktop's dialog write
     await saveTransaction(ctx.writer, { ...formFromRow(row, []), accountId: String(savings.id) }, [], String(original.id));
     expect(ctx.stored("AccountTransaction", String(original.id)).accountId).toBe(savings.id);
   });
+
+  it("a purchase the bank still shows as pending stays pending when it is edited here", async () => {
+    // As the bank import writes it (made-up): pending = cleared false, linked by the bank's id.
+    const imported = await ctx.store.create(model("AccountTransaction"), {
+      accountId: checking.id,
+      date: "2026-12-19T18:00:00.000Z",
+      memo: "CORNER MARKET #2409",
+      outflowCents: 2340,
+      cleared: false,
+      bankTransactionId: "made-up-bank-id",
+      bankDescription: "CORNER MARKET #2409",
+      bankMerchant: "Corner Market",
+      importedAt: "2026-12-19T18:00:00.000Z",
+      needsReview: true,
+    });
+    const [row] = (await ctx.list<TransactionRow>("AccountTransaction")).filter((t) => t.id === imported.id);
+    // The form alone would say "posted": that is what a typed row gets.
+    expect(transactionValues(formFromRow(row, []), null).cleared).toBe(true);
+
+    await saveTransaction(ctx.writer, { ...formFromRow(row, []), categoryItemId: String(groceries.id) }, [], String(imported.id), row);
+    // Still pending, still the bank's row — and out of the inbox, because it has its Plan item now.
+    expect(ctx.stored("AccountTransaction", String(imported.id))).toMatchObject({ cleared: 0, needsReview: 0, categoryItemId: groceries.id, bankTransactionId: "made-up-bank-id" });
+  });
+
+  it("a typed row is saved exactly as before when the row is passed along", async () => {
+    const typed = await ctx.store.create(model("AccountTransaction"), { accountId: checking.id, categoryItemId: groceries.id, outflowCents: 500 });
+    const [row] = (await ctx.list<TransactionRow>("AccountTransaction")).filter((t) => t.id === typed.id);
+    const form = { ...formFromRow(row, []), amount: "6" };
+    await saveTransaction(ctx.writer, form, [], String(typed.id), row);
+    expect(ctx.stored("AccountTransaction", String(typed.id))).toMatchObject({ outflowCents: 600, cleared: 1 });
+  });
 });
 
 // ── Payees ──────────────────────────────────────────────────────────────────

@@ -12,9 +12,11 @@
  * The contract pinned here: writes are local and never wait for the cloud,
  * a sync pushes them and pulls other devices' changes, offline = read-WRITE
  * with a pending count, a cloud that moved on while this PC had unpushed
- * changes is a `conflict` the user settles ("cloud" or "local", both with a
- * .bak), and sandbox / backups / export / import / disconnect / restart all
- * work on the local copy. The route contract test
+ * changes is settled by REPLAY (this PC's journaled writes made again on the
+ * cloud's copy — both sides survive) and becomes a `conflict` for the user
+ * ("cloud" or "local", both with a .bak) only when replay is not possible,
+ * and sandbox / backups / export / import / disconnect / restart all work on
+ * the local copy. The route contract test
  * (api-server.routes.test.ts) stays untouched: sync off = exactly as before.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
@@ -50,6 +52,26 @@ const api = () => {
     delete: (url: string) => agent.delete(url).set("Host", HOST),
   };
 };
+
+/**
+ * For requests sent IN PARALLEL. The server is not left listening between
+ * requests in this file: supertest, handed a server that is not listening,
+ * starts its listener for each request and closes it when that request ends
+ * (found Dec 15 2026 — `server.address()` is null between requests). That is
+ * invisible one request at a time, but a request that overlaps another one's
+ * end has its fresh connection reset before the server ever sees it
+ * (ECONNRESET, about one run in six). So a burst keeps the listener up itself
+ * for as long as it lasts.
+ */
+async function whileListening<T>(run: () => Promise<T>): Promise<T> {
+  const mine = !server.listening;
+  if (mine) await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  try {
+    return await run();
+  } finally {
+    if (mine) await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
 
 /** Rows straight from the cloud (through its own Hrana-less exec), bypassing the app. */
 const cloudRows = (sql: string) => cloud.exec(sql);
@@ -485,7 +507,7 @@ describe("while synced", () => {
       }
     });
 
-    it("its write while this PC holds an unpushed change is the conflict, and 'cloud' is the answer that keeps the phone's row", async () => {
+    it("its write while this PC holds an unpushed change is combined with it: neither row is lost and nobody is asked", async () => {
       const client = await phone();
       try {
         await client.execute({
@@ -495,17 +517,13 @@ describe("while synced", () => {
         // This PC has not pulled it yet and saves on top of the old state.
         await api().post("/api/Bill").send({ name: "Mine", amount: 1, dueDate: 1 });
         const res = await api().post("/api/sync/now");
-        expect(res.status).toBe(409);
-        expect(res.body.code).toBe("SYNC_CONFLICT");
-
-        const settled = await api().post("/api/sync/resolve").send({ keep: "cloud" });
-        expect(settled.status).toBe(200);
-        expect(settled.body).toMatchObject({ state: "synced", conflict: null });
-        expect(await apiBillNames()).toEqual(["From the phone", "Seed"]);
-        // This PC's unpushed row is in the backup, not lost.
-        const bak = libsql.openLibsql(settled.body.backupPath);
-        expect((await bak.exec('SELECT name FROM "Bill" ORDER BY name')).map((r) => r.name)).toEqual(["Mine", "Seed"]);
-        await bak.close();
+        expect(res.status).toBe(200);
+        expect(res.body).toMatchObject({ state: "synced", conflict: null, pendingChanges: 0 });
+        expect(res.body.lastReplay).toMatchObject({ applied: 1, skipped: 0 });
+        expect(await apiBillNames()).toEqual(["From the phone", "Mine", "Seed"]);
+        // The phone reads this PC's row back from the cloud.
+        const seenByPhone = await client.execute('SELECT "name" FROM "Bill" ORDER BY "name"');
+        expect(seenByPhone.rows.map((r) => r.name)).toEqual(["From the phone", "Mine", "Seed"]);
       } finally {
         client.close();
       }
@@ -618,20 +636,238 @@ describe("while synced", () => {
     });
   });
 
-  describe("conflict: the cloud moved on while this PC had unpushed changes", () => {
+  describe("the cloud moved on while this PC had unpushed changes: settled by replay", () => {
+    const backups = () => fs.readdirSync(tmpDir).filter((f) => f.endsWith(".bak"));
+    const journalLines = () =>
+      fs.existsSync(sync.__journalPathForTests())
+        ? fs.readFileSync(sync.__journalPathForTests(), "utf8").split("\n").filter(Boolean).length
+        : 0;
+
+    it("both sides' changes survive, on this PC, in the cloud and on the other device — and nobody is asked", async () => {
+      other = await otherDevice();
+      await other.addBill("Theirs");
+      // This PC has not pulled "Theirs" yet and writes on top of the old state.
+      const mine = (await api().post("/api/Bill").send({ name: "Mine", amount: 1, dueDate: 1 })).body;
+      expect(journalLines()).toBe(1);
+      const changesBefore = (await api().get("/api/sync")).body.remoteChanges as number;
+
+      const res = await api().post("/api/sync/now");
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ state: "synced", conflict: null, pendingChanges: 0, lastError: null });
+      expect(res.body.lastReplay).toMatchObject({ applied: 1, skipped: 0 });
+      // The open page is told that the rows under it changed.
+      expect(res.body.remoteChanges).toBeGreaterThan(changesBefore);
+
+      expect(await apiBillNames()).toEqual(["Mine", "Seed", "Theirs"]);
+      expect(await billNames()).toEqual(["Mine", "Seed", "Theirs"]);
+      // The row is the SAME row: its id did not change on the way.
+      const after = ((await api().get("/api/Bill")).body as any[]).find((b) => b.name === "Mine");
+      expect(after.id).toBe(mine.id);
+      expect(after.createdAt).toBe(mine.createdAt);
+      await other.conn.sync();
+      expect(await other.bills()).toEqual(["Mine", "Seed", "Theirs"]);
+
+      // This PC's rows as they were just before, in a safety copy; nothing left to push.
+      expect(res.body.lastReplay.backupPath).toMatch(/test\.db\..*-before-combine\.bak$/);
+      const bak = libsql.openLibsql(res.body.lastReplay.backupPath);
+      expect((await bak.exec('SELECT name FROM "Bill" ORDER BY name')).map((r) => r.name)).toEqual(["Mine", "Seed"]);
+      await bak.close();
+      expect(journalLines()).toBe(0);
+      // The working copy the replay used is gone.
+      expect(fs.readdirSync(tmpDir).filter((f) => f.startsWith("replica.db.replay"))).toEqual([]);
+
+      // Writes flow again, with no second round.
+      await api().post("/api/Bill").send({ name: "After", amount: 1, dueDate: 1 });
+      expect((await api().post("/api/sync/now")).body).toMatchObject({ state: "synced", conflict: null });
+      expect(await billNames()).toEqual(["After", "Mine", "Seed", "Theirs"]);
+      expect(backups()).toHaveLength(1);
+    });
+
+    it("makes every kind of write again, in order and with the app's rules: creates, edits, deletes, a batch, a row pointing at another", async () => {
+      other = await otherDevice();
+      await other.addBill("Theirs");
+      const seed = ((await api().get("/api/Bill")).body as any[])[0];
+
+      // Edits of a row that existed, a row created then edited, one created then deleted…
+      await api().patch(`/api/Bill/${seed.id}`).send({ amount: 42 });
+      const kept = (await api().post("/api/Bill").send({ name: "Created here", amount: 1, dueDate: 1 })).body;
+      await api().patch(`/api/Bill/${kept.id}`).send({ amount: 7, name: "Created, then renamed" });
+      const gone = (await api().post("/api/Bill").send({ name: "Created, then deleted", amount: 1, dueDate: 1 })).body;
+      expect((await api().delete(`/api/Bill/${gone.id}`)).status).toBe(200);
+      // …a row that points at one created a moment ago (the id must survive)…
+      const split = (
+        await api().post("/api/BillSplit").send({ billId: kept.id, monthKey: "2026-10", weekIndex: 1, amountCents: 700, occurrenceCoord: 5 })
+      ).body;
+      // …a batch, and the one resource with a rule of its own on update.
+      const batch = await api()
+        .post("/api/batch")
+        .send({
+          operations: [
+            { op: "create", resource: "Payee", values: { name: "Batch payee" } },
+            { op: "update", resource: "Bill", id: seed.id, values: { dueDate: 9 } },
+          ],
+        });
+      expect(batch.status).toBe(200);
+      await api().patch("/api/AppSettings/global").send({ wifeWeeklyTargetCents: 12345 });
+
+      const res = await api().post("/api/sync/now");
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ state: "synced", conflict: null, pendingChanges: 0 });
+      expect(res.body.lastReplay).toMatchObject({ applied: 9, skipped: 0 });
+
+      const bills = await cloudRows('SELECT "id", "name", "amount", "dueDate" FROM "Bill" ORDER BY "name"');
+      expect(bills).toEqual([
+        { id: kept.id, name: "Created, then renamed", amount: 7, dueDate: 1 },
+        { id: seed.id, name: "Seed", amount: 42, dueDate: 9 },
+        { id: "other-Theirs", name: "Theirs", amount: 1, dueDate: 1 },
+      ]);
+      expect(await cloudRows('SELECT "id", "billId", "amountCents" FROM "BillSplit"')).toEqual([
+        { id: split.id, billId: kept.id, amountCents: 700 },
+      ]);
+      expect((await cloudRows('SELECT "name" FROM "Payee"')).map((r) => r.name)).toEqual(["Batch payee"]);
+      expect((await cloudRows('SELECT "wifeWeeklyTargetCents" AS t FROM "AppSettings"'))[0].t).toBe(12345);
+      // And this PC shows exactly what the cloud holds.
+      expect(await apiBillNames()).toEqual(["Created, then renamed", "Seed", "Theirs"]);
+    });
+
+    it("a row another device deleted: this PC's edit of it is left out and said so, everything else is combined", async () => {
+      other = await otherDevice();
+      const seed = ((await api().get("/api/Bill")).body as any[])[0];
+      await other.conn.exec('DELETE FROM "Bill" WHERE "id" = ?', [seed.id]);
+      await other.conn.sync();
+      await api().patch(`/api/Bill/${seed.id}`).send({ amount: 99 });
+      await api().post("/api/Bill").send({ name: "Mine", amount: 1, dueDate: 1 });
+
+      const res = await api().post("/api/sync/now");
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ state: "synced", conflict: null });
+      expect(res.body.lastReplay).toMatchObject({ applied: 1, skipped: 1 });
+      expect(await billNames()).toEqual(["Mine"]);
+      expect(await apiBillNames()).toEqual(["Mine"]);
+      // The edit that had nowhere to go is still in the safety copy.
+      const bak = libsql.openLibsql(res.body.lastReplay.backupPath);
+      expect(await bak.exec('SELECT "name", "amount" FROM "Bill" ORDER BY "name"')).toEqual([
+        { name: "Mine", amount: 1 },
+        { name: "Seed", amount: 99 },
+      ]);
+      await bak.close();
+    });
+
+    it("saves made while it is settling are not lost: they are made again too, or wait a moment and land on the new copy", async () => {
+      other = await otherDevice();
+      await other.addBill("Theirs");
+      await api().post("/api/Bill").send({ name: "Mine", amount: 1, dueDate: 1 });
+
+      const [settled, ...saves] = await whileListening(async () => {
+        const settling = api().post("/api/sync/now");
+        const during: Promise<any>[] = [];
+        for (let i = 0; i < 6; i++) {
+          during.push(
+            new Promise((resolve) => setTimeout(resolve, i * 40)).then(() =>
+              api().post("/api/Bill").send({ name: `During ${i}`, amount: 1, dueDate: 1 }),
+            ),
+          );
+        }
+        return Promise.all([settling, ...during]);
+      });
+      expect(settled.status).toBe(200);
+      expect(settled.body).toMatchObject({ conflict: null });
+      for (const save of saves) expect(save.status).toBe(200);
+
+      const expected = ["During 0", "During 1", "During 2", "During 3", "During 4", "During 5", "Mine", "Seed", "Theirs"];
+      expect(await apiBillNames()).toEqual(expected);
+      // Whatever landed after the swap is pushed by an ordinary sync.
+      expect((await api().post("/api/sync/now")).body).toMatchObject({ state: "synced", conflict: null, pendingChanges: 0 });
+      expect(await billNames()).toEqual(expected);
+    });
+
+    it("cut short half-way it changes nothing, says 'offline' and not 'conflict', and finishes at the next try", async () => {
+      other = await otherDevice();
+      await other.addBill("Theirs");
+      await api().post("/api/Bill").send({ name: "Mine", amount: 1, dueDate: 1 });
+
+      sync.__cutNextReplayShortForTests();
+      const cut = await api().post("/api/sync/now");
+      expect(cut.status).toBe(502);
+      const status = (await api().get("/api/sync")).body;
+      expect(status).toMatchObject({ state: "offline", conflict: null, writesBlocked: null, pendingPush: true });
+      // Neither side was touched.
+      expect(await apiBillNames()).toEqual(["Mine", "Seed"]);
+      expect(await billNames()).toEqual(["Seed", "Theirs"]);
+      expect(journalLines()).toBe(1);
+      // Quitting may still try: there is something a sync could push.
+      expect(sync.hasUnpushedChanges()).toBe(true);
+
+      const again = await api().post("/api/sync/now");
+      expect(again.status).toBe(200);
+      expect(again.body).toMatchObject({ state: "synced", conflict: null, pendingChanges: 0 });
+      expect(await billNames()).toEqual(["Mine", "Seed", "Theirs"]);
+    });
+
+    it("the journal outlives the app: closed with changes waiting, the next start combines them", async () => {
+      other = await otherDevice();
+      await api().post("/api/Bill").send({ name: "Saved, then closed", amount: 1, dueDate: 1 });
+      // The app closes without its push (no syncBeforeQuit), and the other device writes meanwhile.
+      await sync.__resetSyncForTests({ keepFiles: true });
+      await other.addBill("Theirs");
+      expect(journalLines()).toBe(1);
+
+      const restarted = await sync.initSync();
+      expect(restarted).toMatchObject({ state: "synced", conflict: null, pendingChanges: 0 });
+      expect(restarted.lastReplay).toMatchObject({ applied: 1, skipped: 0 });
+      expect(await apiBillNames()).toEqual(["Saved, then closed", "Seed", "Theirs"]);
+      expect(await billNames()).toEqual(["Saved, then closed", "Seed", "Theirs"]);
+    });
+
+    it("quitting settles it too when there is time", async () => {
+      other = await otherDevice();
+      await other.addBill("Theirs");
+      await api().post("/api/Bill").send({ name: "Saved just before closing", amount: 1, dueDate: 1 });
+      expect(await sync.syncBeforeQuit()).toEqual({ attempted: true, pushed: true });
+      expect(await billNames()).toEqual(["Saved just before closing", "Seed", "Theirs"]);
+    });
+
+    it("keeps only the newest safety copies", async () => {
+      other = await otherDevice();
+      for (let i = 0; i < 7; i++) {
+        // The other device takes in what this PC pushed last round, then writes again.
+        await other.conn.sync();
+        await other.addBill(`Theirs ${i}`);
+        await api().post("/api/Bill").send({ name: `Mine ${i}`, amount: 1, dueDate: 1 });
+        expect((await api().post("/api/sync/now")).status).toBe(200);
+        // The stamp in the name is to the millisecond; keep two rounds apart.
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      expect(backups().filter((f) => f.endsWith("-before-combine.bak"))).toHaveLength(5);
+      expect(await billNames()).toHaveLength(15);
+    }, 60_000);
+  });
+
+  describe("conflict: when replay is not possible, the user chooses", () => {
+    /**
+     * A conflict the app cannot settle by itself: this PC's unpushed change
+     * was made by a build from before the journal existed — played by
+     * removing the journal's file, then starting the app again.
+     */
     async function makeConflict() {
       other = await otherDevice();
       await other.addBill("Theirs");
       // This PC has not pulled "Theirs" yet and writes on top of the old state.
       await api().post("/api/Bill").send({ name: "Mine", amount: 1, dueDate: 1 });
-      const res = await api().post("/api/sync/now");
-      expect(res.status).toBe(409);
-      expect(res.body.code).toBe("SYNC_CONFLICT");
+      await sync.__resetSyncForTests({ keepFiles: true });
+      fs.rmSync(sync.__journalPathForTests(), { force: true });
+      await sync.initSync();
+
       const status = (await api().get("/api/sync")).body;
       expect(status.state).toBe("conflict");
       expect(status.conflict.message).toMatch(/InvalidPushFrame/);
+      expect(status.conflict.reason).toMatch(/before the app could combine/);
+      expect(status.lastError).toMatch(/Choose which side to keep/);
       expect(status.pendingChanges).toBeGreaterThanOrEqual(1);
       expect(status.writesBlocked).toBeNull();
+      const res = await api().post("/api/sync/now");
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe("SYNC_CONFLICT");
       return status;
     }
 
@@ -643,6 +879,9 @@ describe("while synced", () => {
       expect(again.status).toBe(409);
       expect(again.body.code).toBe("SYNC_CONFLICT");
       expect(await billNames()).toEqual(["Seed", "Theirs"]);
+      // The background timer leaves it alone too.
+      await sync.__intervalTickForTests();
+      expect((await api().get("/api/sync")).body.state).toBe("conflict");
       // Quitting does not wait for a push that cannot happen until the user chose.
       expect(sync.hasUnpushedChanges()).toBe(false);
       expect(await sync.syncBeforeQuit()).toEqual({ attempted: false, pushed: false });
@@ -660,10 +899,11 @@ describe("while synced", () => {
       await bak.close();
       expect(await apiBillNames()).toEqual(["Seed", "Theirs"]);
       expect(await billNames()).toEqual(["Seed", "Theirs"]);
-      // Writes flow again.
+      // Writes flow again — and the journal is whole again, so the next conflict is settled without a question.
+      await other!.addBill("Theirs again");
       await api().post("/api/Bill").send({ name: "After", amount: 1, dueDate: 1 });
-      expect((await api().post("/api/sync/now")).body.state).toBe("synced");
-      expect(await billNames()).toEqual(["After", "Seed", "Theirs"]);
+      expect((await api().post("/api/sync/now")).body).toMatchObject({ state: "synced", conflict: null });
+      expect(await billNames()).toEqual(["After", "Seed", "Theirs", "Theirs again"]);
     });
 
     it("'local': the cloud's rows go into a .bak and the cloud takes this PC's rows", async () => {
@@ -691,6 +931,30 @@ describe("while synced", () => {
       const none = await api().post("/api/sync/resolve").send({ keep: "cloud" });
       expect(none.status).toBe(409);
       expect(none.body.code).toBe("NO_CONFLICT");
+    });
+
+    it("a change that no longer fits the cloud's data is not forced: this PC's copy is left as it was and the user is asked", async () => {
+      other = await otherDevice();
+      // Both devices create a payee of the same name; the name must be unique.
+      await other.conn.exec('INSERT INTO "Payee" ("id", "name") VALUES (?, ?)', ["other-payee", "Corner Shop"]);
+      await other.conn.sync();
+      expect((await api().post("/api/Payee").send({ name: "Corner Shop" })).status).toBe(200);
+      await api().post("/api/Bill").send({ name: "Mine", amount: 1, dueDate: 1 });
+
+      const res = await api().post("/api/sync/now");
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe("SYNC_CONFLICT");
+      const status = (await api().get("/api/sync")).body;
+      expect(status.state).toBe("conflict");
+      expect(status.conflict.reason).toMatch(/no longer fits the cloud's data/);
+      // All or nothing: not even the bill that would have fitted went to the cloud.
+      expect(await billNames()).toEqual(["Seed"]);
+      expect(await apiBillNames()).toEqual(["Mine", "Seed"]);
+      // Both of the old answers still work from here.
+      const settled = await api().post("/api/sync/resolve").send({ keep: "local" });
+      expect(settled.status).toBe(200);
+      expect(await billNames()).toEqual(["Mine", "Seed"]);
+      expect((await cloudRows('SELECT "id" FROM "Payee"')).map((r) => r.id)).not.toContain("other-payee");
     });
   });
 
@@ -879,6 +1143,16 @@ describe("while synced", () => {
       await cloud.exec('DROP TABLE "IncomeOverride"');
       await cloud.exec('DROP TABLE "BillNoCharge"'); // schema 3
       await cloud.exec('DROP TABLE "BillOverride"'); // schema 4
+      // Schema 5 (bank import): three tables, and columns on two existing
+      // tables. A column with a unique index cannot be dropped while the
+      // index exists, so the two indexes go first.
+      for (const table of ["BankRule", "BankSync", "PushDevice"]) await cloud.exec(`DROP TABLE "${table}"`);
+      await cloud.exec('DROP INDEX "Account_bankAccountId_key"');
+      await cloud.exec('DROP INDEX "AccountTransaction_bankTransactionId_key"');
+      await cloud.exec('ALTER TABLE "Account" DROP COLUMN "bankAccountId"');
+      for (const column of ["needsReview", "importedAt", "bankMerchant", "bankDescription", "bankTransactionId"]) {
+        await cloud.exec(`ALTER TABLE "AccountTransaction" DROP COLUMN "${column}"`);
+      }
       for (const column of ["workWeekStart", "baseFlatDeductions", "baseTaxes", "baseHours"]) {
         await cloud.exec(`ALTER TABLE "Income" DROP COLUMN "${column}"`);
       }
@@ -922,7 +1196,16 @@ describe("while synced", () => {
       expect(await cloudTables()).toContain("IncomeOverride");
       expect(await cloudTables()).toContain("BillNoCharge");
       expect(await cloudTables()).toContain("BillOverride");
+      for (const table of ["BankRule", "BankSync", "PushDevice"]) expect(await cloudTables()).toContain(table);
       for (const column of ["baseHours", "baseTaxes", "baseFlatDeductions", "workWeekStart"]) expect(await cloudIncomeSql()).toContain(`"${column}"`);
+      // Schema 5's columns on the two existing tables, and their unique indexes.
+      const cloudSqlOf = async (name: string) => String((await cloudRows(`SELECT sql FROM sqlite_master WHERE name = '${name}'`))[0]?.sql ?? "");
+      expect(await cloudSqlOf("Account")).toContain('"bankAccountId"');
+      for (const column of ["bankTransactionId", "bankDescription", "bankMerchant", "importedAt", "needsReview"]) {
+        expect(await cloudSqlOf("AccountTransaction")).toContain(`"${column}"`);
+      }
+      expect(await cloudSqlOf("Account_bankAccountId_key")).toContain("CREATE UNIQUE INDEX");
+      expect(await cloudSqlOf("AccountTransaction_bankTransactionId_key")).toContain("CREATE UNIQUE INDEX");
       expect(await cloudVersion()).toBe(SCHEMA_VERSION);
       expect(await cloudRows('SELECT "payDate", "amount", "hours" FROM "IncomeOverride"')).toEqual([{ payDate: 20261118, amount: 560, hours: 32 }]);
       expect(await billNames()).toEqual(["Seed"]);
@@ -948,6 +1231,7 @@ describe("while synced", () => {
       expect(await cloudTables()).toContain("IncomeOverride");
       expect(await cloudTables()).toContain("BillNoCharge");
       expect(await cloudTables()).toContain("BillOverride");
+      for (const table of ["BankRule", "BankSync", "PushDevice"]) expect(await cloudTables()).toContain(table);
       expect(await cloudVersion()).toBe(SCHEMA_VERSION);
       expect(await cloudRows('SELECT "name", "baseHours" FROM "Income"')).toEqual([{ name: "Paycheck", baseHours: 40 }]);
       expect(await billNames()).toEqual(["Kept", "Seed"]);

@@ -20,6 +20,20 @@ const repoRoot = path.resolve(here, "..");
 // The desktop and the phone share ONE version: the root package.json's.
 const { version } = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
 
+// Bank import spike, check 3 (plans/bank-import.md): the address of the user's
+// own cloud job, written by `bank-check.mjs worker-webhook` into a gitignored
+// file. On this PC it is built into the page so Settings can offer "Bank
+// notifications"; on any other checkout the file is missing, the address is
+// empty and that section does not exist.
+function bankSpikeUrl(): string {
+  try {
+    const saved = JSON.parse(fs.readFileSync(path.join(repoRoot, "cloud/spike/.secrets/worker.json"), "utf8"));
+    return typeof saved.url === "string" ? saved.url : "";
+  } catch {
+    return "";
+  }
+}
+
 export default defineConfig({
   root: here,
   // Relative asset URLs: inside the APK the page is served from the app's own
@@ -29,6 +43,7 @@ export default defineConfig({
   cacheDir: path.join(repoRoot, "node_modules/.vite-phone"),
   define: {
     __APP_VERSION__: JSON.stringify(version),
+    __BANK_SPIKE_URL__: JSON.stringify(bankSpikeUrl()),
   },
   build: {
     outDir: path.join(here, "dist"),

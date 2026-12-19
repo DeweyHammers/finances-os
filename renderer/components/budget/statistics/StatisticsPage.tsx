@@ -55,6 +55,16 @@ const sectionPaperSx = {
   overflow: "hidden",
 };
 
+// The Month-to-Month view at md and wider is exactly as tall as the page's
+// area, so its card has a real height and the legend scrolls INSIDE it beside
+// a donut that stays put. This is the least it may be: everything above the
+// donut (title, the two tab rows, the month picker, the card's header and the
+// paddings) measured 534px on Dec 19 2026, and the donut's ring needs about
+// 290px (its 320px box has empty margin around the ring, so a few clipped
+// pixels of the box do not show). In a shorter window the page scrolls
+// instead of the donut being squeezed.
+const MONTHLY_VIEW_MIN_HEIGHT = 830;
+
 type StatsView = "yearly" | "monthly";
 type StatsSeries = "spending" | "income";
 
@@ -154,9 +164,15 @@ export const StatisticsPage = () => {
     // viewport and the layout's main area scrolls instead of the chart being
     // squeezed out of existence (it was invisible at 700px tall).
     // MonthlyStackedBars enforces its own minimum height.
+    //
+    // The Month-to-Month view side by side (md+) is the exception: it takes
+    // the page's height exactly, so a long list of items scrolls inside its
+    // own column and never pushes the page down (user request, Dec 2026).
     <Box
       sx={{
-        minHeight: "100%",
+        ...(view === "monthly"
+          ? { height: { md: "100%" }, minHeight: { xs: "100%", md: MONTHLY_VIEW_MIN_HEIGHT } }
+          : { minHeight: "100%" }),
         p: { xs: 2, md: 4 },
         display: "flex",
         flexDirection: "column",

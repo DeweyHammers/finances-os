@@ -20,12 +20,11 @@
  * interleaved, so every public method takes the store's lock. Transactions
  * (BEGIN … COMMIT) hold it for their whole span; a failure rolls back.
  */
-import { cuid } from "./cuid";
-import { fromStorage, toStorage, transformBody } from "./coerce";
+import { toStorage } from "./coerce";
 import { DataError } from "./errors";
 import { migrationStatements } from "./migrations";
 import { SCHEMA_SQL } from "./schema-sql";
-import { MODELS, SCHEMA_VERSION, resolveModel, type Column, type Model } from "./schema";
+import { MODELS, SCHEMA_VERSION, resolveModel, type Model } from "./schema";
 import {
   quoteIdent,
   splitStatements,
@@ -36,12 +35,14 @@ import {
   type SyncOptions,
   type SyncResult,
 } from "./sql";
+// The row-level SQL lives in statements.ts, so the bank import's cloud job can
+// send the very same statements as one batch (see that file).
+import { columnOf, deleteStatement, insertStatement, patchStatement, prepareCreate, prepareUpdate, selectList, toRecord, type Record_ } from "./statements";
+
+export type { Record_ };
 
 /** `exec` as a bare function — what the store's internals pass around. */
 type Exec = (sql: string, params?: SqlValue[]) => Promise<Row[]>;
-
-/** A record as the app sees it: Dates, booleans, numbers, strings, nulls. */
-export type Record_ = { [column: string]: unknown };
 
 /**
  * The REST query of a list call, exactly as @refinedev/simple-rest sends it
@@ -55,18 +56,42 @@ export interface ListResult {
   total: number;
 }
 
-/** One write inside `DataStore.batch()` — the same inputs as the matching single call. */
+/**
+ * One write inside `DataStore.batch()` — the same inputs as the matching
+ * single call. A create's `id` is honoured ONLY in replay mode (below); a
+ * client never chooses an id.
+ */
 export type BatchOperation =
-  | { op: "create"; model: Model; values: Record_ }
+  | { op: "create"; model: Model; values: Record_; id?: string }
   | { op: "update"; model: Model; id: string; values: Record_ }
   | { op: "delete"; model: Model; id: string };
 
-/** The stored row for a create / update, `{ success: true }` for a delete. */
-export type BatchResult = Record_ | { success: true };
+/**
+ * The stored row for a create / update, `{ success: true }` for a delete,
+ * and — in replay mode only — `{ skipped: true }` for an update or delete
+ * whose row is no longer there.
+ */
+export type BatchResult = Record_ | { success: true } | { skipped: true };
 
-/** Body keys the routes always dropped (relation names + the id). */
-const CREATE_STRIP = ["id", "client", "contracts"];
-const UPDATE_STRIP = ["id", "client", "contracts", "entries"];
+export interface BatchOptions {
+  /**
+   * Replay mode (Dec 2026, main/sync.ts → conflict replay): the operations
+   * are writes this device ALREADY made once, being made again on top of a
+   * copy that other devices changed in the meantime. So:
+   *   - a create keeps the id it had the first time (rows written later
+   *     point at it), and if that id is already there the row is updated
+   *     with the same values instead — the operation may have reached this
+   *     copy before;
+   *   - an update or delete of a row that is gone (another device deleted
+   *     it) is skipped and reported, instead of failing the whole batch.
+   * Everything else — the rules, the validation, all or nothing — is the
+   * ordinary batch. A constraint that no longer holds (a unique key taken
+   * by another device's row) still fails it; that is for the caller to
+   * hand to the user.
+   */
+  replay?: boolean;
+}
+
 const LIST_CONTROL_KEYS = ["_sort", "_order", "_start", "_end", "q"];
 
 // ── Schema management ───────────────────────────────────────────────────────
@@ -143,24 +168,6 @@ export async function prepareDatabase(db: SqlExecutor): Promise<void> {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
-
-function columnOf(model: Model, name: string): Column {
-  const col = model.columns.find((c) => c.name === name);
-  if (!col) {
-    throw new DataError("VALIDATION", `Unknown argument \`${name}\` for ${model.name}.`);
-  }
-  return col;
-}
-
-function selectList(model: Model): string {
-  return model.columns.map((c) => quoteIdent(c.name)).join(", ");
-}
-
-function toRecord(model: Model, row: Row): Record_ {
-  const out: Record_ = {};
-  for (const col of model.columns) out[col.name] = fromStorage(col.type, row[col.name]);
-  return out;
-}
 
 /** Prisma's `contains`: LIKE with the user's `%` / `_` escaped. */
 function likePattern(value: string): string {
@@ -381,20 +388,39 @@ export class DataStore {
    * pushes to send (the run ended in a sync conflict). Anything that writes
    * many rows should come through here.
    */
-  batch(operations: readonly BatchOperation[]): Promise<BatchResult[]> {
+  batch(operations: readonly BatchOperation[], options: BatchOptions = {}): Promise<BatchResult[]> {
+    const replay = options.replay === true;
     return this.transaction(async (exec) => {
       const results: BatchResult[] = [];
       for (const op of operations) {
         switch (op.op) {
           case "create":
-            results.push(await this.applyCreate(exec, op.model, op.values));
+            if (replay && typeof op.id === "string") {
+              // Made before: same id; and if it is here already, the same values again.
+              results.push(
+                (await this.findById(exec, op.model, op.id))
+                  ? await this.applyUpdate(exec, op.model, op.id, op.values)
+                  : await this.applyCreate(exec, op.model, op.values, op.id),
+              );
+            } else {
+              results.push(await this.applyCreate(exec, op.model, op.values));
+            }
             break;
           case "update":
-            results.push(await this.applyUpdate(exec, op.model, op.id, op.values));
+            // AppSettings/global is created by its first save, so it is never "gone".
+            if (replay && !(op.model.name === "AppSettings" && op.id === "global") && !(await this.findById(exec, op.model, op.id))) {
+              results.push({ skipped: true });
+            } else {
+              results.push(await this.applyUpdate(exec, op.model, op.id, op.values));
+            }
             break;
           case "delete":
-            await this.applyRemove(exec, op.model, op.id);
-            results.push({ success: true });
+            if (replay && !(await this.findById(exec, op.model, op.id))) {
+              results.push({ skipped: true });
+            } else {
+              await this.applyRemove(exec, op.model, op.id);
+              results.push({ success: true });
+            }
             break;
           default:
             throw new DataError("VALIDATION", `Unknown batch operation "${String((op as { op: unknown }).op)}".`);
@@ -412,9 +438,14 @@ export class DataStore {
     return body.isPrimary === true || body.isPrimary === "true";
   }
 
-  /** create(): plus the Income single-primary rule (a new primary demotes the others). */
-  private async applyCreate(exec: Exec, model: Model, body: Record_): Promise<Record_> {
-    const data = this.prepareCreate(body);
+  /**
+   * create(): plus the Income single-primary rule (a new primary demotes the
+   * others). `fixedId` (replay only) is the id the row had when it was first
+   * created; without it the id is generated, whatever the body says.
+   */
+  private async applyCreate(exec: Exec, model: Model, body: Record_, fixedId?: string): Promise<Record_> {
+    const data = prepareCreate(body);
+    if (fixedId !== undefined) data[model.idColumn] = fixedId;
     if (model.name === "Income") {
       const isPrimary = this.primaryFlag(data);
       if (isPrimary) await exec('UPDATE "Income" SET "isPrimary" = 0');
@@ -428,7 +459,7 @@ export class DataStore {
    * clears it — historic quirk, kept) and the AppSettings/global upsert.
    */
   private async applyUpdate(exec: Exec, model: Model, id: string, body: Record_): Promise<Record_> {
-    const data = this.prepareUpdate(body);
+    const data = prepareUpdate(body);
     if (model.name === "Income") {
       const isPrimary = this.primaryFlag(data);
       if (isPrimary) await exec('UPDATE "Income" SET "isPrimary" = 0 WHERE "id" != ?', [id]);
@@ -453,10 +484,8 @@ export class DataStore {
         ]);
       }
     }
-    const result = await exec(
-      `DELETE FROM ${quoteIdent(model.name)} WHERE ${quoteIdent(model.idColumn)} = ? RETURNING ${quoteIdent(model.idColumn)}`,
-      [id],
-    );
+    const statement = deleteStatement(model, id);
+    const result = await exec(statement.sql, statement.args);
     if (result.length === 0) {
       throw new DataError("NOT_FOUND", `Record to delete does not exist (${model.name} ${id}).`);
     }
@@ -464,65 +493,15 @@ export class DataStore {
 
   // ── Row-level primitives ──
 
-  private prepareCreate(body: Record_): Record_ {
-    const data = transformBody(body ?? {});
-    for (const key of CREATE_STRIP) delete data[key];
-    return data;
-  }
-
-  private prepareUpdate(body: Record_): Record_ {
-    const data = transformBody(body ?? {});
-    for (const key of UPDATE_STRIP) delete data[key];
-    return data;
-  }
-
   private async insert(exec: Exec, model: Model, data: Record_): Promise<Record_> {
-    const names: string[] = [];
-    const values: SqlValue[] = [];
-    const given = new Set<string>();
-    for (const key of Object.keys(data)) {
-      const value = data[key];
-      if (value === undefined) continue;
-      const col = columnOf(model, key);
-      names.push(col.name);
-      values.push(toStorage(col, value));
-      given.add(col.name);
-    }
-    for (const col of model.columns) {
-      if (given.has(col.name) || !col.generated) continue;
-      names.push(col.name);
-      values.push(col.generated === "cuid" ? cuid() : Date.now());
-    }
-    const table = quoteIdent(model.name);
-    const columns = names.map(quoteIdent).join(", ");
-    const placeholders = names.map(() => "?").join(", ");
-    const rows = await exec(
-      names.length
-        ? `INSERT INTO ${table} (${columns}) VALUES (${placeholders}) RETURNING ${selectList(model)}`
-        : `INSERT INTO ${table} DEFAULT VALUES RETURNING ${selectList(model)}`,
-      values,
-    );
+    const statement = insertStatement(model, data);
+    const rows = await exec(statement.sql, statement.args);
     return toRecord(model, rows[0]);
   }
 
   private async patch(exec: Exec, model: Model, id: string, data: Record_): Promise<Record_> {
-    const sets: string[] = [];
-    const values: SqlValue[] = [];
-    for (const key of Object.keys(data)) {
-      const value = data[key];
-      if (value === undefined) continue;
-      const col = columnOf(model, key);
-      sets.push(`${quoteIdent(col.name)} = ?`);
-      values.push(toStorage(col, value));
-    }
-    const table = quoteIdent(model.name);
-    const idCol = quoteIdent(model.idColumn);
-    const rows = sets.length
-      ? await exec(`UPDATE ${table} SET ${sets.join(", ")} WHERE ${idCol} = ? RETURNING ${selectList(model)}`, [
-          ...values,
-          id,
-        ])
-      : await exec(`SELECT ${selectList(model)} FROM ${table} WHERE ${idCol} = ?`, [id]);
+    const statement = patchStatement(model, id, data);
+    const rows = await exec(statement.sql, statement.args);
     if (rows.length === 0) {
       throw new DataError("NOT_FOUND", `Record to update not found (${model.name} ${id}).`);
     }

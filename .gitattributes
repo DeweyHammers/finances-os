@@ -1,3 +1,11 @@
 # Git hooks are shell scripts: keep LF endings on every platform. With
 # core.autocrlf=true a CRLF checkout breaks the #!/bin/sh line.
 .githooks/* text eol=lf
+
+# This script starts with a #! line AND is imported by a test
+# (tests/secret-scan.test.ts). Checked out with CRLF — what a Windows runner
+# with core.autocrlf=true does — Vite's transform no longer recognises the #!
+# line, puts its import shims in front of it, and the file fails to parse
+# ("Invalid Character `!`"). That failed the first CI run of PR 53 on
+# Dec 19 2026 while every local run passed: the dev PC's copy happened to be LF.
+scripts/secret-scan.mjs text eol=lf

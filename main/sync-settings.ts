@@ -29,7 +29,7 @@ export interface SyncSettings {
   authToken: string;
 }
 
-interface StoredToken {
+export interface StoredToken {
   kind: "safeStorage" | "plain";
   /** base64 of the DPAPI blob, or the token itself when plain. */
   data: string;
@@ -55,28 +55,37 @@ export function canEncryptToken(): boolean {
   }
 }
 
-function encryptToken(token: string): StoredToken {
+/**
+ * Encrypt one secret for a settings file beside the database. Shared with
+ * main/bank-settings.ts (the cloud job's key is kept exactly like the cloud
+ * database's token). `what` and `file` only word the plain-text warning.
+ */
+export function encryptSecret(secret: string, what = "sync token", file = syncSettingsPath()): StoredToken {
   if (canEncryptToken()) {
-    return { kind: "safeStorage", data: safeStorage.encryptString(token).toString("base64") };
+    return { kind: "safeStorage", data: safeStorage.encryptString(secret).toString("base64") };
   }
   // ── PLAIN-TEXT FALLBACK ── no safeStorage here (not running inside
   // Electron). Only tests and local dev servers reach this; see the file
   // comment. The warning stays loud on purpose.
   console.warn(
-    "[Sync] safeStorage is not available — the sync token is being saved in PLAIN TEXT in " +
-      syncSettingsPath() +
+    `[Sync] safeStorage is not available — the ${what} is being saved in PLAIN TEXT in ` +
+      file +
       " (expected only in tests and the demo server, never in the installed app).",
   );
-  return { kind: "plain", data: token };
+  return { kind: "plain", data: secret };
 }
 
-function decryptToken(stored: StoredToken): string {
+/** The secret `encryptSecret` stored. Throws when it is encrypted and this environment cannot decrypt it. */
+export function decryptSecret(stored: StoredToken, what = "sync token"): string {
   if (stored.kind === "plain") return stored.data;
   if (!canEncryptToken()) {
-    throw new Error("The saved sync token is encrypted but this environment cannot decrypt it (no safeStorage).");
+    throw new Error(`The saved ${what} is encrypted but this environment cannot decrypt it (no safeStorage).`);
   }
   return safeStorage.decryptString(Buffer.from(stored.data, "base64"));
 }
+
+const encryptToken = (token: string) => encryptSecret(token);
+const decryptToken = (stored: StoredToken) => decryptSecret(stored);
 
 /** The saved configuration, or null when this device is local only. */
 export function loadSyncSettings(): SyncSettings | null {

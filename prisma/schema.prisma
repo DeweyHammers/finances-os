@@ -230,6 +230,13 @@ model Account {
   closed       Boolean              @default(false)
   sortOrder    Int                  @default(0)
   transactions AccountTransaction[]
+  // Schema version 5 (bank import, plans/bank-import.md). The connector's id
+  // of the bank account this app account mirrors; null = not fed by a bank.
+  // Unique: one bank account feeds one app account, which is what lets the
+  // matching (renderer/lib/bank-matching.ts) find "the" account of a bank
+  // transaction. Added LAST for the ALTER TABLE reason given on
+  // Income.baseHours.
+  bankAccountId String?             @unique
 }
 
 model AccountTransaction {
@@ -246,13 +253,43 @@ model AccountTransaction {
   inflowCents    Int                 @default(0)
   outflowCents   Int                 @default(0)
   isAdjustment   Boolean             @default(false)
-  cleared        Boolean             @default(true)
+  cleared        Boolean             @default(true) // false = still PENDING at the bank (only the bank import writes false; every form writes true)
+  // ── Schema version 5: bank import (plans/bank-import.md) ──────────────────
+  // All added LAST and nullable / defaulted, so a row typed by hand needs none
+  // of them and an older export loads with them empty.
+  //
+  // The connector's id of the bank transaction this row mirrors. While the
+  // purchase is pending it is the pending id; when it posts, the SAME row gets
+  // the posted id. Null = not linked to the bank (typed by hand, or the bank
+  // dropped it). Unique, so two imports of one bank transaction cannot both
+  // land (SQLite allows any number of NULLs in a unique index).
+  bankTransactionId String?          @unique
+  // The bank's own line for it, as last reported. Unlike `memo` the user
+  // cannot edit it, so it still says what the bank said after a rule or the
+  // user changed the memo.
+  bankDescription   String?
+  // The name the import settled on for the other party: the connector's
+  // cleaned merchant name, else the cleaned-up description, else the
+  // recipient of a person-to-person payment. Shown in the inbox, and its
+  // normalised form is the key a BankRule is looked up by.
+  bankMerchant      String?
+  // When the import CREATED this row; null = typed by hand (a typed row that
+  // was later linked to its bank transaction stays null).
+  importedAt        DateTime?
+  // The inbox: true while the row waits for the user (no rule covered it, a
+  // rule says "always ask", or the bank dropped a purchase the user had
+  // already edited). NULLABLE on purpose, default or not: a dump of a
+  // database made by an older build carries NULL for a column that build did
+  // not have (shared/data/transfer.ts → dumpDatabase), and loading that into
+  // a NOT NULL column fails. Read null as false.
+  needsReview       Boolean?         @default(false)
 }
 
 model Payee {
   id           String               @id @default(cuid())
   name         String               @unique
   transactions AccountTransaction[]
+  bankRules    BankRule[]
 }
 
 model BudgetCategoryGroup {
@@ -287,6 +324,7 @@ model BudgetCategoryItem {
   customCycle        String?                   // Q1-Q4 or null
   monthAssignments   BudgetMonth[]
   transactions       AccountTransaction[]
+  bankRules          BankRule[]
 }
 
 model BudgetMonth {
@@ -298,6 +336,66 @@ model BudgetMonth {
 
   @@unique([month, categoryItemId])
 }
+
+// ── Schema version 5: bank import (plans/bank-import.md) ────────────────────
+// None of the three tables below is an Optimize input: nothing here changes
+// the plan's signature or starts a re-plan.
+
+// "Assign once, never again": what to do with a bank transaction from one
+// merchant. Learned the first time the user assigns such a transaction, then
+// applied by the import (renderer/lib/bank-matching.ts, step 6).
+// One rule per merchant key + direction: money OUT to a store and money IN
+// from it (a refund) are different rules, and so are a paycheck and a payment
+// to the same name. Another spelling of the same merchant is another row.
+model BankRule {
+  id             String              @id @default(cuid())
+  merchantKey    String              // normalised name (bank-merchant-key.ts → normalizeMerchantKey), e.g. "corner market"
+  direction      String              // "OUT" (money leaves the account) | "IN"
+  kind           String              @default("CATEGORY") // "CATEGORY" (payee + Plan item) | "INCOME" (no category, memo "Income") | "ASK" (always to the inbox)
+  merchantName   String              // the name as first seen ("Corner Market"), for the rules list
+  payeeId        String?
+  payee          Payee?              @relation(fields: [payeeId], references: [id], onDelete: SetNull)
+  categoryItemId String?             // a CATEGORY rule whose Plan item was deleted has null here and sends its transactions to the inbox
+  categoryItem   BudgetCategoryItem? @relation(fields: [categoryItemId], references: [id], onDelete: SetNull)
+  createdAt      DateTime            @default(now())
+
+  @@unique([merchantKey, direction])
+}
+
+// One row per bank connection: what the Bank page lists, and where the cloud
+// job keeps its place. The cursor lives HERE, with the rows it filled, on
+// purpose: when the database is replaced by an older set (Sandbox Keep,
+// Import, a restored backup) the cursor goes back with it and the job fetches
+// the gap again. Written by the cloud job; the desktop reads it and changes
+// only the account choices. No key or token is ever stored here.
+model BankSync {
+  id                String    @id @default(cuid())
+  connectionId      String    @unique // the connector's id of the connection (not a secret: useless without the connector's keys)
+  bankName          String
+  importFromDay     Int?      // YYYYMMDD — nothing POSTED before this day is imported (the day of connecting). An Int for the reason given on IncomeOverride.payDate
+  cursor            String?   // the connector's "changes since" cursor; null = start from the beginning
+  accounts          String?   // JSON, written by the job: the connection's bank accounts [{ "id", "name", "mask", "subtype", "skip" }] — "skip": true is the user's "don't import"
+  lastCheckedAt     DateTime? // the last time the job asked the connector
+  lastTransactionAt DateTime? // the last time a check brought something new
+  lastError         String?   // the connector's error CODE of the last failed check (never its message text); null = fine
+  needsReconnect    Boolean   @default(false) // the bank wants the user to log in again
+  removedAt         DateTime? // set when the user removed the connection; imported rows and rules stay
+  createdAt         DateTime  @default(now())
+}
+
+// A phone that wants notifications: the push service's address for one
+// install of the phone app. Written by the phone (the second thing it writes,
+// after transactions), read by the cloud job. The address can change (a
+// reinstall, cleared data), so the phone hands it over again at every start.
+model PushDevice {
+  id        String   @id @default(cuid())
+  address   String   @unique // the push service's registration address for this install
+  platform  String   @default("android")
+  name      String?  // a label for the device, when the phone knows one
+  settings  String?  // JSON: which alerts this device wants (new transaction, low balance and its limit, deposit, fee, returned item); null = the defaults
+  updatedAt DateTime @default(now()) // the last time the phone confirmed the address
+}
+
 // Data-layer schema version (shared/data/schema.ts → SCHEMA_VERSION). One row
 // per applied version; the highest one is the database's version. The model
 // exists here so `prisma db push` keeps the table instead of dropping it; the

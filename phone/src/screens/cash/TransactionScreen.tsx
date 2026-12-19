@@ -177,7 +177,7 @@ export function TransactionScreen() {
     setBusy("save");
     setError(null);
     try {
-      await saveTransaction(writer, form, payees.data!, editingId);
+      await saveTransaction(writer, form, payees.data!, editingId, editingRow);
       leave();
     } catch (e) {
       setError(`Not saved. ${failureText(e)}`);

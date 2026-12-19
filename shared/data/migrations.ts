@@ -32,6 +32,17 @@
  *   5. migrations.test.ts builds a version-1 database from its frozen
  *      schema, migrates it and compares it column by column with a fresh one.
  *      Keep that passing; add the previous version's schema.sql as a fixture.
+ *   6. A column that must be UNIQUE is added plain and gets its index as a
+ *      separate CREATE UNIQUE INDEX (SQLite refuses ADD COLUMN … UNIQUE) — see
+ *      version 5.
+ *   7. A column added to an EXISTING table is NULLABLE, even when it has a
+ *      default. SQLite itself would accept NOT NULL DEFAULT …, but
+ *      transfer.ts → dumpDatabase carries NULL for a column its source does
+ *      not have (an export or a cloud database made by an older build), and
+ *      loading that NULL into a NOT NULL column fails the whole load. Found
+ *      with version 5's `needsReview` (migrations.test.ts → "dumps a
+ *      version-4 source"). Columns of a NEW table may be NOT NULL: an older
+ *      source has no rows for it.
  *
  * An OLDER app meeting a NEWER database is the other direction and is not
  * handled here: the schema gate (transfer.ts → schemaVersionGate, main/sync.ts)
@@ -137,6 +148,105 @@ function version4Statements(catalogue: Map<string, string>): string[] {
   return statements;
 }
 
+// ── Version 5 (Dec 2026): bank import ───────────────────────────────────────
+// Where an imported transaction came from at the bank, the rules learned from
+// the user's assignments, one row per bank connection (with the import's
+// cursor) and the phone's push address. See plans/bank-import.md → "data
+// model (schema 5)". None of it is a plan input.
+//
+// The app's first columns with a UNIQUE index added to an EXISTING table:
+// SQLite cannot ADD COLUMN … UNIQUE, so the column is appended plain and the
+// index created after it — which is also exactly what a fresh database has
+// (Prisma prints the index as its own statement).
+
+/** Account's new column, as Prisma declares it in a fresh database. */
+const V5_ACCOUNT_COLUMNS: Array<[name: string, ddl: string]> = [["bankAccountId", "TEXT"]];
+
+/**
+ * AccountTransaction's new columns, in the order they are appended
+ * (= schema.prisma order). `needsReview` has a default — existing rows read
+ * as false (not in the inbox) — but is NOT declared NOT NULL: see rule 7.
+ */
+const V5_TRANSACTION_COLUMNS: Array<[name: string, ddl: string]> = [
+  ["bankTransactionId", "TEXT"],
+  ["bankDescription", "TEXT"],
+  ["bankMerchant", "TEXT"],
+  ["importedAt", "DATETIME"],
+  ["needsReview", "BOOLEAN DEFAULT false"],
+];
+
+const V5_CREATE_BANK_RULE = `CREATE TABLE "BankRule" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "merchantKey" TEXT NOT NULL,
+    "direction" TEXT NOT NULL,
+    "kind" TEXT NOT NULL DEFAULT 'CATEGORY',
+    "merchantName" TEXT NOT NULL,
+    "payeeId" TEXT,
+    "categoryItemId" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "BankRule_payeeId_fkey" FOREIGN KEY ("payeeId") REFERENCES "Payee" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT "BankRule_categoryItemId_fkey" FOREIGN KEY ("categoryItemId") REFERENCES "BudgetCategoryItem" ("id") ON DELETE SET NULL ON UPDATE CASCADE
+)`;
+
+const V5_CREATE_BANK_SYNC = `CREATE TABLE "BankSync" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "connectionId" TEXT NOT NULL,
+    "bankName" TEXT NOT NULL,
+    "importFromDay" INTEGER,
+    "cursor" TEXT,
+    "accounts" TEXT,
+    "lastCheckedAt" DATETIME,
+    "lastTransactionAt" DATETIME,
+    "lastError" TEXT,
+    "needsReconnect" BOOLEAN NOT NULL DEFAULT false,
+    "removedAt" DATETIME,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`;
+
+const V5_CREATE_PUSH_DEVICE = `CREATE TABLE "PushDevice" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "address" TEXT NOT NULL,
+    "platform" TEXT NOT NULL DEFAULT 'android',
+    "name" TEXT,
+    "settings" TEXT,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`;
+
+/** `index name → CREATE statement`, in the order a fresh schema.sql lists them. */
+const V5_INDEXES: Array<[name: string, sql: string]> = [
+  ["Account_bankAccountId_key", 'CREATE UNIQUE INDEX "Account_bankAccountId_key" ON "Account"("bankAccountId")'],
+  [
+    "AccountTransaction_bankTransactionId_key",
+    'CREATE UNIQUE INDEX "AccountTransaction_bankTransactionId_key" ON "AccountTransaction"("bankTransactionId")',
+  ],
+  ["BankRule_merchantKey_direction_key", 'CREATE UNIQUE INDEX "BankRule_merchantKey_direction_key" ON "BankRule"("merchantKey", "direction")'],
+  ["BankSync_connectionId_key", 'CREATE UNIQUE INDEX "BankSync_connectionId_key" ON "BankSync"("connectionId")'],
+  ["PushDevice_address_key", 'CREATE UNIQUE INDEX "PushDevice_address_key" ON "PushDevice"("address")'],
+];
+
+function version5Statements(catalogue: Map<string, string>): string[] {
+  const statements: string[] = [];
+  // Columns first (one by one, so a file that has some of them gets the
+  // rest), then the new tables, then every index — an index needs its column
+  // or table to exist, and all of this runs in one transaction anyway.
+  const addColumns = (table: string, columns: Array<[string, string]>) => {
+    const sql = catalogue.get(table);
+    if (sql === undefined) return;
+    for (const [column, ddl] of columns) {
+      if (!sql.includes(`"${column}"`)) statements.push(`ALTER TABLE "${table}" ADD COLUMN "${column}" ${ddl}`);
+    }
+  };
+  addColumns("Account", V5_ACCOUNT_COLUMNS);
+  addColumns("AccountTransaction", V5_TRANSACTION_COLUMNS);
+  if (!catalogue.has("BankRule")) statements.push(V5_CREATE_BANK_RULE);
+  if (!catalogue.has("BankSync")) statements.push(V5_CREATE_BANK_SYNC);
+  if (!catalogue.has("PushDevice")) statements.push(V5_CREATE_PUSH_DEVICE);
+  for (const [name, sql] of V5_INDEXES) {
+    if (!catalogue.has(name)) statements.push(sql);
+  }
+  return statements;
+}
+
 /**
  * The DDL that takes `db` — a database that already HAS the app's tables, at
  * any older version — to this build's shape. Empty when nothing is missing.
@@ -148,5 +258,10 @@ export async function migrationStatements(db: SqlExecutor): Promise<string[]> {
   // No app tables at all (a brand-new file or cloud database): nothing to
   // migrate — it gets the whole current schema from schema.sql instead.
   if (!catalogue.has("Income")) return [];
-  return [...version2Statements(catalogue), ...version3Statements(catalogue), ...version4Statements(catalogue)];
+  return [
+    ...version2Statements(catalogue),
+    ...version3Statements(catalogue),
+    ...version4Statements(catalogue),
+    ...version5Statements(catalogue),
+  ];
 }

@@ -43,6 +43,12 @@ const config: CapacitorConfig = {
       // front spares the first frames a padded, then un-padded page.
       initialViewportFitValueHint: "cover",
     },
+    // Bank import spike, check 3 (plans/bank-import.md). Android shows a push
+    // by itself while the app is closed; with the app OPEN the plugin decides,
+    // and without this a notification would arrive silently and unseen.
+    PushNotifications: {
+      presentationOptions: ["alert", "sound"],
+    },
   },
 };
 

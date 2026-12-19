@@ -144,6 +144,10 @@ function App({ children }: { children: ReactNode }) {
     { name: "BudgetCategoryGroup" },
     { name: "BudgetCategoryItem" },
     { name: "BudgetMonth" },
+    // The bank import's rows (Bank page): the connections the cloud job
+    // writes, and the learned rules.
+    { name: "BankSync" },
+    { name: "BankRule" },
     // Sider header — groups Overview / Bills / Personal / Yearly Costs under
     // an "Expenses" label. Note: the group's internal name is BillsGroup but
     // it displays as "Expenses" to the user.

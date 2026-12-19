@@ -53,6 +53,11 @@ _archived
 /prisma/sync.json
 /prisma/replica.db*
 
+# Bank import (plans/bank-import.md): the cloud job's address and its key
+# (encrypted in the app, plain text outside Electron), beside the database
+# like sync.json. Never in git.
+/prisma/bank-job.json
+
 # Phone app (plans/phone-app.md). keystore/ holds the key every APK is signed
 # with, and its password — it lives ONLY on the dev PC (plus the user's private
 # backup) and must never reach this public repo. dist/ is Vite's output and
@@ -66,3 +71,24 @@ _archived
 # sync step, its sync.json and the local copy of the mock cloud — kept apart
 # from prisma/ so a tour run can never leave dev.db pointed at the mock.
 /prisma/demo/
+
+# Bank import spike (plans/bank-import.md). .secrets/ holds the connector's
+# keys, the read-only bank token and the REAL transactions the check script
+# downloads — they stay on the dev PC and must never reach this public repo.
+/cloud/spike/.secrets/
+
+# The bank import's cloud job (cloud/job): the copy of its config that wrangler
+# deploys from, with the id of one person's storage in it, and the state of a
+# local trial run. Made by scripts/bank-job.mjs; never committed.
+/cloud/job/.local/
+
+# Firebase's config for the phone app's push notifications (plans/bank-import.md).
+# Account-specific (project number, app id, an API key): downloaded by the user
+# from the Firebase console, never committed. Without it the APK simply builds
+# without push.
+/phone/android/app/google-services.json
+
+# Words that must never appear in a commit to this public repo (a bank's or an
+# employer's name, a project id): one per line, read by scripts/secret-scan.mjs.
+# The list is itself private. .private-words.example.txt shows the format.
+/.private-words.txt

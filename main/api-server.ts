@@ -21,12 +21,28 @@ import {
   exportDatabase,
   getSyncStatus,
   importDatabase,
+  enterDataRoute,
   noteLocalWrite,
   probeRemote,
   syncNow,
   resolveConflict,
   writeBlockReason,
 } from "./sync";
+import {
+  BankError,
+  checkBankConnections,
+  forgetBankJob,
+  getBankJobFacts,
+  getBankStatus,
+  handDatabaseToJob,
+  reconnectBank,
+  refreshBankJobDatabase,
+  removeBank,
+  saveBankJobSettings,
+  saveConnectorKeys,
+  setUpBankJob,
+  startBankConnection,
+} from "./bank";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -245,6 +261,9 @@ app.post("/api/sync/probe", async (req: Request, res: Response) => {
 app.post("/api/sync/connect", async (req: Request, res: Response) => {
   try {
     res.json(await connectSync({ url: req.body?.url, authToken: req.body?.token, source: req.body?.source }));
+    // The bank import's cloud job writes to this cloud database: when one is
+    // set up, it needs the new address and token (never fails the connect).
+    void refreshBankJobDatabase();
   } catch (error: any) {
     syncFailed(req, res, error);
   }
@@ -328,13 +347,131 @@ app.post(
   },
 );
 
+// ── Bank import: the connection to the cloud job (main/bank.ts) ──────────────
+// Registered BEFORE /api/:resource like the others, so "bank" is never taken
+// for a model. The keys travel only in POST bodies, are never logged (these
+// routes print no body) and never come back out: every answer is the status
+// (address + yes / no facts) or the address of a login page.
+function bankFailed(req: Request, res: Response, error: any) {
+  const status = error instanceof BankError ? error.status : 500;
+  if (status >= 500 && status !== 501 && status !== 502) console.error(`API Error ${req.method} ${req.url}:`, error);
+  res.status(status).json({
+    error: error.message,
+    ...(error instanceof BankError && error.code ? { code: error.code, details: error.detail } : {}),
+  });
+}
+
+app.get("/api/bank", (req: Request, res: Response) => {
+  try {
+    res.json(getBankStatus());
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+// Settings → Bank: the job's address and key, the connector's keys, forget.
+app.post("/api/bank/setup", async (req: Request, res: Response) => {
+  try {
+    res.json(await setUpBankJob({ url: req.body?.url, key: req.body?.key }));
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+app.post("/api/bank/connector-keys", async (req: Request, res: Response) => {
+  try {
+    res.json(await saveConnectorKeys({ clientId: req.body?.clientId, secret: req.body?.secret }));
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+app.post("/api/bank/forget", (req: Request, res: Response) => {
+  try {
+    res.json(forgetBankJob());
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+// Settings → Bank: what the job says about itself, how it imports, and the
+// hand-over of the cloud database it writes to.
+app.get("/api/bank/job", async (req: Request, res: Response) => {
+  try {
+    res.json(await getBankJobFacts());
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+app.post("/api/bank/job/settings", async (req: Request, res: Response) => {
+  try {
+    res.json(await saveBankJobSettings(req.body ?? {}));
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+app.post("/api/bank/database", async (req: Request, res: Response) => {
+  try {
+    res.json(await handDatabaseToJob());
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+app.post("/api/bank/connections/check", async (req: Request, res: Response) => {
+  try {
+    res.json(await checkBankConnections());
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+// The Bank page: add a bank, log in again, remove. The connection id is not
+// a secret (it is in the database), but it goes in the body like everything
+// else here.
+app.post("/api/bank/connections/start", async (req: Request, res: Response) => {
+  try {
+    res.json(await startBankConnection());
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+app.post("/api/bank/connections/reconnect", async (req: Request, res: Response) => {
+  try {
+    res.json(await reconnectBank(typeof req.body?.connectionId === "string" ? req.body.connectionId : ""));
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+app.post("/api/bank/connections/remove", async (req: Request, res: Response) => {
+  try {
+    res.json(await removeBank(typeof req.body?.connectionId === "string" ? req.body.connectionId : ""));
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
 // Writes are local even while synced (local-first since Oct 29 2026), so
 // they are refused only when the cloud database is newer than this app
 // (schema-version gate) or when a synced device has no local copy yet and
 // the cloud can't be reached to fetch one. Reads keep working either way.
 // A synchronous check: no probe, no network on the write path.
-app.use("/api/:resource", (req: Request, res: Response, next: NextFunction) => {
-  if (req.method === "GET" || req.method === "OPTIONS") {
+//
+// First, the replay's door (main/sync.ts → enterDataRoute, Dec 2026): while a
+// sync conflict is being settled the local copy is swapped for the cloud's,
+// and for those few seconds every data request WAITS here instead of failing
+// — a read would hit a closing store, a save would land in the copy that is
+// about to go. A save also tells the door when it is over (its journal entry
+// is written before its answer goes out).
+app.use("/api/:resource", async (req: Request, res: Response, next: NextFunction) => {
+  const isWrite = req.method !== "GET" && req.method !== "OPTIONS";
+  const leave = await enterDataRoute(isWrite);
+  res.once("close", leave);
+  if (!isWrite) {
     next();
     return;
   }
@@ -395,7 +532,17 @@ app.post("/api/batch", async (req: Request, res: Response) => {
   console.log(`POST /api/batch - ${operations.length} operations`);
   try {
     const results = await getStore().batch(operations);
-    noteLocalWrite(operations.length);
+    // What was written, row by row — a create with the row it became (its id
+    // is what later operations point at).
+    noteLocalWrite(
+      operations.map((op, i) =>
+        op.op === "create"
+          ? { op: "create" as const, resource: op.model.name, id: String((results[i] as any)[op.model.idColumn]), values: results[i] as Record<string, unknown> }
+          : op.op === "update"
+            ? { op: "update" as const, resource: op.model.name, id: op.id, values: op.values }
+            : { op: "delete" as const, resource: op.model.name, id: op.id },
+      ),
+    );
     res.json({ results });
   } catch (error: any) {
     failed(req, res, error, true);
@@ -436,7 +583,8 @@ app.post("/api/:resource", async (req: Request, res: Response) => {
     // The store normalises the body, drops a client-sent id and the legacy
     // relation keys, fills defaults and applies the Income primary rule.
     const item = await getStore().create(model, req.body ?? {});
-    noteLocalWrite();
+    // Noted as the row it became: a replay makes it again under the same id.
+    noteLocalWrite([{ op: "create", resource: model.name, id: String(item[model.idColumn]), values: item }]);
     res.json(item);
   } catch (error: any) {
     failed(req, res, error, true);
@@ -480,7 +628,8 @@ app.patch("/api/:resource/:id", async (req: Request, res: Response) => {
     // first save (a brand-new database has no settings row yet); every other
     // missing row is a 500, as under Prisma.
     const item = await getStore().update(model, id, req.body ?? {});
-    noteLocalWrite();
+    // Noted as the body that was sent: a replay changes the same fields again.
+    noteLocalWrite([{ op: "update", resource: model.name, id, values: req.body ?? {} }]);
     res.json(item);
   } catch (error: any) {
     failed(req, res, error, true);
@@ -500,7 +649,7 @@ app.delete("/api/:resource/:id", async (req: Request, res: Response) => {
     // BudgetCategoryItem: the store snapshots the item's name onto its
     // transactions first, so the historical category stays visible.
     await getStore().remove(model, id);
-    noteLocalWrite();
+    noteLocalWrite([{ op: "delete", resource: model.name, id }]);
     res.json({ success: true });
   } catch (error: any) {
     failed(req, res, error);

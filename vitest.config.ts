@@ -31,6 +31,8 @@ export default defineConfig({
       // The phone app (plans/phone-app.md). Only phone/src: phone/android and
       // phone/dist hold generated files.
       "phone/src/**/*.test.{ts,tsx}",
+      // The bank import's cloud job (plans/bank-import.md): its own functions on stand-ins.
+      "cloud/job/**/*.test.ts",
     ],
     coverage: {
       include: [

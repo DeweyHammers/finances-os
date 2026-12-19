@@ -2,7 +2,7 @@
   "private": true,
   "name": "finances-os",
   "description": "Finances OS Desktop Application",
-  "version": "0.15.6",
+  "version": "0.22.2",
   "author": "Richard Dewey Hammers",
   "license": "MIT",
   "main": "app/main.js",
@@ -22,7 +22,8 @@
     "deploy:prod": "node scripts/deploy-prod.mjs",
     "phone:dev": "vite --config phone/vite.config.ts",
     "phone:build": "node scripts/phone-build.mjs",
-    "phone:assets": "node scripts/phone-assets.mjs"
+    "phone:assets": "node scripts/phone-assets.mjs",
+    "bank-job:deploy": "node scripts/bank-job.mjs deploy"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
@@ -60,6 +61,7 @@
     "@capacitor/cli": "9.1.0",
     "@capacitor/core": "9.1.0",
     "@capacitor/preferences": "9.0.2",
+    "@capacitor/push-notifications": "9.0.2",
     "@prisma/client": "^6.19.3",
     "@tanstack/react-query": "5.97.0",
     "@testing-library/jest-dom": "^6.9.1",

@@ -6,8 +6,9 @@
  * changes waiting" (the app keeps working on the local copy; the changes go
  * up when the cloud is back), amber "Paused · sandbox", red "Update needed"
  * when the cloud database is newer than this app, red "Needs your choice"
- * when the cloud changed while this PC had unpushed changes (settled in
- * Settings → Phone & sync).
+ * when the cloud changed while this PC had unpushed changes AND the app could
+ * not combine the two by itself (main/sync.ts → replay, Dec 2026; settled in
+ * Settings → Phone & sync). While it is combining, the row says Syncing….
  *
  * It renders NOTHING until a cloud database is configured (see
  * useConnectionStatus): on a local-only install there is nothing to report
@@ -98,7 +99,7 @@ function describe(status: Status): { color: string; label: string; detail?: stri
         label: "Needs your choice",
         detail: pending > 0 ? `${waiting} · cloud changed too` : "The cloud changed too",
         help:
-          "Your cloud database was changed from another device while this PC had changes that had not reached it yet. Nothing is merged or lost: open Settings → Phone & sync and choose which side to keep. Until then this PC keeps working on its own copy.",
+          "Your cloud database was changed from another device while this PC had changes that had not reached it yet, and the app could not combine the two by itself (it usually does). Nothing is lost: open Settings → Phone & sync and choose which side to keep. Until then this PC keeps working on its own copy.",
       };
     case "paused":
       return { color: AMBER, label: "Paused", detail: "Sandbox active", help: "Sync is paused while the sandbox is active. Keep or Discard it to resume." };

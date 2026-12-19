@@ -7,18 +7,26 @@
  * click. Highlights when active. Exposes an on-hover pencil icon that fires
  * `onEdit(id)` (bubbling is stopped so the parent row's navigation doesn't
  * also trigger). Rendered by CustomSider inside the Cash <Collapse>.
+ *
+ * While imported bank transactions of this account wait for a category (the
+ * inbox above its ledger, Dec 2026) a small amber count sits between the name
+ * and the balance. It is gone when nothing waits.
  */
 
-import { Box, IconButton, Typography } from "@mui/material";
+import { Box, IconButton, Tooltip, Typography } from "@mui/material";
 import EditIcon from "@mui/icons-material/Edit";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { formatMoney } from "../../lib/cents";
+import { waitingCountLabel } from "../../lib/bank-inbox";
+import { tooltipStyleProps, TooltipBody, TOOLTIP_AMBER } from "../../lib/tooltip-styles";
 
 interface SiderAccountRowProps {
   id: string;
   name: string;
   balanceCents: number;
   onEdit: (id: string) => void;
+  /** How many imported transactions of this account wait for a category (0 or left out = no badge). */
+  waitingCount?: number;
 }
 
 export const SiderAccountRow = ({
@@ -26,6 +34,7 @@ export const SiderAccountRow = ({
   name,
   balanceCents,
   onEdit,
+  waitingCount = 0,
 }: SiderAccountRowProps) => {
   const router = useRouter();
   const pathname = usePathname();
@@ -112,6 +121,33 @@ export const SiderAccountRow = ({
       >
         {name}
       </Typography>
+      {/* The bank inbox's count: only while something waits. */}
+      {waitingCount > 0 && (
+        <Tooltip {...tooltipStyleProps(TOOLTIP_AMBER)} placement="top" arrow title={<TooltipBody>{waitingCountLabel(waitingCount)}</TooltipBody>}>
+          <Box
+            component="span"
+            role="status"
+            aria-label={waitingCountLabel(waitingCount)}
+            data-testid="sider-inbox-count"
+            sx={{
+              ml: 0.75,
+              px: 0.75,
+              minWidth: 18,
+              textAlign: "center",
+              borderRadius: 999,
+              bgcolor: `${TOOLTIP_AMBER}2e`,
+              color: TOOLTIP_AMBER,
+              fontSize: "0.7rem",
+              fontWeight: 900,
+              lineHeight: 1.6,
+              fontVariantNumeric: "tabular-nums",
+              flexShrink: 0,
+            }}
+          >
+            {waitingCount}
+          </Box>
+        </Tooltip>
+      )}
       <Typography
         sx={{
           fontSize: "0.9rem",

@@ -12,9 +12,11 @@
  *                         and "Forget this device" (confirmed): back to local
  *                         only, the data stays here, the token is removed.
  *                         Since Oct 29 2026 changes are saved on this PC
- *                         first and pushed in the background, so a Conflict
- *                         row appears when the cloud changed while this PC
- *                         had unpushed changes: "Use the cloud's copy" or
+ *                         first and pushed in the background. When the cloud
+ *                         changed while this PC had unpushed changes the app
+ *                         combines the two by itself (Dec 2026) and says so
+ *                         in a quiet notice; only when it cannot does a
+ *                         Conflict row appear: "Use the cloud's copy" or
  *                         "Keep this PC's changes", each confirmed, each
  *                         with a .bak of the side that loses.
  *   Both                  Export (a plain SQLite download) and Import (a file
@@ -254,14 +256,41 @@ export const SyncSection = ({ docsUrl, toast }: SyncSectionProps) => {
         </Alert>
       )}
 
-      {/* The cloud changed while this PC had unpushed changes: the user picks a side, nothing is merged. */}
+      {/* The app combined this PC's unsent changes with another device's by itself (main/sync.ts → replay).
+          Said once, quietly, with where the safety copy is — nothing for the user to do. */}
+      {configured && !conflict && status?.lastReplay && (
+        <Alert severity="info" sx={{ my: 1.5, borderRadius: 2 }} data-testid="sync-combined">
+          At {new Date(status.lastReplay.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} your cloud
+          database had been changed from another device while this PC had changes that had not reached it yet. The two
+          were combined: {status.lastReplay.applied === 1 ? "1 change" : `${status.lastReplay.applied} changes`} from
+          this PC {status.lastReplay.applied === 1 ? "was" : "were"} made again on top of the other device&apos;s.
+          {status.lastReplay.skipped > 0 && (
+            <>
+              {" "}
+              {status.lastReplay.skipped === 1 ? "1 change was" : `${status.lastReplay.skipped} changes were`} left out
+              because the row had been deleted on the other device.
+            </>
+          )}
+          {status.lastReplay.backupPath && (
+            <>
+              {" "}
+              This PC&apos;s data from just before is kept at{" "}
+              <code style={{ fontSize: "0.78rem" }}>{status.lastReplay.backupPath}</code>.
+            </>
+          )}
+        </Alert>
+      )}
+
+      {/* The cloud changed while this PC had unpushed changes and the app could not combine the two by itself
+          (it usually can): the user picks a side. */}
       {configured && conflict && (
         <>
           <Alert severity="error" sx={{ my: 1.5, borderRadius: 2 }} data-testid="sync-conflict">
             Your cloud database was changed from another device while this PC had {pending > 0 ? pendingText : "changes"}{" "}
-            that had not reached it yet. The two can&apos;t be combined automatically. Choose which side to keep; the other
-            side is saved as a backup beside the database first. Until you choose, this PC keeps working on its own copy
-            and nothing is sent to the cloud.
+            that had not reached it yet. The app could not combine the two by itself.
+            {status?.conflict?.reason ? <> {status.conflict.reason}</> : null} Choose which side to keep; the other side
+            is saved as a backup beside the database first. Until you choose, this PC keeps working on its own copy and
+            nothing is sent to the cloud.
           </Alert>
           <Row
             label="Settle the conflict"

@@ -35,6 +35,7 @@ const NUMERIC_KEYS = new Set([
   "workWeekStart",
   "dueDateKey",
   "dueMonth",
+  "importFromDay",
 ]);
 
 /**
