@@ -20,6 +20,8 @@
  * or edited there (the plan: transactions only; a transfer is two rows and an
  * adjustment belongs to the account dialogs on the desktop).
  */
+import { bankEditOverrides } from "../../../renderer/lib/bank-inbox";
+import type { LedgerRow } from "../../../renderer/lib/bank-matching";
 import {
   emptyTransactionState,
   stateToValues,
@@ -256,12 +258,20 @@ export interface TransactionWriter {
  *
  * A new payee that was created before a failing transaction write stays —
  * harmless (it is a name in a list), and the retry then finds it by name.
+ *
+ * `before` is the row being edited, as it was. It matters for a row that
+ * came from the BANK (plans/bank-import.md): the form always says "posted"
+ * (`cleared: true`), which is wrong for a purchase the bank still shows as
+ * pending, and a waiting row that gets its Plan item here has to leave the
+ * inbox. The desktop's edit form has the same two corrections, from the same
+ * function (`bankEditOverrides`). A typed row is saved exactly as before.
  */
 export async function saveTransaction(
   writer: TransactionWriter,
   form: PhoneTransactionForm,
   payees: readonly PayeeRow[],
   editingId: string | null,
+  before: TransactionRow | null = null,
 ): Promise<Record<string, unknown>> {
   const problem = formProblem(form);
   if (problem) throw new Error(problem);
@@ -273,7 +283,7 @@ export async function saveTransaction(
     payeeId = existing ? existing.id : String((await writer.create("Payee", { name })).id);
   }
   const values = transactionValues(form, payeeId);
-  return editingId
-    ? writer.update("AccountTransaction", editingId, values)
-    : writer.create("AccountTransaction", values);
+  if (!editingId) return writer.create("AccountTransaction", values);
+  const overrides = before ? bankEditOverrides(before as unknown as LedgerRow, values) : {};
+  return writer.update("AccountTransaction", editingId, { ...values, ...overrides });
 }

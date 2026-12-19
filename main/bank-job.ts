@@ -5,7 +5,7 @@
  * The app never talks to the bank or to the bank connector itself. It talks
  * to the user's own small cloud job, which is the only holder of the
  * connector's secret and of the read-only bank tokens. Everything the Bank
- * page and Settings need from that job goes through the five calls of
+ * page and Settings need from that job goes through the calls of
  * `BankJob` below, and nothing else in the app knows how the job is reached.
  *
  *   verify()               "is this address the job, and is this its key?"
@@ -16,6 +16,12 @@
  *   startReconnect(id)     "Log in again": the same page in its update form
  *   removeConnection(id)   "Remove": the connector forgets the connection,
  *                          the job deletes its token and marks the row
+ *   setDatabase(db)        hand the job the cloud database it writes to (the
+ *                          address and token this PC already holds for sync)
+ *   setSettings(s)         how often the job asks for a read; whether rules
+ *                          assign by themselves or only suggest
+ *   checkConnections()     "look now": finish a login that is done, start a
+ *                          bank's first import once its accounts have answers
  *
  * WHAT A CALL DOES NOT DO. The job answers a start with an ADDRESS, not with
  * a bank: the login happens on the connector's and the bank's own pages, and
@@ -24,15 +30,13 @@
  * other row — through the ordinary sync. So the Bank page never gets a bank
  * back from this module; it watches the `BankSync` list.
  *
- * THE TRANSPORT IS THE ONLY THING PART 4 SWAPS. `BankJob` is built on a
- * `BankJobTransport`: one function that takes a door's name and a body and
- * returns the job's answer. Today the only transport is the made-up stand-in
- * (main/bank-job-standin.ts — no network, made-up banks, for the tests and
- * the browser check). The real one (HTTPS to the job's address, the key in a
- * header, and the job PROVING it is the job before anything secret is sent —
- * the lesson of the spike's misdirected keys) is written together with the
- * job's doors in part 4 and goes into `transportFor` below. No screen, route
- * or test changes for that.
+ * ONE FUNCTION REACHES THE JOB. `BankJob` is built on a `BankJobTransport`:
+ * a function that takes a door's name and a body and returns the job's
+ * answer. There are two: the real one (main/bank-job-transport.ts — HTTPS,
+ * the job PROVES it is the job before anything is sent to it, and the key
+ * itself is never sent: the lesson of the spike's misdirected keys), and the
+ * made-up stand-in (main/bank-job-standin.ts — no network, made-up banks, for
+ * the tests and the demo app). `transportFor` below picks.
  *
  * No Electron imports. The one import below is the stand-in, which is only
  * ever CALLED when the environment switches it on (see `transportFor`). The
@@ -40,9 +44,18 @@
  * while it loads, only inside functions.
  */
 import { standInTransport } from "./bank-job-standin";
+import { httpsTransport } from "./bank-job-transport";
 
-/** The doors of the cloud job the desktop knocks on. Part 4 builds them on the job under these names. */
-export type BankJobDoor = "verify" | "connector-keys" | "connections/start" | "connections/reconnect" | "connections/remove";
+/** The doors of the cloud job the desktop knocks on (cloud/job/src/job.ts → DOORS, under these names). */
+export type BankJobDoor =
+  | "verify"
+  | "connector-keys"
+  | "database"
+  | "settings"
+  | "connections/start"
+  | "connections/reconnect"
+  | "connections/remove"
+  | "connections/check";
 
 /** One request to the job: the door and its body in, the job's JSON answer out. Throws `BankJobError` when the job says no. */
 export type BankJobTransport = (door: BankJobDoor, body: Record<string, unknown>) => Promise<unknown>;
@@ -53,7 +66,11 @@ export type BankJobTransport = (door: BankJobDoor, body: Record<string, unknown>
  *   UNREACHABLE       nothing answered at the address (offline, a typo)
  *   NOT_THE_JOB       something answered, but it could not prove it is the job
  *   WRONG_KEY         it is the job, and the key is not its key
+ *   NOT_CLAIMED       it is a job nobody has asked for its key yet
+ *   STALE             this PC's clock and the job's are more than five minutes apart
  *   NO_CONNECTOR_KEYS the job has no connector keys yet (or they were refused)
+ *   NO_DATABASE       the job has not been handed the cloud database yet
+ *   DATABASE_REFUSED  the cloud database did not answer the job
  *   CONNECTOR_REFUSED the connector said no (its code is in `detail`: a
  *                     wrong key, the plan's limit of connections, …)
  *   UNKNOWN_CONNECTION the job knows no connection with that id
@@ -64,7 +81,11 @@ export type BankJobErrorCode =
   | "UNREACHABLE"
   | "NOT_THE_JOB"
   | "WRONG_KEY"
+  | "NOT_CLAIMED"
+  | "STALE"
   | "NO_CONNECTOR_KEYS"
+  | "NO_DATABASE"
+  | "DATABASE_REFUSED"
   | "CONNECTOR_REFUSED"
   | "UNKNOWN_CONNECTION"
   | "NOT_AVAILABLE"
@@ -88,6 +109,32 @@ export interface BankJobFacts {
   jobVersion: string;
   /** True when the job already holds the connector's keys. */
   connectorKeys: boolean;
+  /** True when the job holds a cloud database to write to. */
+  database: boolean;
+  /** The schema version the job was built for; it writes to no other. Null when it did not say. */
+  schemaVersion: number | null;
+  settings: BankJobSettings;
+}
+
+/** How the job works, as far as the user decides it (cloud/job/src/job.ts → JobSettings). */
+export interface BankJobSettings {
+  /** Minutes between requests to the connector to read the bank; 0 = never ask. */
+  askMinutes: number;
+  /** Rules suggest and never assign: every imported transaction waits in the inbox. */
+  suggestOnly: boolean;
+}
+
+/** What a job that says nothing about its settings is taken to do: the careful choice. */
+export const DEFAULT_BANK_JOB_SETTINGS: BankJobSettings = { askMinutes: 30, suggestOnly: true };
+/** The intervals the job accepts. */
+export const BANK_ASK_MINUTES = [0, 10, 30, 60, 180] as const;
+
+function readSettings(value: unknown): BankJobSettings {
+  const raw = (value ?? {}) as { askMinutes?: unknown; suggestOnly?: unknown };
+  return {
+    askMinutes: (BANK_ASK_MINUTES as readonly number[]).includes(Number(raw.askMinutes)) ? Number(raw.askMinutes) : DEFAULT_BANK_JOB_SETTINGS.askMinutes,
+    suggestOnly: typeof raw.suggestOnly === "boolean" ? raw.suggestOnly : DEFAULT_BANK_JOB_SETTINGS.suggestOnly,
+  };
 }
 
 /** The answer to "Add a bank" / "Log in again". */
@@ -103,9 +150,14 @@ export interface BankJobLink {
 export interface BankJob {
   verify(): Promise<BankJobFacts>;
   setConnectorKeys(keys: { clientId: string; secret: string }): Promise<void>;
-  startConnection(): Promise<BankJobLink>;
+  /** `today`: this PC's calendar day (YYYYMMDD) — the first day the new bank is imported from. */
+  startConnection(today: number): Promise<BankJobLink>;
   startReconnect(connectionId: string): Promise<BankJobLink>;
   removeConnection(connectionId: string): Promise<void>;
+  setDatabase(database: { url: string; token: string }): Promise<void>;
+  setSettings(settings: Partial<BankJobSettings>): Promise<BankJobSettings>;
+  /** How many login pages are still open, after the job looked. */
+  checkConnections(): Promise<{ open: number }>;
 }
 
 /** A link is only ever an https address (or nothing): never open what the job's answer does not clearly make one. */
@@ -118,20 +170,36 @@ function readLink(answer: unknown): BankJobLink {
 export function createBankJob(transport: BankJobTransport): BankJob {
   return {
     async verify() {
-      const answer = (await transport("verify", {})) as { jobVersion?: unknown; connectorKeys?: unknown } | null;
-      return { jobVersion: typeof answer?.jobVersion === "string" ? answer.jobVersion : "unknown", connectorKeys: answer?.connectorKeys === true };
+      const answer = (await transport("verify", {})) as { jobVersion?: unknown; connectorKeys?: unknown; database?: unknown; schemaVersion?: unknown; settings?: unknown } | null;
+      return {
+        jobVersion: typeof answer?.jobVersion === "string" ? answer.jobVersion : "unknown",
+        connectorKeys: answer?.connectorKeys === true,
+        database: answer?.database === true,
+        schemaVersion: Number.isInteger(answer?.schemaVersion) ? Number(answer?.schemaVersion) : null,
+        settings: readSettings(answer?.settings),
+      };
     },
     async setConnectorKeys(keys) {
       await transport("connector-keys", { clientId: keys.clientId, secret: keys.secret });
     },
-    async startConnection() {
-      return readLink(await transport("connections/start", {}));
+    async startConnection(today) {
+      return readLink(await transport("connections/start", { today }));
     },
     async startReconnect(connectionId) {
       return readLink(await transport("connections/reconnect", { connectionId }));
     },
     async removeConnection(connectionId) {
       await transport("connections/remove", { connectionId });
+    },
+    async setDatabase(database) {
+      await transport("database", { url: database.url, token: database.token });
+    },
+    async setSettings(settings) {
+      return readSettings(((await transport("settings", { ...settings })) as { settings?: unknown } | null)?.settings);
+    },
+    async checkConnections() {
+      const answer = (await transport("connections/check", {})) as { open?: unknown } | null;
+      return { open: Number(answer?.open) || 0 };
     },
   };
 }
@@ -155,19 +223,14 @@ export function __setBankJobTransportForTests(make: ((address: string, key: stri
 }
 
 /**
- * The transport for a job at `address` with `key`.
- *
- * PART 4 PUTS THE REAL ONE HERE: an HTTPS transport that (1) makes the
- * address prove it is the job without being sent the key, then (2) signs each
- * request with the key. Until then a build without the stand-in says plainly
- * that it cannot reach a job, instead of pretending.
+ * The transport for a job at `address` with `key`: the real one
+ * (main/bank-job-transport.ts), unless the environment switched the made-up
+ * stand-in on or a test put its own in.
  */
 function transportFor(address: string, key: string): BankJobTransport {
   if (transportOverride) return transportOverride(address, key);
   if (isBankStandInEnabled()) return standInTransport(address, key);
-  return async () => {
-    throw new BankJobError("NOT_AVAILABLE", "This version of the app cannot talk to a cloud job yet.");
-  };
+  return httpsTransport(address, key);
 }
 
 /** The job at `address`, reached with `key`. */

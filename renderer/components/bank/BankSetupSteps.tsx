@@ -78,7 +78,12 @@ export const BankSetupSteps = ({ status, onOpenSettings, guideHref }: BankSetupS
           </Typography>
           {halfWay && (
             <Typography variant="body2" sx={{ color: "#fbbf24", mt: 1, fontWeight: 700 }}>
-              Your cloud job is connected. The bank connector&apos;s keys are still missing.
+              {/* Which half is missing: the connector's keys, or the cloud database the job writes to. */}
+              {!status?.connectorKeysSavedAt
+                ? "Your cloud job is connected. The bank connector's keys are still missing."
+                : status.syncConfigured
+                  ? "Your cloud job is connected, but does not have your cloud database yet."
+                  : "Your cloud job is connected. It writes into your cloud database, so sync has to be on first (Settings → Phone & sync)."}
             </Typography>
           )}
           {/* The button and the guide link wrap as two whole pieces on a phone. */}

@@ -1422,3 +1422,69 @@ describe("person-to-person payments are untouched by the specific key", () => {
     expect(refund).toMatchObject({ step: "rule", detail: "refund", ruleId: "r-market" });
   });
 });
+
+// ── Suggest-only: the import's first week ───────────────────────────────────
+
+describe("suggest-only — a rule suggests and never assigns", () => {
+  const suggestOnly = (transactions: LedgerRow[] = []) => context(transactions, { suggestOnly: true });
+
+  it("a Plan item rule: the row waits as imported, with the rule as its suggestion", () => {
+    const d = matchBankTransaction(txn("m1", { amount: 42.1 }), suggestOnly());
+    expect(d).toMatchObject({ step: "suggestion", detail: "suggest-only", ruleId: null, announce: "new", suggestion: { ruleId: "r-market", merchantName: "Corner Market", score: 1 } });
+    expect(d.create).toMatchObject({ payeeId: null, categoryItemId: null, needsReview: true, bankMerchant: "Corner Market", outflowCents: 4210 });
+    // The memo is the bank's own line: the row is "exactly as imported".
+    expect(d.create!.memo).toBe(d.create!.bankDescription);
+  });
+
+  it("an Income rule: no Income memo yet — the Plan does not see a paycheck until the user says so", () => {
+    const paycheck = txn("p1", { amount: -700, name: "ACME PAYROLL", merchant_name: "Acme Payroll", original_description: "ACME PAYROLL DIRECT DEP", counterparties: [], personal_finance_category: { primary: "INCOME" } });
+    const d = matchBankTransaction(paycheck, suggestOnly());
+    expect(d).toMatchObject({ step: "suggestion", detail: "suggest-only", suggestion: { ruleId: "r-pay" } });
+    expect(d.create).toMatchObject({ categoryItemId: null, memo: "ACME PAYROLL DIRECT DEP", needsReview: true, inflowCents: 70000 });
+    expect(d.create!.memo).not.toBe(INCOME_MEMO);
+  });
+
+  it("a refund is held back the same way", () => {
+    const d = matchBankTransaction(txn("m1", { amount: -5 }), suggestOnly());
+    expect(d).toMatchObject({ step: "suggestion", detail: "suggest-only", suggestion: { ruleId: "r-market" } });
+    expect(d.create).toMatchObject({ categoryItemId: null, needsReview: true });
+  });
+
+  it("an 'always ask' rule is unchanged: it asks anyway", () => {
+    const d = matchBankTransaction(txn("g1", { name: "MEGAMART", merchant_name: "Megamart", original_description: "MEGAMART", counterparties: [] }), suggestOnly());
+    expect(d).toMatchObject({ step: "rule", detail: "ask", ruleId: "r-mega" });
+  });
+
+  it("a waiting row reported again is NOT given to its rule", () => {
+    const waiting = row("w1", {
+      memo: "JUICE BAR ANYTOWN CA",
+      outflowCents: 450,
+      cleared: false,
+      bankTransactionId: "j-pending",
+      bankDescription: "JUICE BAR ANYTOWN CA",
+      bankMerchant: "Juice Bar",
+      importedAt: "2026-12-14T18:00:00.000Z",
+      needsReview: true,
+    });
+    const posted = juice("j-posted", { pending_transaction_id: "j-pending", date: "2026-12-16" });
+    const held = matchBankTransaction(posted, suggestOnly([waiting]));
+    expect(held).toMatchObject({ step: "posted", ruleId: null });
+    expect(held.update).not.toHaveProperty("categoryItemId");
+    expect(held.update).not.toHaveProperty("needsReview");
+    // Without the switch the same report hands the row to the rule.
+    expect(matchBankTransaction(posted, context([waiting]))).toMatchObject({ ruleId: "r-juice", update: { categoryItemId: "c-fun", needsReview: false } });
+  });
+
+  it("typed-in matches and transfers work as always", () => {
+    const typed = row("t1", { outflowCents: 4210, date: "2026-12-14T09:00:00.000Z", categoryItemId: "c-groceries" });
+    expect(matchBankTransaction(txn("m1", { amount: 42.1 }), suggestOnly([typed]))).toMatchObject({ step: "typed", detail: "linked", rowId: "t1" });
+  });
+
+  it("a whole answer: nothing is assigned, and a dropped hold that nobody touched is still deleted", () => {
+    const first = planBankSync({ added: [txn("m1", { pending: true }), juice("j1", { pending: true })] }, suggestOnly());
+    const rows = applyPlan([], first, "s");
+    expect(rows.every((r) => r.needsReview === true && !r.categoryItemId && !r.payeeId)).toBe(true);
+    const second = planBankSync({ removed: [{ transaction_id: "j1" }] }, suggestOnly(rows));
+    expect(second.decisions[0]).toMatchObject({ step: "gone", detail: "deleted" });
+  });
+});

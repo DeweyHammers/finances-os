@@ -1,0 +1,25 @@
+{
+  // The bank import's cloud job (cloud/job/src/index.ts), for Cloudflare's
+  // free plan. A GENERIC program: there is no secrets file and nothing of any
+  // user's in here. Everything the job needs is handed to it by the desktop
+  // app (Settings → Bank) and kept in its own storage.
+  //
+  // This is a TEMPLATE. `npm run bank-job:deploy` copies it to
+  // cloud/job/.local/wrangler.jsonc (gitignored) and deploys that copy. Why a
+  // copy: on the first deploy wrangler creates the job's storage and writes
+  // its id back into the config it was given — a value of one person's cloud
+  // account, which must not land in this public repo.
+  "name": "finances-os-bank",
+  // Relative to the COPY in cloud/job/.local/.
+  "main": "../src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // The job's private storage. No id on purpose: wrangler creates it on the first deploy.
+  "kv_namespaces": [{ "binding": "STORE" }],
+  // Every 10 minutes (job.ts → TICK_MINUTES must say the same). How often the
+  // job ASKS for the bank to be read is a setting in the app, not this line.
+  "triggers": { "crons": ["*/10 * * * *"] },
+  // Workers Logs: where CPU time per run can be read ($workers.cpuTimeMs).
+  "observability": { "enabled": true },
+  // The connector's address. The job accepts only the connector's own two.
+  "vars": { "PLAID_BASE_URL": "https://production.plaid.com" }
+}

@@ -58,7 +58,7 @@ import { CancelButton } from "../shared/CancelButton";
 import { ConfirmDeleteDialog } from "../shared/ConfirmDeleteDialog";
 import { useSettingsDialog } from "../settings/SettingsDialogContext";
 import { useSandbox } from "../sandbox/SandboxContext";
-import { BankApiError, reconnectBank, removeBank, startBankConnection } from "../../lib/bank-api";
+import { BankApiError, checkBankConnections, reconnectBank, removeBank, startBankConnection } from "../../lib/bank-api";
 import { useBankStatus } from "../../lib/use-bank-status";
 import { applyBatch } from "../../lib/batch-api";
 import { notifyLocalWrite, useConnectionStatus } from "../../lib/use-connection-status";
@@ -89,6 +89,15 @@ export const BANK_WATCH_INTERVAL_MS = 2000;
 export const BANK_WATCH_FOR_MS = 10 * 60 * 1000;
 /** While watching and synced: ask for a sync this often, so the job's row is pulled without waiting for the 60 s timer. */
 const WATCH_SYNC_EVERY = 5;
+/**
+ * While watching: ask the JOB to look this often (every 6 seconds). The
+ * connector reports a finished login to the job by itself — this is the net
+ * for a report that is late or lost, and the only way a "log in again" is
+ * noticed at once.
+ */
+const WATCH_CHECK_EVERY = 3;
+/** After an account choice is saved: how long until the job is asked to look (the save has to reach the cloud first). */
+const FIRST_IMPORT_NUDGE_MS = 8000;
 
 // The page shares these lists with other mounted pieces (the sider reads
 // Account), so its queries stay quiet (CLAUDE.md → "Refine notifications").
@@ -169,6 +178,8 @@ export const BankPage = () => {
       }
       ticks += 1;
       if (syncedRef.current && ticks % WATCH_SYNC_EVERY === 0) void syncNowRef.current?.();
+      // Errors are not shown: the next look, or the job's own schedule, gets there.
+      if (ticks % WATCH_CHECK_EVERY === 0) void checkBankConnections().catch(() => undefined);
       void banksQuery.refetch();
     }, BANK_WATCH_INTERVAL_MS);
     return () => clearInterval(timer);
@@ -290,6 +301,11 @@ export const BankPage = () => {
       if (operations.length > 0) {
         await applyBatch(operations);
         await afterBatch("Account", "BankSync");
+        // A bank's first import starts once every one of its accounts has an
+        // answer. The job would notice at its next scheduled run (up to ten
+        // minutes); asked now — a few seconds on, when this save has reached
+        // the cloud — it starts at once. Nothing is shown if the ask fails.
+        setTimeout(() => void checkBankConnections().catch(() => undefined), FIRST_IMPORT_NUDGE_MS);
       }
       setPicking(null);
     } catch (e: any) {

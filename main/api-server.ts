@@ -30,10 +30,15 @@ import {
 } from "./sync";
 import {
   BankError,
+  checkBankConnections,
   forgetBankJob,
+  getBankJobFacts,
   getBankStatus,
+  handDatabaseToJob,
   reconnectBank,
+  refreshBankJobDatabase,
   removeBank,
+  saveBankJobSettings,
   saveConnectorKeys,
   setUpBankJob,
   startBankConnection,
@@ -256,6 +261,9 @@ app.post("/api/sync/probe", async (req: Request, res: Response) => {
 app.post("/api/sync/connect", async (req: Request, res: Response) => {
   try {
     res.json(await connectSync({ url: req.body?.url, authToken: req.body?.token, source: req.body?.source }));
+    // The bank import's cloud job writes to this cloud database: when one is
+    // set up, it needs the new address and token (never fails the connect).
+    void refreshBankJobDatabase();
   } catch (error: any) {
     syncFailed(req, res, error);
   }
@@ -381,6 +389,40 @@ app.post("/api/bank/connector-keys", async (req: Request, res: Response) => {
 app.post("/api/bank/forget", (req: Request, res: Response) => {
   try {
     res.json(forgetBankJob());
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+// Settings → Bank: what the job says about itself, how it imports, and the
+// hand-over of the cloud database it writes to.
+app.get("/api/bank/job", async (req: Request, res: Response) => {
+  try {
+    res.json(await getBankJobFacts());
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+app.post("/api/bank/job/settings", async (req: Request, res: Response) => {
+  try {
+    res.json(await saveBankJobSettings(req.body ?? {}));
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+app.post("/api/bank/database", async (req: Request, res: Response) => {
+  try {
+    res.json(await handDatabaseToJob());
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+app.post("/api/bank/connections/check", async (req: Request, res: Response) => {
+  try {
+    res.json(await checkBankConnections());
   } catch (error: any) {
     bankFailed(req, res, error);
   }

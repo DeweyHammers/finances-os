@@ -13,7 +13,8 @@
  *     connection into the database — where the Bank page reads it;
  *   - removing a bank leaves what was imported;
  *   - the three wait while a sandbox is open;
- *   - a build with no way to reach a job says so instead of pretending.
+ *   - without the stand-in the real transport is used (its own tests:
+ *     main/bank-job-transport.test.ts).
  *
  * ALL DATA IS MADE UP: the job's address, the keys, the banks, the accounts.
  * Same safety as api-server.routes.test.ts: FINANCES_OS_TEST_DB_URL points at
@@ -101,7 +102,7 @@ beforeEach(async () => {
 describe("before set-up", () => {
   it("says nothing is set up, and carries no key", async () => {
     const res = await api().get("/api/bank").expect(200);
-    expect(res.body).toEqual({ configured: false, jobUrl: null, connectorKeysSavedAt: null, ready: false, standIn: true });
+    expect(res.body).toEqual({ configured: false, jobUrl: null, connectorKeysSavedAt: null, syncConfigured: false, databaseHandedOver: false, ready: false, standIn: true });
   });
 
   it("refuses everything that needs the job, and says where to go", async () => {
@@ -117,7 +118,7 @@ describe("Settings → Bank: the job's address and key", () => {
   it("saves them once the job answered as the job and accepted the key", async () => {
     const res = await api().post("/api/bank/setup").send({ url: `  ${JOB_URL}/some/path?x=1  `, key: ` ${JOB_KEY} ` }).expect(200);
     // The address is stored bare; the connector's keys are a second step.
-    expect(res.body).toEqual({ configured: true, jobUrl: JOB_URL, connectorKeysSavedAt: null, ready: false, standIn: true });
+    expect(res.body).toEqual({ configured: true, jobUrl: JOB_URL, connectorKeysSavedAt: null, syncConfigured: false, databaseHandedOver: false, ready: false, standIn: true });
     expect((await api().get("/api/bank").expect(200)).body).toEqual(res.body);
   });
 
@@ -343,13 +344,32 @@ describe("the Bank page: add, log in again, remove", () => {
   });
 });
 
-describe("a build with no way to reach a job (no stand-in, no transport yet)", () => {
-  it("says so plainly and saves nothing", async () => {
+describe("without the stand-in the real transport is used", () => {
+  it("an address where nothing answers is said to be unreachable, and nothing is saved", async () => {
     process.env.FINANCES_OS_BANK_STANDIN = "0";
-    const res = await api().post("/api/bank/setup").send({ url: JOB_URL, key: JOB_KEY }).expect(501);
-    expect(res.body).toMatchObject({ code: "NOT_AVAILABLE" });
+    // Port 1 on this machine: nothing listens there.
+    const res = await api().post("/api/bank/setup").send({ url: "http://127.0.0.1:1", key: JOB_KEY }).expect(502);
+    expect(res.body).toMatchObject({ code: "UNREACHABLE" });
     expect(fs.existsSync(settingsFile)).toBe(false);
     expect((await api().get("/api/bank").expect(200)).body).toMatchObject({ configured: false, standIn: false });
+  });
+});
+
+describe("how the job imports (Settings → Bank)", () => {
+  it("reads the job's settings and changes them one at a time", async () => {
+    await setUp();
+    expect((await api().get("/api/bank/job").expect(200)).body).toMatchObject({ jobVersion: "stand-in", connectorKeys: true, settings: { askMinutes: 30, suggestOnly: true } });
+    expect((await api().post("/api/bank/job/settings").send({ suggestOnly: false }).expect(200)).body).toEqual({ settings: { askMinutes: 30, suggestOnly: false } });
+    expect((await api().post("/api/bank/job/settings").send({ askMinutes: 10 }).expect(200)).body).toEqual({ settings: { askMinutes: 10, suggestOnly: false } });
+    expect((await api().post("/api/bank/job/settings").send({ askMinutes: "soon" }).expect(400)).body).toMatchObject({ code: "SETTINGS_INVALID" });
+    expect((await api().post("/api/bank/job/settings").send({ suggestOnly: "no" }).expect(400)).body).toMatchObject({ code: "SETTINGS_INVALID" });
+  });
+
+  it("needs the set-up, and the page's 'look now' is quietly nothing without it", async () => {
+    expect((await api().get("/api/bank/job").expect(409)).body).toMatchObject({ code: "NOT_SET_UP" });
+    expect((await api().post("/api/bank/connections/check").send({}).expect(200)).body).toEqual({ open: 0 });
+    await setUp();
+    expect((await api().post("/api/bank/connections/check").send({}).expect(200)).body).toEqual({ open: 0 });
   });
 });
 

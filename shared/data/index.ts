@@ -27,3 +27,5 @@ export {
 export type { DatabaseDump, Statement, TableDump } from "./transfer";
 export type { DataErrorCode } from "./errors";
 export { cuid } from "./cuid";
+export { deleteStatement, insertStatement, patchStatement, prepareCreate, prepareUpdate, selectList, toRecord, writeStatements } from "./statements";
+export type { SqlStatement, WriteOperation } from "./statements";

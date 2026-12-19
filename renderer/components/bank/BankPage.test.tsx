@@ -64,6 +64,8 @@ vi.mock("../../lib/bank-api", async (original) => ({
   startBankConnection: () => startMock(),
   reconnectBank: (...args: any[]) => reconnectMock(...args),
   removeBank: (...args: any[]) => removeMock(...args),
+  // The page asks the job to look while it waits; nothing here is waiting for a real one.
+  checkBankConnections: async () => ({ open: 0 }),
 }));
 
 import { BankPage } from "./BankPage";

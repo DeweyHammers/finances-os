@@ -17,6 +17,17 @@
  *                          account. They are handed to the job (it works
  *                          while this PC is off) and are NOT kept on this PC;
  *                          the row only remembers that it was done.
+ *   3. HOW IT IMPORTS      the two things the user decides about the job's
+ *                          work: whether a learned rule assigns by itself or
+ *                          only suggests (a fresh job only suggests), and how
+ *                          often the job asks for the bank to be read. Kept
+ *                          BY the job; read from it when this tab is open.
+ *
+ * THE CLOUD DATABASE is not typed here: the job writes what it imports into
+ * the database this PC already syncs with, and the app hands that database's
+ * address and token to the job by itself (at set-up, and again when they
+ * change). So the bank import needs sync to be on; while it is not, or while
+ * the hand-over has not worked, a notice under step 1 says so.
  *
  * "Forget" removes the address and key from this PC. It does not disconnect a
  * bank — that is the Bank page's Remove — and says so.
@@ -24,15 +35,15 @@
  * The state is shared with the Bank page (lib/use-bank-status.ts), which is
  * usually open right behind this popup: saving here changes it at once.
  */
-import { useState } from "react";
-import { Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, IconButton, InputAdornment, TextField } from "@mui/material";
+import { useEffect, useState } from "react";
+import { Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, IconButton, InputAdornment, Switch, TextField, ToggleButton, ToggleButtonGroup } from "@mui/material";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import LinkIcon from "@mui/icons-material/Link";
 import LinkOffIcon from "@mui/icons-material/LinkOff";
 import VpnKeyIcon from "@mui/icons-material/VpnKey";
-import { forgetBankJob, saveConnectorKeys, setUpBankJob } from "../../lib/bank-api";
+import { BANK_ASK_CHOICES, fetchBankJobFacts, forgetBankJob, handDatabaseToJob, saveBankJobSettings, saveConnectorKeys, setUpBankJob, type BankJobFacts, type BankJobSettings } from "../../lib/bank-api";
 import { useBankStatus } from "../../lib/use-bank-status";
 import { CancelButton } from "../shared/CancelButton";
 import { Row } from "./SettingsRows";
@@ -102,7 +113,7 @@ export const BankSection = ({ docsUrl, toast, onOpenBankPage }: BankSectionProps
   const configured = !!status?.configured;
   const ready = !!status?.ready;
 
-  const [busy, setBusy] = useState<null | "job" | "keys" | "forget">(null);
+  const [busy, setBusy] = useState<null | "job" | "keys" | "forget" | "database" | "settings">(null);
 
   // ── 1. The cloud job ──
   const [url, setUrl] = useState("");
@@ -118,7 +129,7 @@ export const BankSection = ({ docsUrl, toast, onOpenBankPage }: BankSectionProps
       // The key is not kept in this form a moment longer than needed.
       setKey("");
       setUrl("");
-      toast(next.ready ? "Your cloud job is connected. It already has the connector's keys." : "Your cloud job is connected. Next: the bank connector's keys.");
+      toast(next.connectorKeysSavedAt ? "Your cloud job is connected. It already has the connector's keys." : "Your cloud job is connected. Next: the bank connector's keys.");
     } catch (e: any) {
       setJobError(e?.message || String(e));
     } finally {
@@ -144,6 +155,53 @@ export const BankSection = ({ docsUrl, toast, onOpenBankPage }: BankSectionProps
       toast("The connector's keys are with your cloud job. You can add a bank now.");
     } catch (e: any) {
       setKeysError(e?.message || String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // ── The cloud database (handed over by the app; this is the retry) ──
+  const [databaseError, setDatabaseError] = useState<string | null>(null);
+  const handOver = async () => {
+    if (busy) return;
+    setBusy("database");
+    setDatabaseError(null);
+    try {
+      apply(await handDatabaseToJob());
+      toast("Your cloud job now has your cloud database. It can write what it imports.");
+    } catch (e: any) {
+      setDatabaseError(e?.message || String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // ── 3. How it imports (the job keeps these; asked when this tab is open) ──
+  const [facts, setFacts] = useState<BankJobFacts | null>(null);
+  const [factsError, setFactsError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!ready) {
+      setFacts(null);
+      return;
+    }
+    const abort = new AbortController();
+    setFactsError(null);
+    fetchBankJobFacts(abort.signal)
+      .then(setFacts)
+      .catch((e: any) => {
+        if (!abort.signal.aborted) setFactsError(e?.message || String(e));
+      });
+    return () => abort.abort();
+  }, [ready, status?.jobUrl]);
+  const changeSettings = async (change: Partial<BankJobSettings>, done: string) => {
+    if (busy || !facts) return;
+    setBusy("settings");
+    try {
+      const { settings } = await saveBankJobSettings(change);
+      setFacts({ ...facts, settings });
+      toast(done);
+    } catch (e: any) {
+      toast(`Could not change that: ${e?.message || e}`);
     } finally {
       setBusy(null);
     }
@@ -225,7 +283,9 @@ export const BankSection = ({ docsUrl, toast, onOpenBankPage }: BankSectionProps
           description={
             <>
               The small program in your own cloud account that reads your bank while this PC is off. Paste its address
-              and its key. The key is stored encrypted on this PC, never inside the database, and is not shown again.
+              and its key (the job shows its key once, on its own page). The key is stored encrypted on this PC, never
+              inside the database, and is not shown again. Connecting also hands the job your cloud database's address
+              and token, so it can write what it imports.
               {guide}
             </>
           }
@@ -252,9 +312,10 @@ export const BankSection = ({ docsUrl, toast, onOpenBankPage }: BankSectionProps
           label="1 · Your cloud job"
           description={
             <>
-              Connected to <code style={code}>{status?.jobUrl}</code>. Its key is stored encrypted on this PC. Forgetting
-              it removes the address and key from this PC only: banks that are connected stay connected and keep
-              importing. To disconnect a bank, remove it on the Bank page.
+              Connected to <code style={code}>{status?.jobUrl}</code>. Its key is stored encrypted on this PC.
+              {status?.databaseHandedOver && " The job also holds your cloud database's address and token, so it can write what it imports."}{" "}
+              Forgetting it removes the address and key from this PC only: banks that are connected stay connected and
+              keep importing. To disconnect a bank, remove it on the Bank page.
             </>
           }
         >
@@ -267,6 +328,27 @@ export const BankSection = ({ docsUrl, toast, onOpenBankPage }: BankSectionProps
       {!configured && jobError && (
         <Alert severity="error" sx={{ my: 1.5, borderRadius: 2 }} onClose={() => setJobError(null)}>
           {jobError}
+        </Alert>
+      )}
+
+      {/* The cloud database the job writes to: said only while something is missing. */}
+      {configured && !status?.standIn && !status?.databaseHandedOver && (
+        <Alert
+          severity="warning"
+          sx={{ my: 1.5, borderRadius: 2 }}
+          data-testid="bank-database-note"
+          action={
+            status?.syncConfigured ? (
+              <Button color="inherit" size="small" sx={{ fontWeight: 800, whiteSpace: "nowrap" }} onClick={handOver} disabled={busy !== null}>
+                {busy === "database" ? "Handing over…" : "Hand it over"}
+              </Button>
+            ) : undefined
+          }
+        >
+          {status?.syncConfigured
+            ? "Your cloud job does not have your cloud database yet (or its address or token changed). It writes what it imports there."
+            : "The bank import writes into your cloud database, so that your phone and this PC both see it. Turn on sync first: Settings → Phone & sync."}
+          {databaseError ? ` ${databaseError}` : ""}
         </Alert>
       )}
 
@@ -325,6 +407,60 @@ export const BankSection = ({ docsUrl, toast, onOpenBankPage }: BankSectionProps
         <Alert severity="error" sx={{ my: 1.5, borderRadius: 2 }} onClose={() => setKeysError(null)}>
           {keysError}
         </Alert>
+      )}
+
+      {/* ── 3. How it imports (only once a bank can be added) ── */}
+      {ready && (
+        <>
+          <Row
+            label="3 · Rules assign by themselves"
+            description={
+              facts?.settings.suggestOnly === false
+                ? "On. A transaction from a merchant you have assigned before goes to its Plan item by itself."
+                : "Off — the careful start. Every imported transaction waits in the inbox; where a rule knows the answer it is offered as one click. Turn this on once the suggestions have been right for a while."
+            }
+          >
+            <Switch
+              checked={facts ? !facts.settings.suggestOnly : false}
+              disabled={!facts || busy !== null}
+              onChange={(_, on) => changeSettings({ suggestOnly: !on }, on ? "From now on, rules assign by themselves." : "From now on, rules only suggest.")}
+              slotProps={{ input: { role: "switch", "aria-label": "Rules assign by themselves" } }}
+            />
+          </Row>
+          <Row
+            label="Check the bank every"
+            description="How often your cloud job asks for your bank to be read. Whatever you pick, it also looks once an hour by itself. Banks and connectors limit how often they can be asked: if yours starts refusing, pick a longer pause."
+          >
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              value={facts?.settings.askMinutes ?? null}
+              disabled={!facts || busy !== null}
+              onChange={(_, minutes: number | null) => {
+                if (minutes === null || minutes === facts?.settings.askMinutes) return;
+                const label = BANK_ASK_CHOICES.find((c) => c.minutes === minutes)?.label ?? "";
+                void changeSettings({ askMinutes: minutes }, minutes === 0 ? "Your cloud job now looks once an hour." : `Your cloud job now asks every ${label}.`);
+              }}
+              aria-label="Check the bank every"
+            >
+              {BANK_ASK_CHOICES.map((choice) => (
+                <ToggleButton key={choice.minutes} value={choice.minutes} sx={{ px: 1.25, fontWeight: 700, textTransform: "none", whiteSpace: "nowrap" }}>
+                  {choice.label}
+                </ToggleButton>
+              ))}
+            </ToggleButtonGroup>
+          </Row>
+          {factsError && (
+            <Alert severity="warning" sx={{ my: 1.5, borderRadius: 2 }} data-testid="bank-facts-error">
+              Your cloud job could not be asked how it is set: {factsError}
+            </Alert>
+          )}
+          {facts && facts.schemaVersion !== null && !facts.database && (
+            <Alert severity="warning" sx={{ my: 1.5, borderRadius: 2 }}>
+              Your cloud job says it has no cloud database. Use "Hand it over" above, or set the job up again.
+            </Alert>
+          )}
+        </>
       )}
 
       {/* ── Forget: confirm ── */}

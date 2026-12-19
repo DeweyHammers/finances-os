@@ -9,6 +9,9 @@
  *   startBankConnection()  Bank page → "Add a bank"
  *   reconnectBank(id)      Bank page → "Log in again"
  *   removeBank(id)         Bank page → "Remove"
+ *   checkBankConnections() Bank page, while it waits: "job, look now"
+ *   getBankJobFacts() / saveBankJobSettings()   Settings → Bank: how the job imports
+ *   handDatabaseToJob()    give the job the cloud database it writes to
  *
  * It ties two things together and holds no logic of its own beyond that:
  * the saved set-up (main/bank-settings.ts — the job's address, its key
@@ -16,9 +19,16 @@
  * (main/bank-job.ts — the one module that knows how the job is reached).
  *
  * WHAT NEVER LEAVES THIS FILE: the job's key and the connector's keys. The
- * status carries the address and two yes / no facts; the key is read from the
- * settings file only to make a call, and the connector's keys pass through
- * once, on their way to the job, and are kept nowhere on this PC.
+ * status carries the address and a few yes / no facts; the key is read from
+ * the settings file only to make a call, and the connector's keys pass
+ * through once, on their way to the job, and are kept nowhere on this PC.
+ *
+ * THE CLOUD DATABASE. The job writes what it imports into the user's cloud
+ * database, so it needs that database's address and token — which this PC
+ * already holds for its own sync (sync.json). They are handed to the job at
+ * set-up and again whenever they change; nothing new is typed. So the bank
+ * import needs sync to be on (Settings → Phone & sync): without a cloud
+ * database there is nowhere the job could write while this PC is off.
  *
  * WHAT THIS FILE NEVER WRITES: the database. A connection (`BankSync`) is
  * written by the job; which app account a bank account feeds
@@ -28,9 +38,11 @@
  * No Electron imports (bank-settings takes safeStorage through
  * sync-settings): runs in the app, the demo server and the tests alike.
  */
-import { BankJobError, bankJobAt, isBankStandInEnabled, type BankJob } from "./bank-job";
+import { createHash } from "crypto";
+import { BankJobError, bankJobAt, isBankStandInEnabled, type BankJob, type BankJobSettings } from "./bank-job";
 import { clearBankSettings, loadBankSettings, saveBankSettings, type BankSettings } from "./bank-settings";
 import { isSandboxActive } from "./sandbox";
+import { loadSyncSettings, type SyncSettings } from "./sync-settings";
 
 /** An error for the renderer: a message in plain words, an HTTP status, a code. */
 export class BankError extends Error {
@@ -54,20 +66,42 @@ export interface BankStatus {
   jobUrl: string | null;
   /** When the connector's keys were handed to the job (ISO), or null: not yet. */
   connectorKeysSavedAt: string | null;
-  /** Both steps done: "Add a bank" may be offered. */
+  /** This PC syncs with a cloud database — the one the job writes to. */
+  syncConfigured: boolean;
+  /** The job holds that database's CURRENT address and token. */
+  databaseHandedOver: boolean;
+  /** Everything is in place: "Add a bank" may be offered. */
   ready: boolean;
   /** The made-up stand-in answers instead of a real job (demo server, tests). */
   standIn: boolean;
 }
 
+/** The sync settings, or null when this PC is local only (or they cannot be read here). */
+function currentSync(): SyncSettings | null {
+  try {
+    return loadSyncSettings();
+  } catch {
+    return null;
+  }
+}
+
+/** What identifies a cloud database's address + token without being either. */
+const fingerprintOf = (sync: SyncSettings) => createHash("sha256").update(`${sync.url}\n${sync.authToken}`).digest("hex");
+
 export function getBankStatus(): BankStatus {
   const settings = loadBankSettings();
+  const sync = currentSync();
+  const standIn = isBankStandInEnabled();
+  const databaseHandedOver = !!settings && !!sync && settings.databaseFingerprint === fingerprintOf(sync);
   return {
     configured: !!settings,
     jobUrl: settings?.url ?? null,
     connectorKeysSavedAt: settings?.connectorKeysSavedAt ?? null,
-    ready: !!settings?.connectorKeysSavedAt,
-    standIn: isBankStandInEnabled(),
+    syncConfigured: !!sync,
+    databaseHandedOver,
+    // The stand-in writes into this PC's own database: it needs none handed over.
+    ready: !!settings?.connectorKeysSavedAt && (standIn || databaseHandedOver),
+    standIn,
   };
 }
 
@@ -84,6 +118,14 @@ function wordJobError(error: unknown): BankError {
         return new BankError("That address did not answer like your cloud job, so nothing was sent to it. Check the address.", 400, error.code);
       case "WRONG_KEY":
         return new BankError("The cloud job did not accept that key. Check the key and try again.", 400, error.code);
+      case "NOT_CLAIMED":
+        return new BankError("That cloud job has no key yet. Open its address in your browser and press \"Show my key\" first.", 400, error.code);
+      case "STALE":
+        return new BankError("This PC's clock and the cloud job's are more than five minutes apart. Set this PC's clock, then try again.", 400, error.code);
+      case "NO_DATABASE":
+        return new BankError("The cloud job has not been given your cloud database yet. Settings → Bank hands it over.", 409, error.code);
+      case "DATABASE_REFUSED":
+        return new BankError("Your cloud database did not answer the cloud job. Check Settings → Phone & sync, then try again.", 502, error.code);
       case "NO_CONNECTOR_KEYS":
         return new BankError("The cloud job has no connector keys. Enter them again in Settings → Bank.", 409, error.code);
       case "CONNECTOR_REFUSED":
@@ -158,11 +200,82 @@ export async function setUpBankJob(input: { url?: unknown; key?: unknown }): Pro
       // A job that already holds connector keys (set up from another PC, or a
       // reinstall of this one) does not need them typed again.
       connectorKeysSavedAt: facts.connectorKeys ? new Date().toISOString() : null,
+      databaseFingerprint: null,
     });
   } catch (error) {
     throw wordJobError(error);
   }
+  // The job is this PC's now: give it the cloud database it writes to. A
+  // failure here does not undo the set-up — the status says the database is
+  // still missing, and Settings offers to hand it over again.
+  await handDatabaseToJob().catch(() => undefined);
   return getBankStatus();
+}
+
+/**
+ * Give the job the cloud database's address and token (the ones this PC
+ * syncs with). Does nothing when the job already has exactly these. Throws a
+ * BankError when sync is off — there is no cloud database to hand over — or
+ * when the job could not reach the database with them.
+ */
+export async function handDatabaseToJob(): Promise<BankStatus> {
+  const settings = requireSettings();
+  if (isBankStandInEnabled()) return getBankStatus();
+  const sync = currentSync();
+  if (!sync) {
+    throw new BankError("The bank import writes into your cloud database, so sync has to be on first: Settings → Phone & sync.", 409, "NO_DATABASE");
+  }
+  const fingerprint = fingerprintOf(sync);
+  if (settings.databaseFingerprint === fingerprint) return getBankStatus();
+  try {
+    await (await jobOf(settings)).setDatabase({ url: sync.url, token: sync.authToken });
+  } catch (error) {
+    throw wordJobError(error);
+  }
+  saveBankSettings({ ...settings, databaseFingerprint: fingerprint });
+  return getBankStatus();
+}
+
+/**
+ * Called after this PC's sync settings changed (a new cloud database, a new
+ * token): the job needs the new ones. Never throws — sync must not fail
+ * because the bank import could not be told.
+ */
+export async function refreshBankJobDatabase(): Promise<void> {
+  try {
+    if (loadBankSettings()) await handDatabaseToJob();
+  } catch (error) {
+    console.warn("[Bank] the cloud job could not be given the cloud database:", (error as Error)?.message ?? error);
+  }
+}
+
+/** Settings → Bank: what the job says about itself, asked now. */
+export async function getBankJobFacts(): Promise<{ jobVersion: string; schemaVersion: number | null; connectorKeys: boolean; database: boolean; settings: BankJobSettings }> {
+  const settings = requireSettings();
+  try {
+    return await (await jobOf(settings)).verify();
+  } catch (error) {
+    throw wordJobError(error);
+  }
+}
+
+/** Settings → Bank: how often the job asks for a read, and whether rules assign by themselves. */
+export async function saveBankJobSettings(input: { askMinutes?: unknown; suggestOnly?: unknown }): Promise<{ settings: BankJobSettings }> {
+  const settings = requireSettings();
+  const change: Partial<BankJobSettings> = {};
+  if (input.askMinutes !== undefined) {
+    if (!Number.isInteger(input.askMinutes)) throw new BankError("That is not a number of minutes.", 400, "SETTINGS_INVALID");
+    change.askMinutes = Number(input.askMinutes);
+  }
+  if (input.suggestOnly !== undefined) {
+    if (typeof input.suggestOnly !== "boolean") throw new BankError("Rules either assign by themselves or they do not.", 400, "SETTINGS_INVALID");
+    change.suggestOnly = input.suggestOnly;
+  }
+  try {
+    return { settings: await (await jobOf(settings)).setSettings(change) };
+  } catch (error) {
+    throw wordJobError(error);
+  }
 }
 
 /** Hand the connector's two keys to the job. They are kept nowhere on this PC. */
@@ -212,12 +325,33 @@ function requireReady(): BankSettings {
   return settings;
 }
 
+/** This PC's calendar day as YYYYMMDD: the first day a newly added bank is imported from. */
+const localDayKey = (now = new Date()) => now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
+
 /** "Add a bank": the address of the login page to open, or null when there is none to open. */
 export async function startBankConnection(): Promise<{ url: string | null }> {
   refuseInSandbox();
   const settings = requireReady();
+  // The job must be able to write the new bank down: make sure it holds the
+  // database this PC syncs with NOW (a no-op when nothing changed).
+  await handDatabaseToJob();
   try {
-    return await (await jobOf(settings)).startConnection();
+    return await (await jobOf(settings)).startConnection(localDayKey());
+  } catch (error) {
+    throw wordJobError(error);
+  }
+}
+
+/**
+ * The Bank page is waiting for something only the job can do — a login to be
+ * finished, a first import to start now that the accounts have their answers.
+ * Ask it to look. Quietly nothing when the connection is not set up.
+ */
+export async function checkBankConnections(): Promise<{ open: number }> {
+  const settings = loadBankSettings();
+  if (!settings || isSandboxActive()) return { open: 0 };
+  try {
+    return await (await jobOf(settings)).checkConnections();
   } catch (error) {
     throw wordJobError(error);
   }
@@ -228,6 +362,7 @@ export async function reconnectBank(connectionId: string): Promise<{ url: string
   refuseInSandbox();
   const settings = requireReady();
   if (!connectionId) throw new BankError("Which bank?", 400, "CONNECTION_MISSING");
+  await handDatabaseToJob();
   try {
     return await (await jobOf(settings)).startReconnect(connectionId);
   } catch (error) {

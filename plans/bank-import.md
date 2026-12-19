@@ -745,6 +745,136 @@ a browser (tests only): "Always ask", Delete on a dropped row. Not
 checked at all: the installed app's window, a synced install, the Plan
 page reacting to an imported paycheck.
 
+### The cloud job, for real — built 2026-12-19 (0.21.0, step 3 part 4), NOT YET DEPLOYED
+
+The job that imports (`cloud/job/`), the desktop's real way to reach it,
+and the two settings the user decides. **Tried on this PC only, with a
+made-up connector and a stand-in cloud database. Nothing real is connected
+until the three things go out together: the job's deploy, the desktop's
+update and a new phone build** (schema 5).
+
+**What the job is.** A Cloudflare Worker, deployed with one command and no
+secrets file (`npm run bank-job:deploy`). Nothing of the user's is in its
+code or config. `cloud/job/README.md` is the guide.
+
+- **Its key** is made by the job and shown once, on its own page, behind a
+  "Show my key" button (so a link preview or a crawler cannot take it).
+- **The key is never sent.** The app sends a random number; the job answers
+  with a signature only the key's holder can make; the app checks it with
+  its own copy. Only then does the app send anything — and every request is
+  signed and carries its time, so a recorded one cannot be replayed later.
+  An address that is not the job gets exactly one harmless question.
+- **The connector's reports are checked by the connector's signature**
+  (the spike kept strangers out with a secret in the address).
+- **Its doors:** verify, the connector's keys (kept only once the connector
+  accepted them), the cloud database, the two settings, add a bank, log in
+  again, remove, "look now", and its log.
+
+**How an import runs.** Three requests to the database, however many rows:
+what the job needs to know (the schema version, the connections, the
+accounts, the rules), the ledger rows this answer needs, and one write. The
+matching is the app's own module and the rows are written with the app's own
+statements (`shared/data/statements.ts`, now also what the data store
+itself runs), so the job cannot write a row the app would have written
+differently.
+
+- **The cursor moves in the same transaction as the rows**, and only if it
+  is still where the run started from: of two runs at once, one writes and
+  the other writes nothing.
+- **A database of another version is not touched.** The job reads the
+  version first and stops.
+- **Nothing is imported until every account of a bank has its answer**
+  (one of the user's accounts, a new one, or "don't import"). The
+  connector's cursor only moves forward, so what passed while an account was
+  undecided would be lost for it. The Bank page asks the job to look a few
+  seconds after an answer is saved, so the first import starts at once.
+- **The first day** is the app's calendar day at "Add a bank", not the
+  job's (its clock is UTC: already tomorrow on an American evening).
+- **If the database loses a bank's row** (a sandbox kept, a backup
+  restored), the job puts it back, with the user's "don't import" answers,
+  and reads again from the first day; rows that are still there are
+  recognised by their bank id.
+
+**The schedule.** Every ten minutes the job wakes. At the interval the user
+picks it asks the connector to read the bank; what the read finds is
+reported back, and that run imports. Once an hour it imports without being
+told (the net), and only then refreshes "last checked" — every write to the
+database is a change the desktop pulls, so the job does not write on every
+run. A refused request makes that run the net.
+
+**Two settings, in Settings → Bank, kept by the job:**
+
+- **Rules assign by themselves** — OFF on a fresh job. Off is the plan's
+  suggest-only week: every imported transaction waits in the inbox, and
+  where a rule knows the answer it is offered as one click. Nothing new on
+  the screen was needed: the inbox already offers a rule of the row's own
+  name.
+- **Check the bank every** 10 min · 30 min · 1 hour · 3 hours · hourly only
+  — 30 minutes on a fresh job (another person's bank may draw the line
+  elsewhere; the user's has taken 10 for a week).
+
+**The desktop.** `main/bank-job-transport.ts` is the real transport; the
+made-up stand-in stays for the demo app and the tests. The Bank page asks
+the job to look while it waits for a login, which is also how a re-login is
+noticed at once (the connector sends no report of its own for it).
+
+**The phone.** One small thing in the next build, settled as the plan asked:
+editing a purchase the bank still shows as pending keeps it pending, and a
+waiting row that gets its Plan item there leaves the inbox — the same
+function the desktop's edit form uses. The phone's own inbox is still
+step 5.
+
+**Decided while building — to confirm with the user:**
+
+1. **The job gets the cloud database's address and token from the app**, by
+   itself, at set-up and whenever they change. Nothing new is typed; the
+   job needs a token that can write, and the app already holds one. The
+   Settings form says so. The alternative — a second token made in the
+   database's dashboard and typed in — is more steps for the same access
+   (the database's tokens are "read" or "everything"). The PC keeps only a
+   fingerprint of what it handed over, to notice a change.
+2. **So the bank import needs sync to be on.** Without a cloud database
+   there is nowhere the job could write while the PC is off. The Bank page
+   and Settings say which step is missing.
+3. **The job starts careful**: rules only suggest, and it asks every 30
+   minutes. Both are one click in Settings.
+4. **No notification from the real job yet** (the plan's order: the phone
+   is step 5). The spike's job is untouched by all this and keeps sending
+   its notifications from its own connection — at the price of the bank
+   being read on two connections until the spike is taken down. It can no
+   longer read the database once that is schema 5 (it only ever counted
+   rows there), which does not affect its notifications.
+5. **Removing a bank needs the connector to answer.** If the connector
+   cannot be reached the job keeps the bank's token, so the bank can still
+   be disconnected later.
+6. **A bank whose every account is "don't import"** stays connected and
+   imports nothing.
+
+**Tested** (made-up data only): the job's own functions on stand-ins for
+the connector, its storage and the database (28 tests: the key shown once,
+the doors closed to a wrong or old signature, a forged or altered report
+refused, a login finished by the report, by the app's check, and by both;
+the wait for account answers; an import in three requests; the same report
+twice; two runs from one cursor; suggest-only; pending → posted on one row;
+the history stepped over and a typed purchase linked; another schema
+version; a lost row put back; the schedule; log in again; remove; the log
+searched for names, amounts and keys). The app's side against that same job
+over HTTP (10 tests, among them: the key appears in nothing that is sent; a
+stranger's address gets one question and no secret). Then the whole path in
+the demo app with the job run on this PC and a stand-in cloud: set-up with
+a wrong key and a wrong address refused, Add a bank, the account tiles,
+purchases arriving in the inbox, a transfer pair, a rule assigning, a
+pending purchase posting, the desktop saving a rule while the job wrote —
+no conflict. And the job bundled for Cloudflare (249 KiB) and run in its
+local runtime.
+
+**Not proven until the first real deploy:** the connector's report of a
+finished login and its signature; its account list; log in again; remove;
+the guard that lets only one of two runs write (it relies on the cloud
+database counting changed rows as SQLite does locally — if it did not, every
+import would be refused and the log would say "raced": nothing would be
+harmed); CPU time per run on the free plan.
+
 ### Connections in Settings (decided: point 14; the design is proposed)
 
 Settings gets a **Bank** section. What it shows per connection: the bank's
@@ -1284,11 +1414,18 @@ usual rule.
    **Part 3 built 2026-12-16 as 0.20.0: the inbox above the ledger, the
    Bank / Pending badges and rule learning** (see "The Bank page" → the
    inbox, Built). Tried with made-up rows in the demo database; not
-   deployed, for the same reason. Still to come: 4. the job's doors and
-   the real transport, deploy + APK.
+   deployed, for the same reason.
+   **Part 4 built 2026-12-19 as 0.21.0: the cloud job and the real
+   transport** (see "The cloud job, for real"). Tried on the PC with a
+   made-up connector. Still to do, with the user present: deploy the job,
+   update the desktop, install the new phone build — in one sitting — and
+   connect the bank.
 4. **The cloud job for real**, writing rows, no push yet. First week in
    **suggest-only** mode: everything lands in the inbox with what a rule
    would have done, so wrong matches cost nothing.
+   **Built with part 4 of step 3 (0.21.0); suggest-only is the job's
+   starting setting.** What is left of this step is the deploy and the week
+   of watching.
 5. **The phone:** the Notifications part of Settings (the switch and the
    read-only connection lines), the notification, the inbox, assigning
    (which creates the rule). New APK.

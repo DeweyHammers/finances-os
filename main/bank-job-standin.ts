@@ -59,6 +59,8 @@ const STANDIN_BANKS = [
 
 /** Whether the stand-in was handed connector keys in this run (it has no storage of its own). */
 let hasConnectorKeys = false;
+/** Its settings, for the same run. It starts as a fresh job does: careful. */
+let settings = { askMinutes: 30, suggestOnly: true };
 
 const bankSyncModel = () => {
   const model = getStore().resolveResource("BankSync");
@@ -128,7 +130,8 @@ export function standInTransport(address: string, key: string): BankJobTransport
 
     switch (door) {
       case "verify":
-        return { jobVersion: "stand-in", connectorKeys: hasConnectorKeys };
+        // It writes into this PC's own database, so it never needs one handed over.
+        return { jobVersion: "stand-in", connectorKeys: hasConnectorKeys, database: true, schemaVersion: null, settings };
 
       case "connector-keys": {
         const clientId = String(body.clientId ?? "");
@@ -137,6 +140,20 @@ export function standInTransport(address: string, key: string): BankJobTransport
         hasConnectorKeys = true;
         return { ok: true };
       }
+
+      case "database":
+        return { ok: true };
+
+      case "settings":
+        settings = {
+          askMinutes: [0, 10, 30, 60, 180].includes(Number(body.askMinutes)) && body.askMinutes !== undefined ? Number(body.askMinutes) : settings.askMinutes,
+          suggestOnly: typeof body.suggestOnly === "boolean" ? body.suggestOnly : settings.suggestOnly,
+        };
+        return { settings };
+
+      case "connections/check":
+        // Its made-up logins finish by themselves.
+        return { open: 0, started: 0 };
 
       case "connections/start":
         await afterLogin(addConnection);
@@ -163,5 +180,6 @@ export function standInTransport(address: string, key: string): BankJobTransport
 /** Tests: forget what the stand-in was told in this run. */
 export function __resetStandInForTests(): void {
   hasConnectorKeys = false;
+  settings = { askMinutes: 30, suggestOnly: true };
   loginDelayMs = STANDIN_LOGIN_DELAY_MS;
 }

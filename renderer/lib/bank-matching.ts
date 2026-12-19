@@ -204,6 +204,17 @@ export interface BankMatchContext {
   importFromDay?: number | null;
   /** The moment of the import as an ISO string ("2026-12-15T20:10:00.000Z"). Passed in: this file has no clock. */
   now: string;
+  /**
+   * SUGGEST-ONLY (plan → "Order of work", step 4: the import's first week).
+   * A rule that would assign a Plan item or Income does NOT assign: the row
+   * goes to the inbox exactly like one no rule covers, and the decision
+   * carries the rule as its suggestion — the inbox finds the same rule by the
+   * row's name and offers it as one click. So a wrong match (the description
+   * clean-up was never tried on real bank lines) costs a glance, not a wrong
+   * envelope. "Always ask" rules, typed-in matches, transfers and the
+   * pending → posted hand-over are not affected: none of them assigns by rule.
+   */
+  suggestOnly?: boolean;
 }
 
 // ── What comes out ──────────────────────────────────────────────────────────
@@ -251,6 +262,7 @@ export interface BankDecision {
    *   transfer    paired
    *   rule        category | income | ask | refund
    *   suggestion  close-name | general-rule (the line says more than the merchant's name, and only the merchant has a rule)
+ *               | suggest-only (a rule covers it, and the import was told not to assign yet)
    *   inbox       no-rule | no-merchant | rule-without-item
    */
   detail: string;
@@ -742,7 +754,8 @@ function refreshRow(t: BankTransaction, row: LedgerRow, ctx: BankMatchContext, p
 
   // A row still waiting, exactly as imported: a rule that exists now takes it.
   let ruleId: string | null = null;
-  if (isWaitingUntouched(row)) {
+  // (Not in suggest-only mode: there a rule only ever suggests.)
+  if (isWaitingUntouched(row) && !ctx.suggestOnly) {
     // Its own key only (the specific one when the line gives one): a rule of
     // the merchant is never applied to a line that says more — see step 6.
     const key = ruleLookupKey(t.identity) ?? rowMerchantKey(row);
@@ -948,6 +961,17 @@ export function matchBankTransaction(raw: ConnectorTransaction, ctx: BankMatchCo
       });
     }
     if (general.outcome === "ask" || general.outcome === "broken") a = general;
+  }
+
+  // Suggest-only: the rule is found and NOT applied. The row waits in the
+  // inbox as imported (no payee, no Plan item, the bank's line as its memo)
+  // and the inbox offers this very rule as one click.
+  if (ctx.suggestOnly && (a.outcome === "category" || a.outcome === "income")) {
+    return decide(t, "suggestion", "suggest-only", {
+      ...common,
+      create: newRow(t, account.id, ctx, { payeeId: null, categoryItemId: null, memo: memoOf(t), needsReview: true }),
+      suggestion: { ruleId: a.rule!.id, merchantName: a.rule!.merchantName, score: 1 },
+    });
   }
 
   switch (a.outcome) {

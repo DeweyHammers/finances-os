@@ -20,12 +20,11 @@
  * interleaved, so every public method takes the store's lock. Transactions
  * (BEGIN … COMMIT) hold it for their whole span; a failure rolls back.
  */
-import { cuid } from "./cuid";
-import { fromStorage, toStorage, transformBody } from "./coerce";
+import { toStorage } from "./coerce";
 import { DataError } from "./errors";
 import { migrationStatements } from "./migrations";
 import { SCHEMA_SQL } from "./schema-sql";
-import { MODELS, SCHEMA_VERSION, resolveModel, type Column, type Model } from "./schema";
+import { MODELS, SCHEMA_VERSION, resolveModel, type Model } from "./schema";
 import {
   quoteIdent,
   splitStatements,
@@ -36,12 +35,14 @@ import {
   type SyncOptions,
   type SyncResult,
 } from "./sql";
+// The row-level SQL lives in statements.ts, so the bank import's cloud job can
+// send the very same statements as one batch (see that file).
+import { columnOf, deleteStatement, insertStatement, patchStatement, prepareCreate, prepareUpdate, selectList, toRecord, type Record_ } from "./statements";
+
+export type { Record_ };
 
 /** `exec` as a bare function — what the store's internals pass around. */
 type Exec = (sql: string, params?: SqlValue[]) => Promise<Row[]>;
-
-/** A record as the app sees it: Dates, booleans, numbers, strings, nulls. */
-export type Record_ = { [column: string]: unknown };
 
 /**
  * The REST query of a list call, exactly as @refinedev/simple-rest sends it
@@ -91,9 +92,6 @@ export interface BatchOptions {
   replay?: boolean;
 }
 
-/** Body keys the routes always dropped (relation names + the id). */
-const CREATE_STRIP = ["id", "client", "contracts"];
-const UPDATE_STRIP = ["id", "client", "contracts", "entries"];
 const LIST_CONTROL_KEYS = ["_sort", "_order", "_start", "_end", "q"];
 
 // ── Schema management ───────────────────────────────────────────────────────
@@ -170,24 +168,6 @@ export async function prepareDatabase(db: SqlExecutor): Promise<void> {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
-
-function columnOf(model: Model, name: string): Column {
-  const col = model.columns.find((c) => c.name === name);
-  if (!col) {
-    throw new DataError("VALIDATION", `Unknown argument \`${name}\` for ${model.name}.`);
-  }
-  return col;
-}
-
-function selectList(model: Model): string {
-  return model.columns.map((c) => quoteIdent(c.name)).join(", ");
-}
-
-function toRecord(model: Model, row: Row): Record_ {
-  const out: Record_ = {};
-  for (const col of model.columns) out[col.name] = fromStorage(col.type, row[col.name]);
-  return out;
-}
 
 /** Prisma's `contains`: LIKE with the user's `%` / `_` escaped. */
 function likePattern(value: string): string {
@@ -464,7 +444,7 @@ export class DataStore {
    * created; without it the id is generated, whatever the body says.
    */
   private async applyCreate(exec: Exec, model: Model, body: Record_, fixedId?: string): Promise<Record_> {
-    const data = this.prepareCreate(body);
+    const data = prepareCreate(body);
     if (fixedId !== undefined) data[model.idColumn] = fixedId;
     if (model.name === "Income") {
       const isPrimary = this.primaryFlag(data);
@@ -479,7 +459,7 @@ export class DataStore {
    * clears it — historic quirk, kept) and the AppSettings/global upsert.
    */
   private async applyUpdate(exec: Exec, model: Model, id: string, body: Record_): Promise<Record_> {
-    const data = this.prepareUpdate(body);
+    const data = prepareUpdate(body);
     if (model.name === "Income") {
       const isPrimary = this.primaryFlag(data);
       if (isPrimary) await exec('UPDATE "Income" SET "isPrimary" = 0 WHERE "id" != ?', [id]);
@@ -504,10 +484,8 @@ export class DataStore {
         ]);
       }
     }
-    const result = await exec(
-      `DELETE FROM ${quoteIdent(model.name)} WHERE ${quoteIdent(model.idColumn)} = ? RETURNING ${quoteIdent(model.idColumn)}`,
-      [id],
-    );
+    const statement = deleteStatement(model, id);
+    const result = await exec(statement.sql, statement.args);
     if (result.length === 0) {
       throw new DataError("NOT_FOUND", `Record to delete does not exist (${model.name} ${id}).`);
     }
@@ -515,65 +493,15 @@ export class DataStore {
 
   // ── Row-level primitives ──
 
-  private prepareCreate(body: Record_): Record_ {
-    const data = transformBody(body ?? {});
-    for (const key of CREATE_STRIP) delete data[key];
-    return data;
-  }
-
-  private prepareUpdate(body: Record_): Record_ {
-    const data = transformBody(body ?? {});
-    for (const key of UPDATE_STRIP) delete data[key];
-    return data;
-  }
-
   private async insert(exec: Exec, model: Model, data: Record_): Promise<Record_> {
-    const names: string[] = [];
-    const values: SqlValue[] = [];
-    const given = new Set<string>();
-    for (const key of Object.keys(data)) {
-      const value = data[key];
-      if (value === undefined) continue;
-      const col = columnOf(model, key);
-      names.push(col.name);
-      values.push(toStorage(col, value));
-      given.add(col.name);
-    }
-    for (const col of model.columns) {
-      if (given.has(col.name) || !col.generated) continue;
-      names.push(col.name);
-      values.push(col.generated === "cuid" ? cuid() : Date.now());
-    }
-    const table = quoteIdent(model.name);
-    const columns = names.map(quoteIdent).join(", ");
-    const placeholders = names.map(() => "?").join(", ");
-    const rows = await exec(
-      names.length
-        ? `INSERT INTO ${table} (${columns}) VALUES (${placeholders}) RETURNING ${selectList(model)}`
-        : `INSERT INTO ${table} DEFAULT VALUES RETURNING ${selectList(model)}`,
-      values,
-    );
+    const statement = insertStatement(model, data);
+    const rows = await exec(statement.sql, statement.args);
     return toRecord(model, rows[0]);
   }
 
   private async patch(exec: Exec, model: Model, id: string, data: Record_): Promise<Record_> {
-    const sets: string[] = [];
-    const values: SqlValue[] = [];
-    for (const key of Object.keys(data)) {
-      const value = data[key];
-      if (value === undefined) continue;
-      const col = columnOf(model, key);
-      sets.push(`${quoteIdent(col.name)} = ?`);
-      values.push(toStorage(col, value));
-    }
-    const table = quoteIdent(model.name);
-    const idCol = quoteIdent(model.idColumn);
-    const rows = sets.length
-      ? await exec(`UPDATE ${table} SET ${sets.join(", ")} WHERE ${idCol} = ? RETURNING ${selectList(model)}`, [
-          ...values,
-          id,
-        ])
-      : await exec(`SELECT ${selectList(model)} FROM ${table} WHERE ${idCol} = ?`, [id]);
+    const statement = patchStatement(model, id, data);
+    const rows = await exec(statement.sql, statement.args);
     if (rows.length === 0) {
       throw new DataError("NOT_FOUND", `Record to update not found (${model.name} ${id}).`);
     }

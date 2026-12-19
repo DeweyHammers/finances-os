@@ -23,11 +23,42 @@ export interface BankStatus {
   jobUrl: string | null;
   /** When the connector's keys were handed to the job (ISO), or null: not yet. */
   connectorKeysSavedAt: string | null;
-  /** Both steps done: "Add a bank" may be offered. */
+  /** This PC syncs with a cloud database — the one the job writes what it imports into. */
+  syncConfigured: boolean;
+  /** The job holds that database's current address and token. */
+  databaseHandedOver: boolean;
+  /** Everything is in place: "Add a bank" may be offered. */
   ready: boolean;
   /** The made-up stand-in answers instead of a real job (the demo app, tests). */
   standIn: boolean;
 }
+
+/** How the job imports, as far as the user decides it. */
+export interface BankJobSettings {
+  /** Minutes between requests to the connector to read the bank; 0 = never ask (it still looks once an hour). */
+  askMinutes: number;
+  /** Rules suggest and never assign: every imported transaction waits in the inbox. */
+  suggestOnly: boolean;
+}
+
+/** What the job says about itself (asked now, over the network). */
+export interface BankJobFacts {
+  jobVersion: string;
+  /** The database version the job was built for; null when it did not say. */
+  schemaVersion: number | null;
+  connectorKeys: boolean;
+  database: boolean;
+  settings: BankJobSettings;
+}
+
+/** The choices for "how often", in minutes, with the words the control shows. */
+export const BANK_ASK_CHOICES: readonly { minutes: number; label: string }[] = [
+  { minutes: 10, label: "10 min" },
+  { minutes: 30, label: "30 min" },
+  { minutes: 60, label: "1 hour" },
+  { minutes: 180, label: "3 hours" },
+  { minutes: 0, label: "Hourly only" },
+];
 
 /** An error answer from /api/bank…, with the server's code when it sent one. */
 export class BankApiError extends Error {
@@ -73,6 +104,26 @@ export async function saveConnectorKeys(clientId: string, secret: string): Promi
 /** Settings → Bank: remove the job's address and key from this PC. */
 export async function forgetBankJob(): Promise<BankStatus> {
   return parse<BankStatus>(await fetch(`${API_URL}/bank/forget`, post()));
+}
+
+/** Settings → Bank: ask the job what it holds and how it is set. */
+export async function fetchBankJobFacts(signal?: AbortSignal): Promise<BankJobFacts> {
+  return parse<BankJobFacts>(await fetch(`${API_URL}/bank/job`, { signal, cache: "no-store" }));
+}
+
+/** Settings → Bank: change how the job imports. Only the keys given change. */
+export async function saveBankJobSettings(change: Partial<BankJobSettings>): Promise<{ settings: BankJobSettings }> {
+  return parse(await fetch(`${API_URL}/bank/job/settings`, post(change)));
+}
+
+/** Settings → Bank: hand the job the cloud database this PC syncs with (nothing is typed: the app holds it already). */
+export async function handDatabaseToJob(): Promise<BankStatus> {
+  return parse<BankStatus>(await fetch(`${API_URL}/bank/database`, post()));
+}
+
+/** The Bank page, while it waits: ask the job to look now. `open` = login pages still open. */
+export async function checkBankConnections(): Promise<{ open: number }> {
+  return parse(await fetch(`${API_URL}/bank/connections/check`, post()));
 }
 
 /** "Add a bank": the login page to open, or `url: null` when there is none to open. */
