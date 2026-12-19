@@ -106,6 +106,67 @@ export function rowBadges(row: LedgerRow): { bank: boolean; pending: boolean } {
   return { bank: isImportedRow(row) || isBankLinked(row), pending: isPendingRow(row) };
 }
 
+// ── The ledger's quick filters ──────────────────────────────────────────────
+
+/**
+ * The chips beside the ledger's search field (All · Bank · Pending · Not from
+ * bank): one click narrows the table by where a row came from.
+ *
+ *   all      every row;
+ *   bank     the rows that carry the BANK badge — exactly `rowBadges().bank`,
+ *            so the chip and the badge can never disagree;
+ *   pending  the rows that carry the PENDING badge (`rowBadges().pending`);
+ *   manual   everything else: typed by hand and never matched by the import.
+ *            Once a bank feeds the account this is the list worth a look now
+ *            and then — a row the bank never reported is a typo, a duplicate,
+ *            or simply older than the day the bank was connected (such rows
+ *            are never linked, by design: BankSync.importFromDay).
+ *
+ * `bank` and `manual` split the ledger in two with nothing left over; `pending`
+ * is a part of `bank`. There is no "posted" filter because there is no
+ * "posted" badge: posted is BANK without PENDING.
+ */
+export type LedgerSourceFilter = "all" | "bank" | "pending" | "manual";
+
+/** The chips, in the order they are drawn, with the words on them. */
+export const LEDGER_SOURCE_FILTERS: readonly { id: LedgerSourceFilter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "bank", label: "Bank" },
+  { id: "pending", label: "Pending" },
+  { id: "manual", label: "Not from bank" },
+];
+
+/** Does the row belong under this chip? */
+export function matchesSourceFilter(row: LedgerRow, filter: LedgerSourceFilter): boolean {
+  if (filter === "all") return true;
+  const { bank, pending } = rowBadges(row);
+  if (filter === "bank") return bank;
+  if (filter === "pending") return pending;
+  return !bank;
+}
+
+/** How many of these rows each chip would show — the number on the chip. */
+export function sourceFilterCounts(rows: readonly LedgerRow[]): Record<LedgerSourceFilter, number> {
+  const counts: Record<LedgerSourceFilter, number> = { all: rows.length, bank: 0, pending: 0, manual: 0 };
+  for (const row of rows) {
+    const { bank, pending } = rowBadges(row);
+    if (bank) counts.bank += 1;
+    else counts.manual += 1;
+    if (pending) counts.pending += 1;
+  }
+  return counts;
+}
+
+/**
+ * Are the chips drawn at all? Only for an account a bank feeds
+ * (`Account.bankAccountId`) or one that still holds a row from the bank (the
+ * bank was removed, the rows stayed). The rule of the whole bank UI: an
+ * account no bank has anything to do with looks exactly as it always did.
+ */
+export function showsSourceFilters(account: { bankAccountId?: string | null } | null | undefined, rows: readonly LedgerRow[]): boolean {
+  return !!account?.bankAccountId || rows.some((row) => rowBadges(row).bank);
+}
+
 // ── One row of the inbox ────────────────────────────────────────────────────
 
 /** What assigning means: a Plan item, or "this is a paycheck" (no Plan item, memo "Income"). */

@@ -18,11 +18,16 @@ import {
   inboxEntries,
   inboxRows,
   isWaitingRow,
+  LEDGER_SOURCE_FILTERS,
+  matchesSourceFilter,
   keepDroppedOperations,
   planAcceptSuggestion,
   planAssign,
   rowBadges,
   ruleQuestionAfterEdit,
+  showsSourceFilters,
+  sourceFilterCounts,
+  type LedgerSourceFilter,
   waitingCountLabel,
 } from "./bank-inbox";
 import { INCOME_MEMO, matchRemovedTransaction, planBankSync, type BankRuleRow, type LedgerRow } from "./bank-matching";
@@ -131,6 +136,89 @@ describe("the Bank and Pending badges", () => {
 
   it("an uncleared row with no bank id is not Pending (only the import's rows are)", () => {
     expect(rowBadges(waiting({ importedAt: null, bankTransactionId: null, cleared: false })).pending).toBe(false);
+  });
+});
+
+// ── The ledger's quick filters ──────────────────────────────────────────────
+
+describe("the ledger's quick filters (All · Bank · Pending · Not from bank)", () => {
+  /** A row typed by hand that the bank has nothing to do with. */
+  const typed = (over: Partial<LedgerRow> = {}) =>
+    waiting({ importedAt: null, bankTransactionId: null, bankDescription: null, bankMerchant: null, memo: "lunch", needsReview: false, ...over });
+
+  // One of every kind of row a ledger can hold.
+  const posted = waiting({ needsReview: false, categoryItemId: "c-groceries" }); // imported, posted, assigned
+  const pending = waiting({ cleared: false }); // imported, not posted yet, still waiting
+  const linked = waiting({ importedAt: null, needsReview: false }); // typed, then recognised by the import
+  const linkedPending = waiting({ importedAt: null, needsReview: false, cleared: false }); // typed, linked to a pending purchase
+  const dropped = waiting({ bankTransactionId: null, memo: "deposit for the trip" }); // the bank took it back; it waits
+  const byHand = typed();
+  const byHandUncleared = typed({ cleared: false }); // uncleared, but not the bank's doing
+  const all = [posted, pending, linked, linkedPending, dropped, byHand, byHandUncleared];
+
+  const ids = (filter: LedgerSourceFilter) => all.filter((row) => matchesSourceFilter(row, filter)).map((row) => row.id);
+
+  it("draws four chips in a fixed order", () => {
+    expect(LEDGER_SOURCE_FILTERS.map((f) => [f.id, f.label])).toEqual([
+      ["all", "All"],
+      ["bank", "Bank"],
+      ["pending", "Pending"],
+      ["manual", "Not from bank"],
+    ]);
+  });
+
+  it("All keeps every row", () => {
+    expect(ids("all")).toEqual(all.map((row) => row.id));
+  });
+
+  it("Bank is every row the import created or linked — a typed row it recognised and a row the bank dropped included", () => {
+    expect(ids("bank")).toEqual([posted.id, pending.id, linked.id, linkedPending.id, dropped.id]);
+  });
+
+  it("Pending is only what the bank has not posted yet — an uncleared row typed by hand is not pending", () => {
+    expect(ids("pending")).toEqual([pending.id, linkedPending.id]);
+  });
+
+  it("Not from bank is what the bank never reported", () => {
+    expect(ids("manual")).toEqual([byHand.id, byHandUncleared.id]);
+  });
+
+  it("a chip shows exactly the rows that carry its badge", () => {
+    for (const row of all) {
+      const badges = rowBadges(row);
+      expect(matchesSourceFilter(row, "bank")).toBe(badges.bank);
+      expect(matchesSourceFilter(row, "pending")).toBe(badges.pending);
+      expect(matchesSourceFilter(row, "manual")).toBe(!badges.bank);
+    }
+  });
+
+  it("counts what each chip would show; Bank and Not from bank add up to All, Pending is part of Bank", () => {
+    const counts = sourceFilterCounts(all);
+    expect(counts).toEqual({ all: 7, bank: 5, pending: 2, manual: 2 });
+    expect(counts.bank + counts.manual).toBe(counts.all);
+    for (const { id } of LEDGER_SOURCE_FILTERS) expect(counts[id]).toBe(ids(id).length);
+  });
+
+  it("counts nothing in an empty ledger", () => {
+    expect(sourceFilterCounts([])).toEqual({ all: 0, bank: 0, pending: 0, manual: 0 });
+  });
+
+  it("the chips are drawn for an account a bank feeds, even before its first row arrives", () => {
+    expect(showsSourceFilters({ bankAccountId: "bank-acct-1" }, [])).toBe(true);
+    expect(showsSourceFilters({ bankAccountId: "bank-acct-1" }, [byHand])).toBe(true);
+  });
+
+  it("… and for an account no bank feeds any more that still holds a row from the bank", () => {
+    expect(showsSourceFilters({ bankAccountId: null }, [byHand, linked])).toBe(true);
+    expect(showsSourceFilters({}, [dropped])).toBe(true);
+  });
+
+  it("an account the bank has nothing to do with gets no chips", () => {
+    expect(showsSourceFilters({ bankAccountId: null }, [byHand, byHandUncleared])).toBe(false);
+    expect(showsSourceFilters({ bankAccountId: "" }, [])).toBe(false);
+    // The account has not loaded yet.
+    expect(showsSourceFilters(null, [byHand])).toBe(false);
+    expect(showsSourceFilters(undefined, [])).toBe(false);
   });
 });
 

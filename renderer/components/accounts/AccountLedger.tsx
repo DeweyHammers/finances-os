@@ -9,7 +9,7 @@
  * Row-level edit and delete open the Edit/Add transaction modals or the shared
  * ConfirmDeleteDialog.
  *
- * THE BANK IMPORT (Dec 2026, plans/bank-import.md) adds four things here, all
+ * THE BANK IMPORT (Dec 2026, plans/bank-import.md) adds five things here, all
  * of which show nothing for an account no bank feeds:
  *   - the inbox: a "Needs a category" block above the table while imported
  *     transactions wait (BankInbox.tsx) — a block, not rows in the table,
@@ -17,7 +17,10 @@
  *   - the BANK / PENDING badges beside a row's name (BankBadges.tsx);
  *   - "Use this from now on?" after the edit form changed the Plan item of a
  *     row that came from the bank (BankRuleQuestion.tsx);
- *   - one toast for what the inbox and that question learned.
+ *   - one toast for what the inbox and that question learned;
+ *   - the quick filters beside the search field — All · Bank · Pending · Not
+ *     from bank (LedgerSourceFilters.tsx). They narrow the TABLE only: the
+ *     inbox block and the header's balances always read every row.
  */
 
 import { useMemo, useState } from "react";
@@ -49,7 +52,15 @@ import { EditTransactionModal } from "./EditTransactionModal";
 import { BankInbox } from "./BankInbox";
 import { BankBadges } from "./BankBadges";
 import { BankRuleQuestion } from "./BankRuleQuestion";
-import { isWaitingRow, type EditedValues } from "../../lib/bank-inbox";
+import { LedgerSourceFilters } from "./LedgerSourceFilters";
+import {
+  isWaitingRow,
+  matchesSourceFilter,
+  showsSourceFilters,
+  sourceFilterCounts,
+  type EditedValues,
+  type LedgerSourceFilter,
+} from "../../lib/bank-inbox";
 import { isDroppedByBank, rowMerchantKey, type LedgerRow } from "../../lib/bank-matching";
 
 interface AccountLedgerProps {
@@ -81,6 +92,19 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
   const [editTxnId, setEditTxnId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+
+  // ── Quick filter (All · Bank · Pending · Not from bank) ──
+  // Remembered together with the account it was chosen for: this component
+  // stays mounted when the user clicks another account in the sider (only the
+  // `accountId` prop changes), and a filter picked for one account must not
+  // follow them into the next — nor wait for them when they come back. So the
+  // choice is dropped during the render that sees another account (React's
+  // "adjust state when a prop changes"; an effect would draw the next account
+  // filtered for one frame first), and read through the account id so even
+  // that render already shows All.
+  const [sourceFilterState, setSourceFilterState] = useState<{ accountId: string; filter: LedgerSourceFilter }>({ accountId, filter: "all" });
+  if (sourceFilterState.accountId !== accountId) setSourceFilterState({ accountId, filter: "all" });
+  const chosenSourceFilter: LedgerSourceFilter = sourceFilterState.accountId === accountId ? sourceFilterState.filter : "all";
 
   // ── Toast (CLAUDE.md → "Toast pattern": the text outlives the open flag) ──
   // Says what the bank inbox or the rule question just did ("From now on:
@@ -165,6 +189,21 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
         .includes(q);
     });
   }, [search, transactions, payees, items]);
+
+  // ── The quick filter, laid over the search ──
+  // The chips are there only for an account the bank has something to do with
+  // (it feeds the account, or a row of it carries the BANK badge); for any
+  // other account the filter is "all" whatever was clicked before, so such an
+  // account's table is exactly what it was before the chips existed.
+  const sourceFiltersShown = useMemo(() => showsSourceFilters(account, transactions), [account, transactions]);
+  const sourceFilter: LedgerSourceFilter = sourceFiltersShown ? chosenSourceFilter : "all";
+  // The number on each chip counts the rows the SEARCH left, so it is always
+  // what a click on that chip will show.
+  const sourceCounts = useMemo(() => sourceFilterCounts(filteredTransactions), [filteredTransactions]);
+  const visibleTransactions = useMemo(
+    () => (sourceFilter === "all" ? filteredTransactions : filteredTransactions.filter((t) => matchesSourceFilter(t, sourceFilter))),
+    [filteredTransactions, sourceFilter],
+  );
 
   const columns = useMemo<GridColDef[]>(
     () => [
@@ -479,6 +518,10 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
             borderBottom: "1px solid rgba(255,255,255,0.04)",
             bgcolor: "rgba(255,255,255,0.015)",
             flexShrink: 0,
+            // With the filter chips in the row it wraps: in a narrow window
+            // (a phone) the chips drop under the search field instead of
+            // squeezing it. Without chips the row is as it always was.
+            ...(sourceFiltersShown ? { flexWrap: "wrap", rowGap: 1 } : {}),
           }}
         >
           <TextField
@@ -513,6 +556,11 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
             }}
             sx={{
               maxWidth: 460,
+              // Beside the chips the field gives way down to 180px before the
+              // chips wrap under it — low enough that a 1000px-wide window
+              // (sider open) still keeps both on one line. Alone it is simply
+              // as wide as it can be, as before.
+              ...(sourceFiltersShown ? { flex: "1 1 180px", width: "auto", minWidth: 0 } : {}),
               "& .MuiOutlinedInput-root": {
                 bgcolor: "rgba(15, 23, 42, 0.6)",
                 borderRadius: 1.5,
@@ -524,7 +572,18 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
               "& .MuiOutlinedInput-input": { px: 0.5 },
             }}
           />
-          {search.trim() && (
+          {sourceFiltersShown && (
+            <LedgerSourceFilters
+              value={sourceFilter}
+              counts={sourceCounts}
+              onChange={(filter) => setSourceFilterState({ accountId, filter })}
+            />
+          )}
+          {/* "3 of 17" beside a search — only without the chips: with them the
+              numbers on the chips already say how many rows the search left
+              (All) and how many each filter shows, and one more label would
+              push the row onto a second line. */}
+          {search.trim() && !sourceFiltersShown && (
             <Typography
               sx={{
                 fontSize: "0.8rem",
@@ -533,12 +592,12 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
                 whiteSpace: "nowrap",
               }}
             >
-              {filteredTransactions.length} of {transactions.length}
+              {visibleTransactions.length} of {transactions.length}
             </Typography>
           )}
         </Box>
         <DataGrid
-          rows={filteredTransactions}
+          rows={visibleTransactions}
           columns={columns}
           disableRowSelectionOnClick
           disableColumnMenu
