@@ -809,7 +809,9 @@ run. A refused request makes that run the net.
   where a rule knows the answer it is offered as one click. Nothing new on
   the screen was needed: the inbox already offers a rule of the row's own
   name.
-- **Check the bank every** 10 min · 30 min · 1 hour · 3 hours · hourly only
+- **Check the bank every** 10 min · 30 min · 1 hour · 3 hours · don't ask
+  (the last one was first labelled "hourly only", which read like a second
+  "1 hour"; it is the off position — renamed 2026-12-19, 0.22.2)
   — 30 minutes on a fresh job (another person's bank may draw the line
   elsewhere; the user's has taken 10 for a week).
 

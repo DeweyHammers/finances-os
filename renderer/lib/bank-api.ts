@@ -57,7 +57,11 @@ export const BANK_ASK_CHOICES: readonly { minutes: number; label: string }[] = [
   { minutes: 30, label: "30 min" },
   { minutes: 60, label: "1 hour" },
   { minutes: 180, label: "3 hours" },
-  { minutes: 0, label: "Hourly only" },
+  // 0 = the job never ASKS for a read. It was labelled "Hourly only" at first,
+  // which read like a second "1 hour" (user report, Dec 2026): it is the off
+  // position. The job still picks up, once an hour, whatever the connector
+  // read by itself — which, for the one bank tried so far, was nothing.
+  { minutes: 0, label: "Don't ask" },
 ];
 
 /** An error answer from /api/bank…, with the server's code when it sent one. */

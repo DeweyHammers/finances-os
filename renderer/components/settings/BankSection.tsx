@@ -429,7 +429,11 @@ export const BankSection = ({ docsUrl, toast, onOpenBankPage }: BankSectionProps
           </Row>
           <Row
             label="Check the bank every"
-            description="How often your cloud job asks for your bank to be read. Whatever you pick, it also looks once an hour by itself. Banks and connectors limit how often they can be asked: if yours starts refusing, pick a longer pause."
+            description={
+              facts?.settings.askMinutes === 0
+                ? "Your cloud job is not asking for your bank to be read. New purchases only arrive when the bank connector reads your bank by itself, which it may rarely do. Pick a time to have it asked again."
+                : "How often your cloud job asks for your bank to be read. Banks and connectors limit how often they can be asked: if yours starts refusing, pick a longer pause. \"Don't ask\" stops the requests; new purchases then only arrive when the connector reads your bank by itself, which it may rarely do."
+            }
           >
             <ToggleButtonGroup
               exclusive
@@ -439,7 +443,7 @@ export const BankSection = ({ docsUrl, toast, onOpenBankPage }: BankSectionProps
               onChange={(_, minutes: number | null) => {
                 if (minutes === null || minutes === facts?.settings.askMinutes) return;
                 const label = BANK_ASK_CHOICES.find((c) => c.minutes === minutes)?.label ?? "";
-                void changeSettings({ askMinutes: minutes }, minutes === 0 ? "Your cloud job now looks once an hour." : `Your cloud job now asks every ${label}.`);
+                void changeSettings({ askMinutes: minutes }, minutes === 0 ? "Your cloud job no longer asks for your bank to be read." : `Your cloud job now asks every ${label}.`);
               }}
               aria-label="Check the bank every"
             >
