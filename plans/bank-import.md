@@ -824,7 +824,10 @@ waiting row that gets its Plan item there leaves the inbox — the same
 function the desktop's edit form uses. The phone's own inbox is still
 step 5.
 
-**Decided while building — to confirm with the user:**
+**Decided while building — confirmed by the user on 2026-12-19 ("Yes to
+all"): points 1 to 4 below and the wait for every account's answer, as they
+were put to him. Points 5 and 6 were not put to him in chat and stand as
+built until he says otherwise.**
 
 1. **The job gets the cloud database's address and token from the app**, by
    itself, at set-up and whenever they change. Nothing new is typed; the
@@ -874,6 +877,29 @@ the guard that lets only one of two runs write (it relies on the cloud
 database counting changed rows as SQLite does locally — if it did not, every
 import would be refused and the log would say "raced": nothing would be
 harmed); CPU time per run on the free plan.
+
+**The first real run — 2026-12-19, the same day.** The user deployed the job
+to their own Cloudflare account, the desktop went to 0.21.0, and they set it
+up through Settings and added their bank on the Bank page, with no terminal
+after the deploy command. Read from the installed app as yes / no and counts
+of the job's own work (no name or amount was looked at):
+
+- The login on the connector's page came back as a bank on the Bank page
+  with both accounts, each was given its app account, and the first import
+  ran. So the connector's report of a finished login, its signature and the
+  account list work on the real thing.
+- **The write guard works on the real cloud database**: the import's rows and
+  its cursor were written in one request, and it was not refused as "raced".
+- Every transaction the first import found was a purchase still pending at
+  the bank that the user had ALREADY typed in: each was linked to its typed
+  row (step 4 of the matching) and nothing was added. Those rows now carry
+  the Bank and Pending badges until they post.
+- The desktop was synced with nothing waiting and no conflict afterwards.
+
+Still unseen on the real connection: a purchase the import itself creates
+(and with it the inbox on real data), a posting, log in again, remove, and
+CPU time per run. The connector now counts two connections for this bank —
+the spike's and this one — until the spike is taken down.
 
 ### Connections in Settings (decided: point 14; the design is proposed)
 
