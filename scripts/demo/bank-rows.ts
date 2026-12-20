@@ -7,6 +7,8 @@
 //   npx tsx scripts/demo/bank-rows.ts                # a made-up answer of the connector → rows
 //   npx tsx scripts/demo/bank-rows.ts --extras       # … plus three more cases (see below)
 //   npx tsx scripts/demo/bank-rows.ts --clear        # take everything this script added out again
+//   npx tsx scripts/demo/bank-rows.ts --tour --today 2026-10-30T17:40:00
+//                                                    # the picture tour's bank step (run by tour.mjs, see below)
 //
 // THE ROWS ARE EXACTLY WHAT THE REAL IMPORT WILL WRITE: the script builds an
 // answer in the connector's shape and hands it to `planBankSync`
@@ -26,6 +28,17 @@
 // dialog offers Income), and a hotel hold the "user" wrote a memo on and the
 // bank then dropped (it reads as dropped in the inbox).
 //
+// `--tour` is the picture tour's bank step (scripts/demo/tour.mjs): the same
+// made-up bank, connected to the household the TOUR has built — Alex's one
+// checking account, no rules yet. The bank's savings account is "not
+// imported", two transactions Alex typed in already are recognised, three new
+// ones wait in the inbox (bank-answer.ts → tourAnswer), and the bank's
+// balance is noted on the account the way the cloud job notes it, so the Bank
+// page's tile says "Balance matches your bank". It adds no account, Plan item
+// or payee. `--today <local date-time>` is the day all of that happens on:
+// the tour's pictures run on a frozen clock, so the rows must be dated by the
+// story's day and not by the real one.
+//
 // EVERYTHING HERE IS FICTIONAL — the bank ("Example Bank"), the merchants,
 // the amounts. The repo is public: never put a real merchant, bank, employer
 // or amount in this file.
@@ -40,7 +53,8 @@
 // 5858 is the installed app's port (CLAUDE.md → "Run the tour on port 5859").
 import { bankRuleValues, dayKey, planBankSync, type ConnectorChanges } from "../../renderer/lib/bank-matching";
 import { normalizeMerchantKey } from "../../renderer/lib/bank-merchant-key";
-import { BANK_ACCOUNTS, BANK_CHECKING, BANK_NAME, BANK_SAVINGS, CONNECTION_ID, HOTEL_MEMO, HOTEL_TXN_ID, MERCHANTS, TXN_PREFIX, day, madeUpAnswer } from "./bank-answer";
+import { ledgerBalances } from "../../renderer/lib/bank-balance";
+import { BANK_ACCOUNTS, BANK_CHECKING, BANK_NAME, BANK_SAVINGS, CONNECTION_ID, HOTEL_MEMO, HOTEL_TXN_ID, MERCHANTS, TXN_PREFIX, day, madeUpAnswer, tourAnswer } from "./bank-answer";
 
 // ── Arguments ───────────────────────────────────────────────────────────────
 
@@ -53,6 +67,15 @@ if (!Number.isInteger(port) || port <= 0) {
   process.exit(1);
 }
 const API = `http://127.0.0.1:${port}/api`;
+
+// `--today 2026-10-30T17:40:00`: the moment the made-up import runs at (local
+// time). The real moment when left out.
+const todayIndex = args.indexOf("--today");
+const today = todayIndex >= 0 ? new Date(args[todayIndex + 1]) : new Date();
+if (Number.isNaN(today.getTime())) {
+  console.error(`Invalid --today: ${args[todayIndex + 1]} (a local date-time such as 2026-10-30T17:40:00)`);
+  process.exit(1);
+}
 
 // ── The made-up bank ────────────────────────────────────────────────────────
 
@@ -101,7 +124,11 @@ async function clear(unmapAccounts: boolean): Promise<void> {
       String(row.bankTransactionId ?? "").startsWith(TXN_PREFIX) ||
       // The dropped hold has lost its bank id; it is still the import's row and carries the bank's line.
       (row.importedAt != null && !row.bankTransactionId && String(row.bankDescription ?? "").startsWith("NIGHT OWL HOTEL"));
-    if (fromThisScript) await remove("AccountTransaction", row.id);
+    if (!fromThisScript) continue;
+    // A row the "user" typed in and the import only LINKED (the tour's story)
+    // was not made by this script: it loses the link and stays.
+    if (row.importedAt == null) await patch("AccountTransaction", row.id, { bankTransactionId: null, bankDescription: null, bankMerchant: null, cleared: true });
+    else await remove("AccountTransaction", row.id);
   }
   for (const rule of await list("BankRule")) {
     if (merchantKeys.has(String(rule.merchantKey))) await remove("BankRule", rule.id);
@@ -124,6 +151,63 @@ async function ensure(resource: string, name: string, values: Record<string, unk
 
 // ── Run ─────────────────────────────────────────────────────────────────────
 
+/** Hand one answer of the connector to the real matching and post the batch it plans. */
+async function importAnswer(answer: ConnectorChanges, label: string, importFromDay: number, nowIso: string): Promise<void> {
+  const plan = planBankSync(answer, {
+    accounts: await list("Account"),
+    transactions: await list("AccountTransaction"),
+    rules: await list("BankRule"),
+    importFromDay,
+    now: nowIso,
+  });
+  console.log(`\n${label}`);
+  for (const d of plan.decisions) {
+    const amount = `${d.direction === "IN" ? "+" : "-"}$${(d.amountCents / 100).toFixed(2)}`;
+    console.log(`  ${`${d.step} / ${d.detail}`.padEnd(26)} ${(d.merchant ?? "(no name)").padEnd(20)} ${amount.padStart(10)}${d.pending ? "  pending" : ""}`);
+  }
+  if (plan.operations.length > 0) await post("batch", { operations: plan.operations });
+  console.log(`  → ${plan.operations.length} writes in one batch`);
+}
+
+/**
+ * `--tour`: the made-up bank on the household the picture tour has built.
+ * See the file comment. Everything is dated by `today` (the story's day).
+ */
+async function tourStory(): Promise<void> {
+  const nowIso = today.toISOString();
+  const checking = (await list("Account")).find((a) => !a.closed && a.name === "Checking");
+  if (!checking) throw new Error('--tour needs the tour\'s "Checking" account (run it from scripts/demo/tour.mjs)');
+  await patch("Account", checking.id, { bankAccountId: BANK_CHECKING });
+
+  // Connected two days before the story's day; nothing posted earlier is imported.
+  const importFromDay = dayKey(day(2, today));
+  // Alex has one account in the app: the bank's savings account is "don't import".
+  const accounts = BANK_ACCOUNTS.map((account) => (account.id === BANK_SAVINGS ? { ...account, skip: true } : account));
+  const bank = await post("BankSync", {
+    connectionId: CONNECTION_ID,
+    bankName: BANK_NAME,
+    importFromDay,
+    accounts: JSON.stringify(accounts),
+    lastCheckedAt: nowIso,
+    lastTransactionAt: nowIso,
+    needsReconnect: false,
+  });
+
+  await importAnswer({ added: tourAnswer(today) }, "The tour's answer, as the import decided it:", importFromDay, nowIso);
+
+  // The bank's balance, noted on the account as the cloud job notes it with
+  // an import (cloud/job/src/job.ts → accountsWithBalances): "current" is what
+  // has posted, "available" also counts the two purchases still pending. The
+  // made-up bank agrees with Alex's ledger to the cent, so the Bank page's
+  // tile reads "Balance matches your bank".
+  const rows = (await list("AccountTransaction")).filter((row) => row.accountId === checking.id);
+  const { allCents, postedCents } = ledgerBalances(rows);
+  const noted = accounts.map((account) => (account.id === BANK_CHECKING ? { ...account, currentCents: postedCents, availableCents: allCents, balanceAt: nowIso } : account));
+  await patch("BankSync", bank.id, { accounts: JSON.stringify(noted) });
+
+  console.log(`\nDone (the tour's bank step, dated ${day(0, today)}).`);
+}
+
 (async () => {
   await assertDemoApi();
   await clear(flag("--clear"));
@@ -131,6 +215,7 @@ async function ensure(resource: string, name: string, values: Record<string, unk
     console.log("Removed the made-up bank rows, their rules and the made-up bank from the demo database.");
     return;
   }
+  if (flag("--tour")) return tourStory();
 
   // 1. The household the rows need: two accounts fed by the made-up bank, a
   //    few everyday Plan items, and the payees the rules name.
@@ -151,8 +236,8 @@ async function ensure(resource: string, name: string, values: Record<string, unk
 
   // 2. The made-up bank, as the cloud job would have written it after a login
   //    a week ago (nothing posted before that day is imported).
-  const nowIso = new Date().toISOString();
-  const importFromDay = dayKey(day(7));
+  const nowIso = today.toISOString();
+  const importFromDay = dayKey(day(7, today));
   await post("BankSync", {
     connectionId: CONNECTION_ID,
     bankName: BANK_NAME,
@@ -169,26 +254,8 @@ async function ensure(resource: string, name: string, values: Record<string, unk
   await post("BankRule", bankRuleValues({ merchantName: "Acme Payroll", direction: "IN", kind: "INCOME", payeeId: payee["Acme Payroll"].id }));
 
   // 4. One answer of the connector ("what changed since the cursor") — the story of bank-answer.ts.
-  const added = madeUpAnswer({ extras: flag("--extras") });
-
-  /** Hand one answer to the real matching and post the batch it plans. */
-  const importAnswer = async (answer: ConnectorChanges, label: string) => {
-    const plan = planBankSync(answer, {
-      accounts: await list("Account"),
-      transactions: await list("AccountTransaction"),
-      rules: await list("BankRule"),
-      importFromDay,
-      now: new Date().toISOString(),
-    });
-    console.log(`\n${label}`);
-    for (const d of plan.decisions) {
-      const amount = `${d.direction === "IN" ? "+" : "-"}$${(d.amountCents / 100).toFixed(2)}`;
-      console.log(`  ${`${d.step} / ${d.detail}`.padEnd(26)} ${(d.merchant ?? "(no name)").padEnd(20)} ${amount.padStart(10)}${d.pending ? "  pending" : ""}`);
-    }
-    if (plan.operations.length > 0) await post("batch", { operations: plan.operations });
-    console.log(`  → ${plan.operations.length} writes in one batch`);
-  };
-  await importAnswer({ added }, "The made-up answer, as the import decided it:");
+  const added = madeUpAnswer({ extras: flag("--extras"), today });
+  await importAnswer({ added }, "The made-up answer, as the import decided it:", importFromDay, nowIso);
 
   // 5. --extras: a hold the user wrote a memo on, which the bank then drops.
   //    The import keeps such a row for the user to decide (it is flagged, not
@@ -197,7 +264,7 @@ async function ensure(resource: string, name: string, values: Record<string, unk
     const hold = (await list("AccountTransaction")).find((row) => row.bankTransactionId === HOTEL_TXN_ID);
     if (hold) {
       await patch("AccountTransaction", hold.id, { memo: HOTEL_MEMO });
-      await importAnswer({ removed: [{ transaction_id: HOTEL_TXN_ID }] }, "A second answer: the bank dropped the hotel hold:");
+      await importAnswer({ removed: [{ transaction_id: HOTEL_TXN_ID }] }, "A second answer: the bank dropped the hotel hold:", importFromDay, nowIso);
     }
   }
 

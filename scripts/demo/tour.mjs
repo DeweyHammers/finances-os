@@ -44,6 +44,29 @@ const SYNC_MOCK_URL = `http://127.0.0.1:${SYNC_MOCK_PORT}`;
 const SYNC_URL_SHOWN = "libsql://finances-alex.turso.io";
 const SYNC_TOKEN_SHOWN = "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.alex-demo-token";
 
+// The bank step needs no bank, no connector and no cloud account either. The
+// demo server answers the Bank page's "cloud job" with the made-up stand-in
+// (main/bank-job-standin.ts, switched on by scripts/demo/serve.ts): it takes
+// any address and any keys and sends nothing anywhere — Settings → Bank says
+// so in a blue note, which is in the picture on purpose. The address below is
+// fictional and only ever handed to that stand-in. The bank itself, its
+// accounts and the transactions it "reports" come from
+// scripts/demo/bank-rows.ts --tour, which hands a made-up answer to the real
+// matching code (the function the cloud job runs) and posts what it plans.
+const BANK_JOB_URL_SHOWN = "https://finances-os-bank.example.workers.dev";
+const BANK_JOB_KEY = "alex-demo-job-key";
+const BANK_CONNECTOR_KEYS = { clientId: "alex-demo-client-id", secret: "alex-demo-secret" };
+// The moment the made-up import runs at, on the story's last day: twenty
+// minutes before the page's frozen clock (Oct 30, 6:00 pm), so the bank's card
+// reads "Last checked 5:40 pm".
+const BANK_IMPORT_AT = "2026-10-30T17:40:00";
+// The day Alex set the import up, two days before: what Settings → Bank shows
+// as "Handed to your cloud job on …" (see `backdateBankSetup`).
+const BANK_SETUP_AT = "2026-10-28T19:15:00";
+// What Alex answers in the inbox: the bank's name for the shop, and the Plan
+// item its purchases belong to from then on.
+const BANK_ASSIGN = { merchant: "Corner Market", item: "Groceries" };
+
 // ── Fake data ────────────────────────────────────────────────────────────
 const INCOME = { name: "Paycheck", amount: 1150, paymentCycle: "WEEKLY", payDay: 5 }; // Fridays
 // The optional "When your hours change" numbers on the income, as if read off
@@ -299,6 +322,48 @@ function killTree(proc) {
 }
 
 /**
+ * Take the bank set-up of an earlier run out of the demo app (the job's
+ * address and key in prisma/demo/bank-job.json). The made-up bank, its rows
+ * and its rules are in the database, which every run rebuilds.
+ */
+async function forgetBank() {
+  const status = await api("GET", "bank");
+  if (status.configured) await post("bank/forget");
+}
+
+/**
+ * Settings → Bank says WHEN the connector's keys were handed to the job, and
+ * the demo server stamps that with its own clock — the real day the tour is
+ * run on, weeks after the story's October. So the date is put back to the
+ * story's day in the demo app's own settings file (prisma/demo/bank-job.json,
+ * beside the demo database; the server reads it afresh for every answer).
+ * Without this the picture would show a different date on every run.
+ */
+async function backdateBankSetup() {
+  await assertDemoApi();
+  const { databasePath } = await api("GET", "meta");
+  const file = path.join(path.dirname(databasePath), "bank-job.json");
+  const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+  const at = new Date(BANK_SETUP_AT).toISOString();
+  fs.writeFileSync(file, JSON.stringify({ ...saved, savedAt: at, connectorKeysSavedAt: at }, null, 2) + "\n");
+}
+
+/**
+ * Open an MUI Select inside the open dialog and pick the option with this
+ * text. A Select opens on mouse-DOWN, not on a click, so `page.click` cannot
+ * do it.
+ */
+async function pickInDialogSelect(page, optionText) {
+  await page.evaluate(`(() => {
+    const box = document.querySelector('[role=dialog] [role=combobox]');
+    box.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+  })()`);
+  await page.sleep(400);
+  await page.clickText(optionText, "li[role=option], li.MuiMenuItem-root");
+  await page.sleep(300);
+}
+
+/**
  * "Forget this device" if the demo API is synced — at the start (a previous
  * run that died mid-step would otherwise leave the API on a copy of a cloud
  * that no longer exists) and at the end (so the demo DB is local again).
@@ -310,6 +375,7 @@ async function forgetSync() {
 
 // ── The tour ─────────────────────────────────────────────────────────────
 await forgetSync();
+await forgetBank();
 execSync("node scripts/demo/create-db.mjs", { stdio: "ignore" });
 const page = await launch({ width: 1920, height: 1080 });
 let syncMock = null;
@@ -631,9 +697,66 @@ try {
   await page.goto("/Overview");
   await waitForText(page, /Synced/);
   await shot(page, "sync-status");
+
+  console.log("Step 17 · the bank import");
+  // The last step, with sync still on (the import writes to the cloud
+  // database, so it needs one). Nothing in it is real: see BANK_JOB_URL_SHOWN.
+  //
+  // 1. Settings → Bank, set up. The two forms are filled through the API —
+  //    the picture shows the finished state: the job connected, the
+  //    connector's keys handed over, and the three settings under them.
+  await post("bank/setup", { url: BANK_JOB_URL_SHOWN, key: BANK_JOB_KEY });
+  await post("bank/connector-keys", BANK_CONNECTOR_KEYS);
+  await backdateBankSetup();
+  await page.goto("/Settings?tab=bank");
+  await waitForText(page, /Rules assign by themselves/);
+  await page.sleep(600);
+  await shot(page, "bank-settings");
+
+  // 2. The made-up bank, as the cloud job would have written it: connected
+  //    two days ago, its checking account feeding Alex's Checking, its savings
+  //    account not imported — and one answer of the connector, decided by the
+  //    real matching code. Alex's paycheck and one purchase were typed in
+  //    already and are only linked; three new transactions wait.
+  execSync(`npx tsx scripts/demo/bank-rows.ts --tour --today ${BANK_IMPORT_AT} --port ${new URL(API).port}`, { stdio: "ignore" });
+  await page.goto("/Bank");
+  await waitForText(page, /Balance matches your bank/);
+  await shot(page, "bank-page");
+
+  // 3. The inbox above the account's ledger: the three that wait, and under
+  //    it the ledger with the BANK and PENDING marks.
+  await page.goto(`/Cash?id=${checking.id}`);
+  await waitForText(page, /Needs a category/i);
+  await page.sleep(500);
+  await shot(page, "bank-inbox");
+
+  // 4. Assign: Alex picks Groceries for the first Corner Market purchase and
+  //    leaves "From now on" switched on (it is on by default).
+  await page.click(`button[aria-label^="Assign ${BANK_ASSIGN.merchant} "]`);
+  await waitForText(page, /FROM NOW ON/);
+  await pickInDialogSelect(page, BANK_ASSIGN.item);
+  await page.sleep(400);
+  await shot(page, "bank-assign");
+
+  // 5. One answer: both Corner Market purchases are assigned (the toast says
+  //    "1 more waiting transaction assigned"), and only the diner still waits.
+  await page.clickText("Assign", ".MuiDialogActions-root button");
+  await waitForText(page, new RegExp(`From now on: ${BANK_ASSIGN.merchant} → ${BANK_ASSIGN.item}`));
+  await page.sleep(400);
+  await shot(page, "bank-assigned");
+
+  // 6. Back on the Bank page: the rule that answer taught, under the bank.
+  await page.goto("/Bank");
+  await waitForText(page, new RegExp(BANK_ASSIGN.merchant));
+  await shot(page, "bank-rules");
 } finally {
   await page.close();
   // Back to local only, whatever happened above; then stop the mock.
+  try {
+    await forgetBank();
+  } catch (e) {
+    console.warn(`(could not forget the bank setup: ${e.message})`);
+  }
   try {
     await forgetSync();
   } catch (e) {

@@ -6,6 +6,10 @@
 //   scripts/phone-fill-mock.ts    the local sync mock, with `--inbox`
 //                                 (the phone's inbox, in the browser check)
 //
+// …and a second, smaller answer for the picture tour (`tourAnswer`): what the
+// made-up bank reports about Alex, the tour's made-up person, on the last day
+// of the tour's story (scripts/demo/tour.mjs → the bank step).
+//
 // Both hand it to `planBankSync` (renderer/lib/bank-matching.ts) — the function
 // the cloud job runs — and write what it plans, so the rows on screen are
 // exactly what the real import writes. This file only holds the story.
@@ -38,16 +42,20 @@ export const HOTEL_TXN_ID = `${TXN_PREFIX}hotel-1`;
 /** What the "user" wrote on the hold before the bank dropped it — an edited row is kept for the user to decide. */
 export const HOTEL_MEMO = "deposit for the trip";
 
-/** The local calendar day `daysAgo` days back, "YYYY-MM-DD". */
-export function day(daysAgo: number): string {
-  const d = new Date();
+/**
+ * The local calendar day `daysAgo` days back, "YYYY-MM-DD". `today` is the
+ * day to count back from: the real one by default, the tour's story day when
+ * the tour asks (its pictures run on a frozen clock in October 2026).
+ */
+export function day(daysAgo: number, today: Date = new Date()): string {
+  const d = new Date(today);
   d.setDate(d.getDate() - daysAgo);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 /** One transaction in the connector's shape. Positive amount = money OUT of the account. */
-function txn(id: string, account: string, amount: number, daysAgo: number, rest: Partial<ConnectorTransaction>): ConnectorTransaction {
-  return { transaction_id: TXN_PREFIX + id, account_id: account, amount, date: day(daysAgo), pending: false, ...rest };
+function txnOn(today: Date, id: string, account: string, amount: number, daysAgo: number, rest: Partial<ConnectorTransaction>): ConnectorTransaction {
+  return { transaction_id: TXN_PREFIX + id, account_id: account, amount, date: day(daysAgo, today), pending: false, ...rest };
 }
 
 /**
@@ -69,8 +77,11 @@ function txn(id: string, account: string, amount: number, daysAgo: number, rest:
  * `savings` adds one purchase in the SAVINGS account with no rule, so that
  * rows wait in two accounts (the phone's Cash tab then says which account a
  * waiting row is in).
+ *
+ * `today` is the day the answer is dated from (the real one when left out).
  */
-export function madeUpAnswer(options: { extras?: boolean; savings?: boolean } = {}): ConnectorTransaction[] {
+export function madeUpAnswer(options: { extras?: boolean; savings?: boolean; today?: Date } = {}): ConnectorTransaction[] {
+  const txn = txnOn.bind(null, options.today ?? new Date());
   const added: ConnectorTransaction[] = [
     // Covered by rules.
     txn("market-1", BANK_CHECKING, 23.4, 3, { merchant_name: "Corner Market", original_description: "CORNER MARKET #2409" }),
@@ -97,4 +108,43 @@ export function madeUpAnswer(options: { extras?: boolean; savings?: boolean } = 
     added.push(txn("books-1", BANK_SAVINGS, 15.2, 1, { merchant_name: "Harbor Books", original_description: "HARBOR BOOKS 22" }));
   }
   return added;
+}
+
+/**
+ * The picture tour's answer: what "Example Bank" reports about Alex's checking
+ * account on the story's last day (`today`), two days after Alex connected it.
+ *
+ * It is written to show the two halves of "assign once, never again":
+ *
+ *   - what Alex already typed in is RECOGNISED, not added twice: Friday's
+ *     paycheck and yesterday's Home Goods purchase are in the ledger already
+ *     (tour.mjs → SPENDING and the paydays), with the same account, amount
+ *     and day — so the import links them and they only gain the BANK mark;
+ *   - what is new WAITS for one answer: two purchases at Corner Market (one
+ *     posted yesterday, one still pending today) and a meal at City Diner.
+ *     Assigning Corner Market once answers both of its rows and every later
+ *     one.
+ *
+ * The names and amounts are the same made-up ones as above; the two typed
+ * rows must match tour.mjs (a changed amount there would import a second row
+ * here instead of linking the first).
+ */
+export function tourAnswer(today: Date): ConnectorTransaction[] {
+  const on = (id: string, amount: number, daysAgo: number, rest: Partial<ConnectorTransaction>): ConnectorTransaction => ({
+    transaction_id: TXN_PREFIX + id,
+    account_id: BANK_CHECKING,
+    amount,
+    date: day(daysAgo, today),
+    pending: false,
+    ...rest,
+  });
+  return [
+    // Typed in already: linked to the rows that are there.
+    on("tour-pay", -1150, 0, { merchant_name: "Employer Payroll", original_description: "EMPLOYER PAYROLL DIRECT DEP", personal_finance_category: { primary: "INCOME" } }),
+    on("tour-home", 38.25, 1, { merchant_name: "Home Goods", original_description: "HOME GOODS #118" }),
+    // New: the inbox.
+    on("tour-market-1", 23.4, 1, { merchant_name: "Corner Market", original_description: "CORNER MARKET #2409" }),
+    on("tour-market-2", 7.1, 0, { pending: true, merchant_name: "Corner Market", original_description: "CORNER MARKET #2409" }),
+    on("tour-diner", 18.75, 0, { pending: true, merchant_name: "City Diner", original_description: "CITY DINER 0031" }),
+  ];
 }
