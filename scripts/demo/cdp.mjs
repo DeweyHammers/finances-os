@@ -25,16 +25,25 @@ export const BASE_URL = "http://localhost:8888";
 const API_PORT = process.env.DEMO_API_PORT ?? "5858";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function launch({ width = 1440, height = 900 } = {}) {
+/**
+ * Start a headless browser and attach to its page.
+ *
+ * `port` and `profileName` only matter when TWO browsers run at once: the
+ * tour's recording mode (tour.mjs, TOUR_CLIPS=1) records its moving clips in
+ * a second browser, so the one that takes the stills is never touched. Each
+ * needs its own DevTools port and its own throwaway profile; the defaults are
+ * the tour's own browser, as before.
+ */
+export async function launch({ width = 1440, height = 900, port = PORT, profileName = "finances-os-demo-chrome" } = {}) {
   const exe = process.env.CHROME_PATH ?? BROWSERS.find((p) => fs.existsSync(p));
   if (!exe) throw new Error("No Chrome/Edge found; set CHROME_PATH");
 
-  const profile = path.join(os.tmpdir(), "finances-os-demo-chrome");
+  const profile = path.join(os.tmpdir(), profileName);
   fs.rmSync(profile, { recursive: true, force: true });
 
   const proc = spawn(exe, [
     "--headless=new",
-    `--remote-debugging-port=${PORT}`,
+    `--remote-debugging-port=${port}`,
     `--user-data-dir=${profile}`,
     `--window-size=${width},${height}`,
     "--hide-scrollbars",
@@ -47,7 +56,7 @@ export async function launch({ width = 1440, height = 900 } = {}) {
   let target;
   for (let i = 0; i < 50 && !target; i++) {
     try {
-      const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
+      const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
       target = list.find((t) => t.type === "page");
     } catch {}
     if (!target) await sleep(200);

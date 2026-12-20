@@ -1336,9 +1336,14 @@ screencast, draws a pointer into the page (headless Chrome has none), clicks
 with real mouse events and types at a person's pace, and writes an animated
 WebP with `sharp`. `scripts/demo/clip-proof.mjs` records the "A lower price
 for a while" step with it, into a gitignored folder. The tour itself is
-unchanged. Whether the other steps follow is the user's decision.
+unchanged. The user looked at it and said yes to clips for the other steps
+(2026-12-20). **Built the same day, in its own session:** seven steps of the
+tour are moving clips now, recorded by the tour itself (`TOUR_CLIPS=1`), and
+`clip-proof.mjs` is gone. See `CLAUDE.md` → "Demo tour" → "Moving clips".
 
-**Decided while building — to confirm with the user:**
+**Decided while building — CONFIRMED by the user on 2026-12-20 ("Yes to all
+three decisions", after the twelve were put to him as one of three open
+decisions):**
 
 1. *The bank's balance lives in the account list's JSON, not in a column.* No
    migration, so the desktop, the phone and the job do not have to go out
@@ -1372,9 +1377,21 @@ unchanged. Whether the other steps follow is the user's decision.
 12. *The README lost its long feature lists and its emoji headings*, and
     gained a text diagram of how the parts fit.
 
-**Still the user's to decide:** whether `cloud/spike/` stays in the repo once
-the spike's job is taken down; whether the tour's steps become moving clips;
-and, unchanged from "For other people", whether an APK is ever published.
+**Answered by the user on 2026-12-20, in the same "Yes to all three
+decisions":**
+
+- *`cloud/spike/` stays in the repo* once the spike's job is taken down. It
+  remains what its README calls it, the throwaway code of the first trial,
+  kept as the record of how each check was made.
+- *The tour's other steps become moving clips.* The proof was the go-ahead.
+  Not built yet: it is a piece of work of its own (which action each step
+  shows, a recording mode in `tour.mjs`, the page's markup with the still as
+  the fallback, the weight of the page), to be started in a fresh session.
+  *(Built 2026-12-20 in that session: the user picked seven steps; see
+  `CLAUDE.md` → "Demo tour" → "Moving clips".)*
+
+**Still the user's to decide:** unchanged from "For other people", whether an
+APK is ever published.
 
 **Not proven until it runs for real:** the three notices on a real phone and
 a real connection, and above all whether the user's bank reports its two
@@ -1875,7 +1892,9 @@ usual rule.
    without a check. Committed on that branch the same day; NOT deployed. The three notices change
    the cloud job (version "4"), so they need the job deployed again; no
    schema change. Also made: a proof of ONE tour step as a moving clip, for
-   the user to look at before anything is decided for the other steps.
+   the user to look at before anything is decided for the other steps (he
+   said yes to them on 2026-12-20; built the same day in a session of its
+   own, seven clips, see `CLAUDE.md` → "Demo tour").
 6. **Finish:** the README and the public tour page rewritten as what the
    repo is for now — a showcase of a personal project, with no download yet
    (user, 2026-12-09: keep it a showcase for now, and do this rewrite at the

@@ -153,6 +153,11 @@
   figure button:hover { transform: translateY(-2px); border-color: rgba(129,140,248,0.45); }
   figure button:focus-visible { outline: 2px solid var(--indigo); outline-offset: 3px; }
   figcaption { margin-top: 10px; color: var(--muted); font-size: .88rem; }
+  /* A step shown as a moving clip: <picture> picks the clip where motion is
+     welcome and falls back to the step's still (the <img>) where the system
+     asks for less of it, or where the clip cannot be shown. A clip is never
+     put in a .pair: at half width its text could not be read. */
+  picture { display: block; }
   .pair { display: grid; gap: 18px; }
   @media (min-width: 900px) { .pair { grid-template-columns: 1fr 1fr; } }
 
@@ -289,10 +294,9 @@
       <p>Enter what you take home each paycheck, how often you're paid, and on which day. Alex gets <strong>$1,150 weekly on Fridays</strong>.</p>
       <p>If your hours change from week to week, also fill in three optional numbers from a regular pay stub: the hours that paycheck is for, the taxes taken out, and any dues that are the same every paycheck. Alex's stub says 40 hours, $210 in taxes and $15 in dues. They come into play in <a href="#hours">step 11</a>.</p>
       <div class="why"><strong>Why it matters:</strong> your paydays build the pay-week grid. October has five Fridays, so Alex's October has five pay weeks, and every bill gets assigned to the paycheck that should cover it.</div>
-      <div class="pair">
-        <figure><button data-full="img/tour/02-income-form.png"><img loading="lazy" src="img/tour/02-income-form.png" alt="Add Income form: Paycheck, 1150 take-home, a Pay schedule card set to Weekly and Friday, and a card with 40 regular hours, 210 taxes and 15 dues." width="1920" height="1080"></button><figcaption>Name, take-home amount, the pay schedule, then the optional pay-stub numbers.</figcaption></figure>
-        <figure><button data-full="img/tour/03-income-list.png"><img loading="lazy" src="img/tour/03-income-list.png" alt="Income list with one primary paycheck and its upcoming paychecks underneath." width="1920" height="1080"></button><figcaption>The first income becomes the Primary schedule, with its upcoming paychecks listed underneath.</figcaption></figure>
-      </div>
+      <!-- A moving clip of this step (scripts/demo/clips.mjs). People who asked their system to reduce motion get the still. -->
+      <figure class="clip"><button data-full="img/tour/02-income-form.png" data-clip="img/tour/clips/income.webp"><picture><source srcset="img/tour/clips/income.webp" media="(prefers-reduced-motion: no-preference)" type="image/webp" width="1280" height="720"><img loading="lazy" src="img/tour/02-income-form.png" alt="Add Income form: Paycheck, 1150 take-home, a Pay schedule card set to Weekly and Friday, and a card with 40 regular hours, 210 taxes and 15 dues." width="1920" height="1080"></picture></button><figcaption>Name, take-home amount, the pay schedule, then the optional pay-stub numbers.</figcaption></figure>
+      <figure><button data-full="img/tour/03-income-list.png"><img loading="lazy" src="img/tour/03-income-list.png" alt="Income list with one primary paycheck and its upcoming paychecks underneath." width="1920" height="1080"></button><figcaption>The first income becomes the Primary schedule, with its upcoming paychecks listed underneath.</figcaption></figure>
     </section>
 
     <!-- 3 -->
@@ -365,10 +369,9 @@
         <figure><button data-full="img/tour/15-paycheck-form.png"><img loading="lazy" src="img/tour/15-paycheck-form.png" alt="New Transaction form in the checking account: Employer Payroll, memo Income, no category, inflow 1150." width="1920" height="1080"></button><figcaption>Recording the paycheck: inflow, memo “Income”, no category.</figcaption></figure>
         <figure><button data-full="img/tour/16-plan-payday.png"><img loading="lazy" src="img/tour/16-plan-payday.png" alt="Plan on payday with the new paycheck ready to assign." width="1920" height="1080"></button><figcaption>The paycheck lands in Ready to Assign.</figcaption></figure>
       </div>
-      <div class="pair">
-        <figure><button data-full="img/tour/17-plan-auto-assign.png"><img loading="lazy" src="img/tour/17-plan-auto-assign.png" alt="Assign popover on the Auto tab showing the current pay week." width="1920" height="1080"></button><figcaption>Auto-assign for the current pay week.</figcaption></figure>
-        <figure><button data-full="img/tour/18-plan-funded.png"><img loading="lazy" src="img/tour/18-plan-funded.png" alt="Plan after auto-assign with items funded." width="1920" height="1080"></button><figcaption>Every item funded for this week.</figcaption></figure>
-      </div>
+      <!-- A moving clip of this step (scripts/demo/clips.mjs). People who asked their system to reduce motion get the still. -->
+      <figure class="clip"><button data-full="img/tour/17-plan-auto-assign.png" data-clip="img/tour/clips/payday.webp"><picture><source srcset="img/tour/clips/payday.webp" media="(prefers-reduced-motion: no-preference)" type="image/webp" width="1280" height="720"><img loading="lazy" src="img/tour/17-plan-auto-assign.png" alt="Assign popover on the Auto tab showing the current pay week." width="1920" height="1080"></picture></button><figcaption>Auto-assign for the current pay week.</figcaption></figure>
+      <figure><button data-full="img/tour/18-plan-funded.png"><img loading="lazy" src="img/tour/18-plan-funded.png" alt="Plan after auto-assign with items funded." width="1920" height="1080"></button><figcaption>Every item funded for this week.</figcaption></figure>
     </section>
 
     <!-- 10 -->
@@ -388,7 +391,8 @@
       <p>Alex's hours aren't always the same. At the end of October next week's schedule comes out: only <strong>32 hours</strong> from November 6th to the 12th. Paychecks run a week behind, so those hours are paid on Friday, November 13th. On the Income page every upcoming paycheck is a tile that says which days it pays for. Alex clicks the one marked <em>Worked Nov 6 – Nov 12</em> and types 32.</p>
       <p>The app works the paycheck out the way a pay stub does: gross pay and taxes shrink with the hours, the dues stay the same. 32 hours comes to <strong>$917</strong> instead of $1,150. The amount stays editable, so it can be corrected when the real paycheck arrives.</p>
       <div class="why"><strong>Why it matters:</strong> when your hours move around, one fixed paycheck amount makes the plan wrong every time. Only that one paycheck changes, and the plan for November is rebuilt around it by itself: the shortfall is spread over several weeks instead of landing on one.</div>
-      <figure><button data-full="img/tour/22-short-week-form.png"><img loading="lazy" src="img/tour/22-short-week-form.png" alt="The paycheck dialog for Nov 13: 32 hours worked Nov 6 to Nov 12 gives 1,100 gross, minus 168 taxes and 15 dues, 917 take-home." width="1920" height="1080"></button><figcaption>32 hours: $1,100 gross &minus; $168 taxes &minus; $15 dues = $917.</figcaption></figure>
+      <!-- A moving clip of this step (scripts/demo/clips.mjs). People who asked their system to reduce motion get the still. -->
+      <figure class="clip"><button data-full="img/tour/22-short-week-form.png" data-clip="img/tour/clips/hours.webp"><picture><source srcset="img/tour/clips/hours.webp" media="(prefers-reduced-motion: no-preference)" type="image/webp" width="1280" height="720"><img loading="lazy" src="img/tour/22-short-week-form.png" alt="The paycheck dialog for Nov 13: 32 hours worked Nov 6 to Nov 12 gives 1,100 gross, minus 168 taxes and 15 dues, 917 take-home." width="1920" height="1080"></picture></button><figcaption>32 hours: $1,100 gross &minus; $168 taxes &minus; $15 dues = $917.</figcaption></figure>
       <div class="pair">
         <figure><button data-full="img/tour/23-income-paychecks.png"><img loading="lazy" src="img/tour/23-income-paychecks.png" alt="Income page with the upcoming paychecks; the Nov 13 to Nov 19 tile is marked Custom at 917 dollars for 32 hours." width="1920" height="1080"></button><figcaption>The Nov 13 paycheck is marked Custom. Every other week is unchanged.</figcaption></figure>
         <figure><button data-full="img/tour/24-overview-short-week.png"><img loading="lazy" src="img/tour/24-overview-short-week.png" alt="November Overview: Pay Week 2 shows 917 dollars income with 32 hrs under it; the first three weeks each keep about 234 dollars." width="1920" height="1080"></button><figcaption>November: Pay Week 2 shows $917 and &ldquo;32 hrs&rdquo;, and the first three weeks each keep about $234.</figcaption></figure>
@@ -401,10 +405,9 @@
       <p>The gym runs a promotion: November is free. Alex had already set aside <strong>$35</strong> for the payment due on November 5th, so that money can go somewhere else, and Alex moves it to Fun Money. The Plan notices at once. The gym's envelope is now short of what the plan expects, and an amber warning appears beside its name.</p>
       <p>The plan is right to complain: it doesn't know about the promotion. So Alex tells it. Hovering the gym's row shows a small crossed-out dollar button that lists the bill's payments. Alex ticks <em>Due Nov 5</em>. That one payment now counts as settled, the warning goes away, and the button stays lit so the mark is easy to find and undo. December's payment is saved for as usual.</p>
       <div class="why"><strong>Why it matters:</strong> a free month or a waived fee shouldn't leave a warning on the page for weeks, and you shouldn't have to edit the bill to get rid of it. Only that one payment is marked. The bill itself, the Overview and the rest of the plan stay as they are.</div>
-      <div class="pair">
-        <figure><button data-full="img/tour/25-plan-not-charged-menu.png"><img loading="lazy" src="img/tour/25-plan-not-charged-menu.png" alt="Plan page with a warning beside Gym Membership and a small menu titled Not charged listing the payments due Oct 5 and Nov 5." width="1920" height="1080"></button><figcaption>The gym's envelope is short, and its menu lists the bill's payments.</figcaption></figure>
-        <figure><button data-full="img/tour/26-plan-not-charged.png"><img loading="lazy" src="img/tour/26-plan-not-charged.png" alt="Plan page after ticking Due Nov 5: no warning beside Gym Membership, and a lit crossed-out dollar button on its row." width="1920" height="1080"></button><figcaption>Nov 5 ticked: the warning is gone and the button stays lit.</figcaption></figure>
-      </div>
+      <!-- A moving clip of this step (scripts/demo/clips.mjs). People who asked their system to reduce motion get the still. -->
+      <figure class="clip"><button data-full="img/tour/25-plan-not-charged-menu.png" data-clip="img/tour/clips/freemonth.webp"><picture><source srcset="img/tour/clips/freemonth.webp" media="(prefers-reduced-motion: no-preference)" type="image/webp" width="1280" height="720"><img loading="lazy" src="img/tour/25-plan-not-charged-menu.png" alt="Plan page with a warning beside Gym Membership and a small menu titled Not charged listing the payments due Oct 5 and Nov 5." width="1920" height="1080"></picture></button><figcaption>The gym's envelope is short, and its menu lists the bill's payments.</figcaption></figure>
+      <figure><button data-full="img/tour/26-plan-not-charged.png"><img loading="lazy" src="img/tour/26-plan-not-charged.png" alt="Plan page after ticking Due Nov 5: no warning beside Gym Membership, and a lit crossed-out dollar button on its row." width="1920" height="1080"></button><figcaption>Nov 5 ticked: the warning is gone and the button stays lit.</figcaption></figure>
     </section>
 
     <section class="step" id="lowerprice" style="--c: var(--rose)">
@@ -413,11 +416,12 @@
       <p>So Alex opens the bill on the Bills page and goes to the <em>Temporary amount</em> card at the bottom of the form: an amount, the month it starts in and how long it lasts. The form already suggests November (October's payment is behind) and three months, so Alex only types 40. A line under the fields spells out what will happen: $40.00 for Nov 2026 – Jan 2027, then back to $65.00 in Feb 2027. Alex presses <strong>Add</strong>. It is saved right away, and the fields give way to an amber card with the amount, its months and a <strong>Remove</strong> button (a bill has one temporary amount at a time). The same amount and months appear under the bill's amount in the list.</p>
       <p>The plan follows by itself. In November the Internet card shows $40.00 with &ldquo;Usually $65.00&rdquo; under its due date, the Bills total at the top is $2,079 instead of $2,104, and the first three pay weeks each keep $240.75 instead of about $234. In February the bill is back at $65 without anyone touching it. A month in which a bill costs nothing works the same way: enter 0.</p>
       <div class="why"><strong>Why it matters:</strong> an introductory price, a payment plan, a few months at a reduced rate: bills change for a while and then change back. The plan knows both dates, so it is right today and still right when the deal ends. (The &ldquo;not charged&rdquo; mark in step 12 is for one payment whose money was already set aside. A temporary amount is for payments still ahead, and the whole plan uses it.)</div>
+      <!-- A moving clip of this step (scripts/demo/clips.mjs). People who asked their system to reduce motion get the still. -->
+      <figure class="clip"><button data-full="img/tour/27-bill-temporary-form.png" data-clip="img/tour/clips/lowerprice.webp"><picture><source srcset="img/tour/clips/lowerprice.webp" media="(prefers-reduced-motion: no-preference)" type="image/webp" width="1280" height="720"><img loading="lazy" src="img/tour/27-bill-temporary-form.png" alt="Edit Bill form for Internet, 65 dollars due on the 18th, with the Temporary amount card filled in: 40, starting Nov 2026, for 3 months, and a line saying 40 dollars for Nov 2026 to Jan 2027, then back to 65 dollars in Feb 2027, beside the Add button." width="1920" height="1080"></picture></button><figcaption>$40, starting November, for three months.</figcaption></figure>
       <div class="pair">
-        <figure><button data-full="img/tour/27-bill-temporary-form.png"><img loading="lazy" src="img/tour/27-bill-temporary-form.png" alt="Edit Bill form for Internet, 65 dollars due on the 18th, with the Temporary amount card filled in: 40, starting Nov 2026, for 3 months, and a line saying 40 dollars for Nov 2026 to Jan 2027, then back to 65 dollars in Feb 2027, beside the Add button." width="1920" height="1080"></button><figcaption>$40, starting November, for three months.</figcaption></figure>
         <figure><button data-full="img/tour/28-bill-temporary-added.png"><img loading="lazy" src="img/tour/28-bill-temporary-added.png" alt="The same form after Add: in place of the fields, an amber card reads 40 dollars, Nov 2026 to Jan 2027, 3 months, back to 65 dollars in Feb 2027, with a Remove button; the Bills list behind it shows 40 dollars, Nov 2026 to Jan 2027 under Internet's amount." width="1920" height="1080"></button><figcaption>Added: $40.00 from Nov 2026 to Jan 2027, also shown in the list behind.</figcaption></figure>
+        <figure><button data-full="img/tour/29-overview-temporary-amount.png"><img loading="lazy" src="img/tour/29-overview-temporary-amount.png" alt="November Overview: bills at 2,079 dollars a month, and in Pay Week 2 the Internet card shows 40 dollars with Usually 65 dollars under Due 18th." width="1920" height="1080"></button><figcaption>November: Internet costs $40.00 (&ldquo;Usually $65.00&rdquo;) and bills total $2,079.</figcaption></figure>
       </div>
-      <figure><button data-full="img/tour/29-overview-temporary-amount.png"><img loading="lazy" src="img/tour/29-overview-temporary-amount.png" alt="November Overview: bills at 2,079 dollars a month, and in Pay Week 2 the Internet card shows 40 dollars with Usually 65 dollars under Due 18th." width="1920" height="1080"></button><figcaption>November: Internet costs $40.00 (&ldquo;Usually $65.00&rdquo;) and bills total $2,079.</figcaption></figure>
     </section>
 
     <section class="step" id="sandbox" style="--c: var(--amber)">
@@ -425,10 +429,9 @@
       <p>At the end of the month Alex wonders: what would next month look like without the gym? <strong>Try a sandbox</strong> (under Settings &rarr; Data) switches the whole app onto a <em>copy</em> of the data. An amber banner stays on every page while it's active. Alex deletes the gym membership and flips to November. The plan has already updated by itself, and the Bills total at the top has dropped from $2,079 to $2,044 a month, all without touching the real numbers.</p>
       <p>When you're done, <strong>Discard</strong> throws the copy away and the app goes straight back to your real data. If you like what you see, <strong>Keep</strong> makes it real instead (a backup of the old data is saved first). Closing the app always discards the sandbox.</p>
       <div class="why"><strong>Why it matters:</strong> you can test a decision before you make it, and a wrong experiment costs nothing.</div>
-      <div class="pair">
-        <figure><button data-full="img/tour/30-sandbox-whatif.png"><img loading="lazy" src="img/tour/30-sandbox-whatif.png" alt="Overview in sandbox mode showing November with the gym bill removed and bills at 2,044 dollars a month, under an amber Sandbox banner." width="1920" height="1080"></button><figcaption>Without the gym, on a copy of the data: bills drop to $2,044 a month.</figcaption></figure>
-        <figure><button data-full="img/tour/31-sandbox-discard.png"><img loading="lazy" src="img/tour/31-sandbox-discard.png" alt="Discard the sandbox confirmation dialog." width="1920" height="1080"></button><figcaption>Discard puts everything back the way it was.</figcaption></figure>
-      </div>
+      <figure><button data-full="img/tour/30-sandbox-whatif.png"><img loading="lazy" src="img/tour/30-sandbox-whatif.png" alt="Overview in sandbox mode showing November with the gym bill removed and bills at 2,044 dollars a month, under an amber Sandbox banner." width="1920" height="1080"></button><figcaption>Without the gym, on a copy of the data: bills drop to $2,044 a month.</figcaption></figure>
+      <!-- A moving clip of this step (scripts/demo/clips.mjs). People who asked their system to reduce motion get the still. -->
+      <figure class="clip"><button data-full="img/tour/31-sandbox-discard.png" data-clip="img/tour/clips/sandbox.webp"><picture><source srcset="img/tour/clips/sandbox.webp" media="(prefers-reduced-motion: no-preference)" type="image/webp" width="1280" height="720"><img loading="lazy" src="img/tour/31-sandbox-discard.png" alt="Discard the sandbox confirmation dialog." width="1920" height="1080"></picture></button><figcaption>Discard puts everything back the way it was.</figcaption></figure>
     </section>
 
     <!-- 13 -->
@@ -475,10 +478,9 @@
       <p>On the <strong>Bank</strong> page, <em>Add a bank</em> opens the login. The bank then appears as a card, and each of its accounts as a tile. For every tile Alex says where it goes: one of the accounts in the app, a new one, or &ldquo;don't import&rdquo;. Nothing is imported until every account has its answer. Alex's checking account feeds <em>Checking</em>; the savings account stays out.</p>
       <p>The card also keeps watch. A tile compares the account's balance in the app with the one the bank reported and says <em>Balance matches your bank</em>, or by how much the two differ. The card says when the bank was last checked, and it turns amber when the bank wants a new login or when nothing could be checked for a day.</p>
       <p>Two days later the first transactions are in. Alex's paycheck and a purchase at Home Goods had been typed in already. The import recognises them by account, amount and day, so they are <strong>not added twice</strong>: they only gain a <em>BANK</em> mark. Three transactions are new, and no rule knows them yet, so they wait in a short list above the ledger: two purchases at Corner Market and a meal at City Diner. Two of them are still <em>PENDING</em>. The bank shows a card purchase the day it is made, a day or two before it posts, and that is when the app has it too.</p>
-      <div class="pair">
-        <figure><button data-full="img/tour/38-bank-inbox.png"><img loading="lazy" src="img/tour/38-bank-inbox.png" alt="The Checking ledger with a block above it titled Needs a category listing Corner Market twice and City Diner, each with an Assign button; in the table below, the paycheck and Home Goods carry a Bank mark." width="1920" height="1080"></button><figcaption>Three new transactions wait above the ledger. The paycheck below was typed in and is only marked.</figcaption></figure>
-        <figure><button data-full="img/tour/39-bank-assign.png"><img loading="lazy" src="img/tour/39-bank-assign.png" alt="The Assign dialog for the pending Corner Market purchase of 7 dollars 10: Plan item Groceries, an empty Payee field, and a card titled From now on with its switch on, saying every payment to Corner Market goes to Groceries by itself." width="1920" height="1080"></button><figcaption>Assign: pick the Plan item once. &ldquo;From now on&rdquo; is on by default.</figcaption></figure>
-      </div>
+      <figure><button data-full="img/tour/38-bank-inbox.png"><img loading="lazy" src="img/tour/38-bank-inbox.png" alt="The Checking ledger with a block above it titled Needs a category listing Corner Market twice and City Diner, each with an Assign button; in the table below, the paycheck and Home Goods carry a Bank mark." width="1920" height="1080"></button><figcaption>Three new transactions wait above the ledger. The paycheck below was typed in and is only marked.</figcaption></figure>
+      <!-- A moving clip of this step (scripts/demo/clips.mjs). People who asked their system to reduce motion get the still. -->
+      <figure class="clip"><button data-full="img/tour/39-bank-assign.png" data-clip="img/tour/clips/bank.webp"><picture><source srcset="img/tour/clips/bank.webp" media="(prefers-reduced-motion: no-preference)" type="image/webp" width="1280" height="720"><img loading="lazy" src="img/tour/39-bank-assign.png" alt="The Assign dialog for the pending Corner Market purchase of 7 dollars 10: Plan item Groceries, an empty Payee field, and a card titled From now on with its switch on, saying every payment to Corner Market goes to Groceries by itself." width="1920" height="1080"></picture></button><figcaption>Assign: pick the Plan item once. &ldquo;From now on&rdquo; is on by default.</figcaption></figure>
       <p>Alex clicks <strong>Assign</strong> on the first Corner Market row, today's $7.10, and picks <em>Groceries</em>. The <em>From now on</em> switch is already on. That one answer does three things: it assigns this purchase, it assigns yesterday's $23.40 at the same shop, which was waiting too, and it saves a rule, so every later purchase at that shop goes to Groceries by itself. The diner waits for its own answer. Switch <em>From now on</em> off for a one-time exception, or let a shop always ask if its purchases really do differ.</p>
       <div class="pair">
         <figure><button data-full="img/tour/40-bank-assigned.png"><img loading="lazy" src="img/tour/40-bank-assigned.png" alt="The Checking ledger after the answer: only City Diner still waits, both Corner Market rows show Groceries, and a message reads From now on: Corner Market to Groceries, 1 more waiting transaction assigned." width="1920" height="1080"></button><figcaption>One answer, two purchases assigned, one rule learned.</figcaption></figure>
@@ -492,25 +494,28 @@
 
 <footer>
   <p><strong>Finances OS</strong> is a Windows desktop app (Electron + Next.js + SQLite) with an Android app and an optional bank import. It is a personal project, shown here as a showcase: there is no download yet.</p>
-  <p>Everything in this tour (names, amounts, payees) is made up. The screenshots are generated automatically from an empty demo database by <code>scripts/demo/tour.mjs</code>, so they always match the current app.</p>
+  <p>Everything in this tour (names, amounts, payees) is made up. The screenshots and the short clips are generated automatically from an empty demo database by <code>scripts/demo/tour.mjs</code>, so they always match the current app: one run walks Alex's month, takes the pictures and records the clips. If your system is set to reduce motion, each clip is shown as a still picture instead.</p>
   <p><a href="https://github.com/DeweyHammers/finances-os">Source on GitHub</a></p>
 </footer>
 
-<dialog id="lightbox" aria-label="Screenshot">
+<dialog id="lightbox" aria-label="Picture, enlarged">
   <form method="dialog"><button>Close ✕</button></form>
   <img alt="">
   <p></p>
 </dialog>
 
 <script>
-  // Click-to-enlarge: open the full-size screenshot in a <dialog>.
+  // Click-to-enlarge: open the full-size screenshot in a <dialog>. A figure that
+  // shows a moving clip (data-clip) opens the clip, unless the system asks for
+  // less motion: then it opens the still, as the page itself does.
+  const motionWelcome = window.matchMedia("(prefers-reduced-motion: no-preference)");
   const box = document.getElementById("lightbox");
   const boxImg = box.querySelector("img");
   const boxCap = box.querySelector("p");
   document.querySelectorAll("figure button[data-full]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const img = btn.querySelector("img");
-      boxImg.src = btn.dataset.full;
+      boxImg.src = btn.dataset.clip && motionWelcome.matches ? btn.dataset.clip : btn.dataset.full;
       boxImg.alt = img.alt;
       boxCap.textContent = btn.closest("figure").querySelector("figcaption")?.textContent ?? "";
       box.showModal();

@@ -6,6 +6,7 @@
 //   npx tsx scripts/demo/serve.ts --port 5859          # demo API on prisma/demo/demo.db
 //   NEXT_PUBLIC_API_URL=http://127.0.0.1:5859/api npx next dev -p 8888 renderer   # the app UI
 //   DEMO_API_PORT=5859 node scripts/demo/tour.mjs      # → docs/img/tour/*.png
+//   TOUR_CLIPS=1 DEMO_API_PORT=5859 node scripts/demo/tour.mjs   # the same, plus the moving clips → docs/img/tour/clips/*.webp
 //
 // Use 5859, not the default 5858: that is the INSTALLED app's port, and this
 // script writes straight to the API (see assertDemoApi below).
@@ -23,6 +24,11 @@
 // out of date — which is how rows this script posts straight to the API get
 // planned. So the tour never clicks Optimize; it calls `waitForPlan()` and
 // takes its picture once the plan matches the data.
+//
+// MOVING CLIPS (Dec 2026). Seven steps are also shown as a short clip of the
+// action. With TOUR_CLIPS=1 the same run records them, each at its moment in
+// the story — see "Moving clips" below. Without it not one line of that runs:
+// the tour does and times exactly what it did before clips existed.
 import path from "node:path";
 import fs from "node:fs";
 import { execSync, spawn, spawnSync } from "node:child_process";
@@ -66,6 +72,18 @@ const BANK_SETUP_AT = "2026-10-28T19:15:00";
 // What Alex answers in the inbox: the bank's name for the shop, and the Plan
 // item its purchases belong to from then on.
 const BANK_ASSIGN = { merchant: "Corner Market", item: "Groceries" };
+
+// ── Moving clips: the switch ─────────────────────────────────────────────
+// TOUR_CLIPS=1 records every clip of scripts/demo/clips.mjs; a list of names
+// (TOUR_CLIPS=hours,bank) records only those, for when one step's screen
+// changed. Unset (or 0) records none.
+const TOUR_CLIPS = (process.env.TOUR_CLIPS ?? "").trim();
+const RECORDING = TOUR_CLIPS !== "" && TOUR_CLIPS !== "0";
+const CLIP_OUT = path.join(OUT, "clips");
+// A clip is drawn at this size, smaller than the 1920×1080 stills on purpose:
+// a clip is watched, not zoomed into, the app's text is larger in it, and its
+// file grows with every pixel of every frame.
+const CLIP_SIZE = { width: 1280, height: 720 };
 
 // ── Fake data ────────────────────────────────────────────────────────────
 const INCOME = { name: "Paycheck", amount: 1150, paymentCycle: "WEEKLY", payDay: 5 }; // Fridays
@@ -165,8 +183,12 @@ const post = (r, b) => api("POST", r, b);
 // "Today" on the story's frozen clock — kept beside page.setClock so
 // waitForPlan knows which month the 36-month horizon ends in.
 let storyNow = null;
+// The same moment as the text it was set from: the clip browser is given it
+// too (see `clip`), so a clip is recorded on the story's day.
+let storyIso = null;
 async function setStoryClock(page, isoLocal) {
   storyNow = new Date(isoLocal);
+  storyIso = isoLocal;
   await page.setClock(isoLocal);
 }
 
@@ -373,6 +395,126 @@ async function forgetSync() {
   if (status.configured) await post("sync/disconnect");
 }
 
+// ── Moving clips (recording mode, TOUR_CLIPS) ────────────────────────────
+// A clip shows an action really happening in the app — and the tour's stills
+// show the same action, step by step, a moment later. So that neither gets in
+// the other's way, a clip is a REHEARSAL:
+//
+//   1. the demo database is saved (the app's own Export),
+//   2. a SECOND browser, 1280×720, with a drawn pointer, does the action
+//      through the real UI while its screen is recorded,
+//   3. the database is put back (the app's own Import), and the tour goes on
+//      from exactly the data it had — its own browser was never touched.
+//
+// The stills therefore cannot change with the mode on: they are taken by the
+// same lines, in the same browser, on the same data. What a clip does is in
+// scripts/demo/clips.mjs; how it is filmed, in scripts/demo/record.mjs.
+
+// The recording mode's things, once it has started (`openStudio`): the
+// recorder, the clips, the second browser's page, and which clips are wanted.
+let studio = null;
+
+/** Start the recording mode: load the recorder (and with it `sharp`) and open the second browser. */
+async function openStudio() {
+  const rec = await import("./record.mjs");
+  const { CLIPS } = await import("./clips.mjs");
+  const all = TOUR_CLIPS === "1" || TOUR_CLIPS.toLowerCase() === "all";
+  const names = all ? Object.keys(CLIPS) : TOUR_CLIPS.split(",").map((n) => n.trim()).filter(Boolean);
+  const unknown = names.filter((n) => !CLIPS[n]);
+  if (unknown.length) throw new Error(`TOUR_CLIPS: no clip called ${unknown.join(", ")} (there are: ${Object.keys(CLIPS).join(", ")})`);
+  // Its own DevTools port and its own throwaway profile, beside the tour's browser.
+  const camera = await launch({ ...CLIP_SIZE, port: 9334, profileName: "finances-os-demo-chrome-clips" });
+  await rec.installPointer(camera);
+  console.log(`Recording mode: ${names.join(", ")} → ${CLIP_OUT}`);
+  return { rec, CLIPS, camera, names: new Set(names), made: [] };
+}
+
+/** The demo database as it is now: the file the app's own Export gives. */
+async function snapshotDatabase() {
+  const res = await fetch(`${API}/sync/export`);
+  if (!res.ok) throw new Error(`could not save the demo database before a clip: ${res.status} ${await res.text()}`);
+  return Buffer.from(await res.arrayBuffer());
+}
+
+/**
+ * Put the demo database back to a snapshot, through the app's own Import
+ * (every table's rows, ids and dates as they were).
+ */
+async function restoreDatabase(snapshot) {
+  await assertDemoApi();
+  // While the demo app is synced (the bank step), let the push of what the
+  // clip wrote finish first: the import replaces the cloud's rows as well.
+  for (let i = 0; i < 80; i++) {
+    const sync = await api("GET", "sync");
+    if (!sync.configured || (!sync.syncing && !sync.pendingChanges)) break;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  const res = await fetch(`${API}/sync/import`, {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: snapshot,
+  });
+  if (!res.ok) throw new Error(`could not put the demo database back after a clip: ${res.status} ${await res.text()}`);
+  // The import keeps a copy of what it replaced (the rehearsal's data) beside
+  // the database. Nobody wants that one: remove it, but only a .bak in the
+  // demo's own folder.
+  const { backupPath } = await res.json();
+  const kept = String(backupPath ?? "").replace(/\\/g, "/");
+  if (kept.includes("/prisma/demo/") && kept.endsWith(".bak")) fs.rmSync(backupPath, { force: true });
+}
+
+/**
+ * Record one clip, here and now in the story. Does nothing at all unless the
+ * recording mode is on and this clip is wanted.
+ *
+ *   context   what the clip's lines need besides the story's constants
+ *             (an account's id for a page address).
+ *   start     brings the clip browser to where the clip opens, for a clip
+ *             that does not simply open on a page (the sandbox).
+ *
+ * Afterwards the tour's own page is loaded again on the clip's page, so it
+ * shows the data as it was put back and not something it fetched meanwhile.
+ */
+async function clip(name, { context = {}, start } = {}) {
+  if (!studio || !studio.names.has(name)) return;
+  const { rec, CLIPS, camera } = studio;
+  const spec = CLIPS[name];
+  const facts = { story: { INCOME, PAY_STUB, SHORT_WEEK, FREE_MONTH, TEMPORARY_AMOUNT, BANK_ASSIGN }, ...context };
+  const route = spec.route?.(facts);
+  console.log(`  🎬 recording "${name}"…`);
+  const snapshot = spec.restore === false ? null : await snapshotDatabase();
+
+  await camera.setClock(storyIso); // the story's day, from the next page on
+  if (route) await camera.goto(route);
+  if (start) await start(camera);
+  await rec.resetPointer(camera);
+  await camera.sleep(500);
+
+  const recording = await rec.startRecording(camera);
+  let frames;
+  try {
+    await camera.sleep(1000); // the page at rest, before anything moves
+    await spec.action(camera, facts);
+  } finally {
+    frames = await recording.stop();
+  }
+  const file = path.join(CLIP_OUT, `${name}.webp`);
+  const made = await rec.writeClip(frames, file, { width: CLIP_SIZE.width });
+  studio.made.push({ name, ...made });
+  console.log(`  🎬 ${file} — ${made.seconds.toFixed(1)} s, ${(made.bytes / 1024).toFixed(0)} KiB, ${made.frames} frames (of ${made.captured} captured)`);
+
+  // The clip browser leaves the app before the data is put back: a page still
+  // open on it would go on fetching, and its own automatic re-plan (which a
+  // clip's save starts) must not write into the restored data.
+  await camera.settle();
+  await camera.send("Page.navigate", { url: "about:blank" });
+  await camera.sleep(1500);
+  if (snapshot) {
+    await restoreDatabase(snapshot);
+    if (route) await page.goto(route);
+  }
+}
+
 // ── The tour ─────────────────────────────────────────────────────────────
 await forgetSync();
 await forgetBank();
@@ -380,6 +522,7 @@ execSync("node scripts/demo/create-db.mjs", { stdio: "ignore" });
 const page = await launch({ width: 1920, height: 1080 });
 let syncMock = null;
 try {
+  if (RECORDING) studio = await openStudio();
   // Day 0: Thursday Oct 1 2026, the day Alex installs the app.
   await setStoryClock(page, "2026-10-01T09:00:00");
 
@@ -389,6 +532,7 @@ try {
 
   console.log("Step 2 · add income");
   await page.goto("/Income");
+  await clip("income");
   await page.clickText("Add Your First Income");
   await page.fill("Name", INCOME.name);
   await page.fill("Amount per period", INCOME.amount);
@@ -540,6 +684,7 @@ try {
     }
     await page.goto("/Plan");
     if (first) await shot(page, "plan-payday");
+    if (first) await clip("payday");
     await page.clickText("Assign");
     await page.clickText("Auto", ".MuiPopover-paper div");
     if (first) await shot(page, "plan-auto-assign");
@@ -562,6 +707,7 @@ try {
   // Income page. Typing the hours fills in the take-home from the pay-stub
   // numbers entered in step 2; saving re-plans that one week by itself.
   await page.goto("/Income");
+  await clip("hours");
   await page.clickText(`Change the paycheck for ${SHORT_WEEK.paycheck}`);
   await page.fill("Hours worked", SHORT_WEEK.hours);
   await shot(page, "short-week-form");
@@ -595,6 +741,7 @@ try {
     await api("PATCH", `BudgetMonth/${to.id}`, { assignedCents: to.assignedCents + FREE_MONTH.cents });
   }
   await page.goto("/Plan");
+  await clip("freemonth");
   await page.click(`button[aria-label^="Payments of ${FREE_MONTH.bill}"]`);
   await page.sleep(500);
   await shot(page, "plan-not-charged-menu");
@@ -615,6 +762,7 @@ try {
   // replaced by one amber card with Remove (a bill has one temporary amount
   // at a time), and the app re-plans the three months by itself.
   await page.goto("/Bill");
+  await clip("lowerprice");
   await page.evaluate(`(() => {
     const row = [...document.querySelectorAll(".MuiDataGrid-row")]
       .find(r => r.innerText.includes(${JSON.stringify(TEMPORARY_AMOUNT.bill)}));
@@ -646,25 +794,35 @@ try {
   // COPY of the data: "Try a sandbox" (Settings -> Data) copies the database
   // and reloads the page with the amber banner; the real data is untouched
   // until Keep.
-  // The /Settings URL is the page form of Settings on every width (in-app it
-  // is a popup on desktop), so the tour can land on the Data tab directly.
-  await page.goto("/Settings?tab=data");
-  await page.clickText("Try a sandbox");
-  await page.sleep(1500);
-  await page.settle();
-  await waitForText(page, /You're working on a copy/);
-  const gym = (await api("GET", "Bill")).find((b) => b.name === "Gym Membership");
-  await api("DELETE", `Bill/${gym.id}`);
-  // Loading the Overview is enough: the plan no longer matches the data, so
-  // the app re-plans the copy by itself.
-  await page.goto("/Overview");
-  await waitForPlan(page);
-  // Flip to November (October's weeks are all locked). The pay-week cards
-  // barely move there — the gym's next payment is on Dec 5 — so the visible
-  // change is the Bills total at the top, which docs/index.html quotes.
-  await page.click('button:has(svg[data-testid="NavigateNextIcon"])');
-  await page.sleep(800);
-  await page.settle();
+  //
+  // These lines are a function because the recording mode walks them twice:
+  // the clip of this step shows Discard, so it first has to be IN the sandbox,
+  // on November without the gym — and Discard then throws that copy away, so
+  // the tour's own browser enters a sandbox of its own right after. (A plain
+  // run calls it once, below: the same lines in the same order as before.)
+  const enterWhatIf = async (page) => {
+    // The /Settings URL is the page form of Settings on every width (in-app it
+    // is a popup on desktop), so the tour can land on the Data tab directly.
+    await page.goto("/Settings?tab=data");
+    await page.clickText("Try a sandbox");
+    await page.sleep(1500);
+    await page.settle();
+    await waitForText(page, /You're working on a copy/);
+    const gym = (await api("GET", "Bill")).find((b) => b.name === "Gym Membership");
+    await api("DELETE", `Bill/${gym.id}`);
+    // Loading the Overview is enough: the plan no longer matches the data, so
+    // the app re-plans the copy by itself.
+    await page.goto("/Overview");
+    await waitForPlan(page);
+    // Flip to November (October's weeks are all locked). The pay-week cards
+    // barely move there — the gym's next payment is on Dec 5 — so the visible
+    // change is the Bills total at the top, which docs/index.html quotes.
+    await page.click('button:has(svg[data-testid="NavigateNextIcon"])');
+    await page.sleep(800);
+    await page.settle();
+  };
+  await clip("sandbox", { start: enterWhatIf });
+  await enterWhatIf(page);
   await shot(page, "sandbox-whatif");
   await page.clickText("Discard");
   await page.sleep(600);
@@ -729,6 +887,7 @@ try {
   await waitForText(page, /Needs a category/i);
   await page.sleep(500);
   await shot(page, "bank-inbox");
+  await clip("bank", { context: { checkingId: checking.id } });
 
   // 4. Assign: Alex picks Groceries for the first Corner Market purchase and
   //    leaves "From now on" switched on (it is on by default).
@@ -751,6 +910,7 @@ try {
   await shot(page, "bank-rules");
 } finally {
   await page.close();
+  if (studio) await studio.camera.close();
   // Back to local only, whatever happened above; then stop the mock.
   try {
     await forgetBank();
@@ -766,5 +926,14 @@ try {
   if (page.problems.length) {
     console.log("\nProblems seen during the tour:");
     for (const p of page.problems) console.log("  " + p);
+  }
+  if (studio) {
+    if (studio.camera.problems.length) {
+      console.log("\nProblems seen while recording the clips:");
+      for (const p of studio.camera.problems) console.log("  " + p);
+    }
+    const bytes = studio.made.reduce((sum, c) => sum + c.bytes, 0);
+    const seconds = studio.made.reduce((sum, c) => sum + c.seconds, 0);
+    console.log(`\nClips: ${studio.made.length} recorded, ${seconds.toFixed(0)} s, ${(bytes / 1024).toFixed(0)} KiB in all.`);
   }
 }
