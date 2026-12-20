@@ -999,7 +999,7 @@ project and no deploy were involved.
 **How the three programs meet.** No address or code is typed anywhere:
 
 ```
-desktop  Settings → Bank → 4 · Phone notifications
+desktop  Settings → Bank → Phone notifications
          "Choose the key file" (the push project's key) ──▶ the job keeps it
 phone    Settings → Notifications → the switch
          Android's permission → its push address ──▶ a PushDevice row in the database
@@ -1007,7 +1007,7 @@ job      after an import's rows are written:
          reads the PushDevice rows ──▶ one notification per phone, through the push service
 ```
 
-- **The desktop** (`components/settings/BankSection.tsx`, row 4): the key
+- **The desktop** (`components/settings/BankSection.tsx`, the last row): the key
   is a file (a Firebase "service account" key), so it is picked, not typed.
   The app sends three of its values to the job, which signs in to the push
   service with them once and only then keeps them. Nothing of the key stays

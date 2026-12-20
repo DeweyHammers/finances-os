@@ -35,7 +35,15 @@
  * the database this PC already syncs with, and the app hands that database's
  * address and token to the job by itself (at set-up, and again when they
  * change). So the bank import needs sync to be on; while it is not, or while
- * the hand-over has not worked, a notice under step 1 says so.
+ * the hand-over has not worked, a notice under the cloud job's row says so.
+ *
+ * THE ROWS CARRY NO NUMBERS ON SCREEN (user request, Dec 19 2026: "Why are
+ * there numbers in the Bank Settings"). They began as "1 ·" and "2 ·" for the
+ * two set-up steps and were carried on to rows that are settings, not steps,
+ * while "Check the bank every" had none. The order that matters is enforced
+ * by what is shown: the connector's keys appear only once the job is
+ * connected, and the rest only once a bank can be added. The numbers in this
+ * comment are only the order the rows are drawn in.
  *
  * "Forget" removes the address and key from this PC. It does not disconnect a
  * bank — that is the Bank page's Remove — and says so.
@@ -325,7 +333,7 @@ export const BankSection = ({ docsUrl, toast, onOpenBankPage }: BankSectionProps
       {/* ── 1. The cloud job ── */}
       {!configured ? (
         <Row
-          label="1 · Your cloud job"
+          label="Your cloud job"
           description={
             <>
               The small program in your own cloud account that reads your bank while this PC is off. Paste its address
@@ -355,7 +363,7 @@ export const BankSection = ({ docsUrl, toast, onOpenBankPage }: BankSectionProps
         </Row>
       ) : (
         <Row
-          label="1 · Your cloud job"
+          label="Your cloud job"
           description={
             <>
               Connected to <code style={code}>{status?.jobUrl}</code>. Its key is stored encrypted on this PC.
@@ -401,7 +409,7 @@ export const BankSection = ({ docsUrl, toast, onOpenBankPage }: BankSectionProps
       {/* ── 2. The connector's keys (only once there is a job to hand them to) ── */}
       {configured && (
         <Row
-          label="2 · Your bank connector's keys"
+          label="Your bank connector's keys"
           description={
             ready && !replacing ? (
               <>Handed to your cloud job on {keysSavedOn}. They are kept by the job, not on this PC.</>
@@ -459,7 +467,7 @@ export const BankSection = ({ docsUrl, toast, onOpenBankPage }: BankSectionProps
       {ready && (
         <>
           <Row
-            label="3 · Rules assign by themselves"
+            label="Rules assign by themselves"
             description={
               facts?.settings.suggestOnly === false
                 ? "On. A transaction from a merchant you have assigned before goes to its Plan item by itself."
@@ -513,7 +521,7 @@ export const BankSection = ({ docsUrl, toast, onOpenBankPage }: BankSectionProps
 
           {/* ── 4. Phone notifications ── */}
           <Row
-            label="4 · Phone notifications"
+            label="Phone notifications"
             description={
               pushSavedOn ? (
                 <>

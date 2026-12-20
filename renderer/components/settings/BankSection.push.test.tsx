@@ -1,5 +1,5 @@
 /**
- * Settings → Bank, row 4 "Phone notifications" (BankSection): the push
+ * Settings → Bank, the "Phone notifications" row (BankSection): the push
  * project's key file is PICKED and handed over, "Send a test" says what
  * happened, and a cloud job from before notifications is told to be deployed
  * again. main/bank.routes.test.ts pins what the routes do; this file pins the
@@ -45,7 +45,7 @@ describe("Settings → Bank: phone notifications", () => {
   it("is not offered before a bank can be added", () => {
     statusHook.status = { ...READY, ready: false, connectorKeysSavedAt: null };
     show();
-    expect(screen.queryByText("4 · Phone notifications")).toBeNull();
+    expect(screen.queryByText("Phone notifications")).toBeNull();
   });
 
   it("the key is a file that is picked: its text goes to the job, and the toast says what is next", async () => {
@@ -103,6 +103,18 @@ describe("Settings → Bank: phone notifications", () => {
     await waitFor(() => expect(test).toBeEnabled());
     fireEvent.click(test);
     expect(await screen.findByText(/Turn them on in the phone app/)).toBeTruthy();
+  });
+
+  it("the rows are named, not numbered", async () => {
+    statusHook.status = { ...READY, pushKeySavedAt: "2026-12-19T18:00:00.000Z" };
+    api.fetchBankJobFacts.mockResolvedValue({ ...FACTS, pushKey: true });
+    show();
+    await screen.findByRole("button", { name: "Send a test" });
+    for (const title of ["Your cloud job", "Your bank connector's keys", "Rules assign by themselves", "Check the bank every", "Phone notifications"]) {
+      expect(screen.getByText(title)).toBeTruthy();
+    }
+    // "1 · Your cloud job" … "4 · Phone notifications" read as steps long after set-up was done.
+    expect(screen.queryByText(/^\d+\s*·/)).toBeNull();
   });
 
   it("a cloud job from before notifications: the row is greyed and says to deploy it again", async () => {
