@@ -14,6 +14,17 @@
  *     desktop's account dialogs.
  * A tap on one explains that instead of opening the form.
  *
+ * Rows that have to do with the BANK (plans/bank-import.md, step 5 part 2):
+ *   - a row the import made or linked carries the desktop's BANK mark, one
+ *     the bank has not posted yet PENDING (components/BankMarks.tsx);
+ *   - a row that WAITS for a Plan item says "Needs a category" in the inbox's
+ *     amber where its category would stand, shows the bank's name for the
+ *     other party while it has no payee, and a tap opens the Assign screen
+ *     instead of the edit form — the form would give it a category without
+ *     teaching the rule, which is the whole point of answering it;
+ *   - the waiting rows of this account are also the block above the list
+ *     (InboxBlock), the place the desktop has them.
+ *
  * A long ledger is drawn a page at a time (PAGE rows, "Show older" for the
  * next): a phone renders a thousand rows slowly, and what the user wants is
  * almost always on top.
@@ -23,14 +34,19 @@ import { Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTi
 import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
 import SwapHorizIcon from "@mui/icons-material/SwapHoriz";
 import { useNavigate, useParams } from "react-router";
+import { isWaitingRow, waitingLabel } from "../../../../renderer/lib/bank-inbox";
+import type { LedgerRow } from "../../../../renderer/lib/bank-matching";
 import { computeAccountBalance } from "../../../../renderer/lib/budget-utils";
 import { formatMoney } from "../../../../renderer/lib/cents";
+import { WARNING_AMBER } from "../../../../renderer/lib/constants";
 import { formatDate } from "../../../../renderer/lib/date-utils";
+import { BankMarks } from "../../components/BankMarks";
 import { ScreenMessage, SkeletonRows } from "../../components/ConnectionGate";
 import { useAccounts, useCategoryNames, usePayees, useTransactions } from "../../data/cash";
 import { rowKind, type RowKind, type TransactionRow } from "../../data/transaction-form";
 import { useBackHandler } from "../../use-android-back";
 import { balanceColor } from "./AccountsScreen";
+import { InboxBlock } from "./InboxBlock";
 
 const PAGE = 60;
 const OUTFLOW = "#f43f5e";
@@ -43,6 +59,10 @@ interface LedgerLine {
   title: string;
   category: string;
   categoryDeleted: boolean;
+  /** The row waits in the bank inbox: its second line says so, and a tap answers it. */
+  waits: boolean;
+  /** The title is the bank's name for the other party (the row has no payee yet): drawn dimmed. */
+  titleFromBank: boolean;
 }
 
 export function LedgerScreen() {
@@ -65,23 +85,31 @@ export function LedgerScreen() {
       .filter((t) => t.accountId === accountId)
       .map((txn) => {
         const kind = rowKind(txn);
+        const payeeName = (txn.payeeId && payeeNames.get(txn.payeeId)) || "";
+        // A row from the bank without a payee yet shows the bank's name for
+        // the other party, dimmed, instead of "No payee" (the desktop's rule).
+        const bankName = kind === "normal" && !payeeName ? String(txn.bankMerchant ?? "").trim() : "";
         // The desktop ledger's three payee labels.
         const title =
           kind === "adjustment"
             ? "Manual Balance Adjustment"
             : kind === "transfer"
               ? "Transfer"
-              : (txn.payeeId && payeeNames.get(txn.payeeId)) || "No payee";
+              : payeeName || bankName || "No payee";
         // …and its category rule: the live item, else the name saved when
         // the item was deleted, else money that is not in an envelope.
         const live = categories.nameOf(txn.categoryItemId);
         const snapshot = txn.categoryName || "";
         const categoryDeleted = !live && !txn.categoryItemId && !!snapshot;
+        // A row in the bank inbox says what it waits for ("Needs a category",
+        // or "Dropped by your bank") instead of "Ready to Assign".
+        const row = txn as unknown as LedgerRow;
+        const waits = kind === "normal" && !live && !snapshot && isWaitingRow(row);
         // A transfer or an adjustment gets no category line: its title and
         // memo ("Transfer to Savings") already say what it is, and "Ready to
         // Assign" under money that only moved between accounts reads wrong.
-        const category = kind === "normal" ? live || snapshot || "Ready to Assign" : "";
-        return { txn, kind, title, category, categoryDeleted };
+        const category = kind === "normal" ? live || snapshot || (waits ? waitingLabel(row) : "Ready to Assign") : "";
+        return { txn, kind, title, category, categoryDeleted, waits, titleFromBank: !!bankName };
       });
   }, [transactions.data, payees.data, categories, accountId]);
 
@@ -106,27 +134,35 @@ export function LedgerScreen() {
         </Typography>
       </Box>
 
+      {/* This account's bank transactions that wait for a Plan item; nothing at all when none does. */}
+      <InboxBlock accountId={accountId} />
+
       {lines.length === 0 ? (
         <ScreenMessage icon={<ReceiptLongIcon />} title="No transactions yet" text="Tap + to add the first one." />
       ) : (
         <Box sx={{ bgcolor: "background.paper", borderRadius: 2, overflow: "hidden", "& > * + *": { borderTop: "1px solid rgba(148, 163, 184, 0.14)" } }}>
-          {lines.slice(0, shown).map(({ txn, kind, title, category, categoryDeleted }) => {
+          {lines.slice(0, shown).map(({ txn, kind, title, category, categoryDeleted, waits, titleFromBank }) => {
             const out = txn.outflowCents > 0;
             const cents = out ? txn.outflowCents : txn.inflowCents;
             return (
               <ButtonBase
                 key={txn.id}
                 data-testid="ledger-row"
-                onClick={() => (kind === "normal" ? navigate(`/transaction/${txn.id}`) : setNotEditable(kind))}
+                // A waiting row is answered (Assign), not edited; the two kinds the phone does not edit explain why.
+                onClick={() => (waits ? navigate(`/assign/${txn.id}`) : kind === "normal" ? navigate(`/transaction/${txn.id}`) : setNotEditable(kind))}
                 sx={{ width: "100%", minHeight: 64, px: 2, py: 1.1, display: "flex", alignItems: "flex-start", gap: 1.5, textAlign: "left" }}
               >
                 <Box sx={{ flex: 1, minWidth: 0 }}>
-                  <Typography sx={{ fontSize: "0.98rem", fontWeight: 700, display: "flex", alignItems: "center", gap: 0.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", color: title === "No payee" ? "text.secondary" : "text.primary" }}>
-                    {kind === "transfer" && <SwapHorizIcon sx={{ fontSize: 18, color: "text.secondary" }} />}
-                    {title}
-                  </Typography>
+                  {/* The name, cut with an ellipsis when long; the bank's marks beside it are never cut. */}
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
+                    <Typography sx={{ fontSize: "0.98rem", fontWeight: 700, display: "flex", alignItems: "center", gap: 0.5, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", color: title === "No payee" || titleFromBank ? "text.secondary" : "text.primary" }}>
+                      {kind === "transfer" && <SwapHorizIcon sx={{ fontSize: 18, color: "text.secondary" }} />}
+                      {title}
+                    </Typography>
+                    <BankMarks row={txn as unknown as LedgerRow} />
+                  </Box>
                   {category && (
-                    <Typography sx={{ fontSize: "0.82rem", color: categoryDeleted ? "text.disabled" : "text.secondary", fontStyle: categoryDeleted ? "italic" : "normal", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    <Typography data-testid={waits ? "ledger-waits" : undefined} sx={{ fontSize: "0.82rem", color: waits ? WARNING_AMBER : categoryDeleted ? "text.disabled" : "text.secondary", fontStyle: categoryDeleted ? "italic" : "normal", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                       {category}
                       {categoryDeleted ? " (deleted)" : ""}
                     </Typography>

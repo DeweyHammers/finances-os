@@ -16,16 +16,13 @@
 import { Box, Tooltip } from "@mui/material";
 import { rowBadges } from "../../lib/bank-inbox";
 import { isImportedRow, type LedgerRow } from "../../lib/bank-matching";
+import { BANK_COLOR, BANK_TEXT_COLOR } from "../../lib/constants";
 import { tooltipStyleProps, TooltipBody, TOOLTIP_AMBER } from "../../lib/tooltip-styles";
 
-/**
- * The indigo the app uses for its own accents (the sider's active row, the
- * Plan's rails). Exported with the badge's text colour for the ledger's filter
- * chips (LedgerSourceFilters.tsx), so "Bank" there is the badge's "Bank".
- */
-export const BANK_COLOR = "#818cf8";
-/** The lighter indigo of the BANK badge's letters. */
-export const BANK_TEXT_COLOR = "#a5b4fc";
+// The badge's two colours live in lib/constants.ts (the phone draws the same
+// badge); re-exported for the ledger's filter chips (LedgerSourceFilters.tsx),
+// so "Bank" there is the badge's "Bank".
+export { BANK_COLOR, BANK_TEXT_COLOR };
 
 const badgeSx = (color: string, text: string) =>
   ({

@@ -8,6 +8,7 @@
  *   npx tsx scripts/phone-fill-mock.ts --cash                        # …plus made-up rows for the Cash tab (see cashExtras)
  *   npx tsx scripts/phone-fill-mock.ts --cash --overview             # …and the Overview tab's made-up household instead of the tour's bills and income (see overviewRows)
  *   npx tsx scripts/phone-fill-mock.ts --plan                        # …or the Plan tab's made-up household: the Overview's plus envelopes, assignments and a ledger (see planRows)
+ *   npx tsx scripts/phone-fill-mock.ts --inbox                       # …or the Cash rows plus a made-up BANK: imported transactions, some of them waiting in the inbox (see inboxRows)
  *   npx tsx scripts/phone-fill-mock.ts --stamp 6                     # …then stamp another schema version (the "Update needed" state)
  *   npm run phone:dev                                                # connect to http://127.0.0.1:18081, any token
  *
@@ -23,8 +24,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createClient } from "@libsql/client";
-import { dumpDatabase, loadStatements } from "../shared/data";
+import { DataStore, dumpDatabase, loadStatements, resolveModel } from "../shared/data";
+import type { Record_ } from "../shared/data";
 import { openLibsql } from "../shared/data/backends/libsql";
+import { bankRuleValues, dayKey, planBankSync, type AccountRow, type BankRuleRow, type ConnectorChanges, type LedgerRow } from "../renderer/lib/bank-matching";
+import { openTurso } from "../phone/src/data/turso-executor";
+import { normalizeMerchantKey } from "../renderer/lib/bank-merchant-key";
+import { BANK_ACCOUNTS, BANK_CHECKING, BANK_NAME, BANK_SAVINGS, CONNECTION_ID, HOTEL_LINE, HOTEL_MEMO, HOTEL_TXN_ID, MERCHANTS, TXN_PREFIX, day, madeUpAnswer } from "./demo/bank-answer";
 import { FIXTURE_ROWS } from "../phone/src/data/overview.fixture";
 import { PLAN_FIXTURE_ROWS } from "../phone/src/data/plan.fixture";
 
@@ -36,7 +42,9 @@ const argValue = (name: string): string | undefined => {
 
 const url = argValue("--url") ?? "http://127.0.0.1:18081";
 const stamp = argValue("--stamp");
-const withCash = args.includes("--cash");
+const withInbox = args.includes("--inbox");
+// The bank's rows land in the Cash tab's made-up household (its accounts, Plan items and payees), so --inbox brings it along.
+const withCash = args.includes("--cash") || withInbox;
 const withPlan = args.includes("--plan");
 // The Plan's household is the Overview's with a Plan on top, so --plan brings it along.
 const withOverview = args.includes("--overview") || withPlan;
@@ -57,6 +65,7 @@ if (!fs.existsSync(source)) {
   fail("prisma/demo/demo.db is missing. Create it with:  node scripts/demo/create-db.mjs   (and fill it with the tour: scripts/demo/tour.mjs)");
 }
 if (stamp !== undefined && !/^\d+$/.test(stamp)) fail("--stamp takes a whole number, e.g. --stamp 6");
+if (withInbox && withPlan) fail("--inbox goes with the Cash tab's household; --plan replaces that household. Use one of the two.");
 
 /**
  * Made-up rows that give the Cash tab every case it has to draw (`--cash`).
@@ -66,7 +75,7 @@ if (stamp !== undefined && !/^\d+$/.test(stamp)) fail("--stamp takes a whole num
  * transfer pair, a balance adjustment, and a row whose category was deleted.
  * Everything is fictional and the ids start with "mock-".
  */
-function cashExtras(checkingId: string): { sql: string; args: (string | number | null)[] }[] {
+function cashExtras(checkingId: string, demoSavingsId: string | null): { sql: string; args: (string | number | null)[] }[] {
   const out: { sql: string; args: (string | number | null)[] }[] = [];
   const day = (n: number, hour = 12) => Date.UTC(2026, 10, 1 + n, hour, 7, 0); // Nov 1 2026 + n days
   const account = (id: string, name: string, closed: number, sortOrder: number) =>
@@ -77,7 +86,10 @@ function cashExtras(checkingId: string): { sql: string; args: (string | number |
       args: [id, accountId, date, row.payeeId ?? null, row.categoryItemId ?? null, row.categoryName ?? null, row.memo ?? null, row.in ?? 0, row.out ?? 0, row.adjustment ? 1 : 0],
     });
 
-  account("mock-savings", "Savings", 0, 5);
+  // The second account. The demo data has a Savings account of its own once the desktop's bank demo
+  // (scripts/demo/bank-rows.ts) has run; a second one of the same name would only confuse the screen.
+  const savingsId = demoSavingsId ?? "mock-savings";
+  if (!demoSavingsId) account(savingsId, "Savings", 0, 5);
   account("mock-closed", "Old credit card", 1, 6);
 
   const payees = ["Corner shop", "Farm stand", "Fuel stop", "Bakery", "Bike shop", "Pharmacy", "Book shop", "Coffee cart"];
@@ -115,9 +127,9 @@ function cashExtras(checkingId: string): { sql: string; args: (string | number |
   }
   // A transfer pair, written the way the desktop's Add Transaction dialog writes one.
   txn("mock-transfer-out", checkingId, day(20), { memo: "Transfer to Savings: rainy day", out: 15000 });
-  txn("mock-transfer-in", "mock-savings", day(20), { memo: "Transfer from Checking: rainy day", in: 15000 });
+  txn("mock-transfer-in", savingsId, day(20), { memo: "Transfer from Checking: rainy day", in: 15000 });
   // A balance adjustment (what the desktop's account dialogs create).
-  txn("mock-adjustment", "mock-savings", day(0), { memo: "Starting balance", in: 120000, adjustment: true });
+  txn("mock-adjustment", savingsId, day(0), { memo: "Starting balance", in: 120000, adjustment: true });
   // A purchase whose category was deleted since: only the saved name is left.
   txn("mock-deleted-category", checkingId, day(3), { payeeId: "mock-payee-6", categoryName: "Hobbies", out: 1899 });
   // A row in the closed account (it must not show anywhere).
@@ -238,6 +250,116 @@ function overviewRows(): Statement[] {
   return out;
 }
 
+/**
+ * A made-up BANK for the phone's inbox (`--inbox`), on top of the Cash tab's
+ * rows: "Example Bank" feeds Checking and Savings, the user is imagined to
+ * have taught three rules already, and one answer of the connector — the
+ * story of scripts/demo/bank-answer.ts, the same one the desktop's demo shows
+ * — is imported. What ends up on the phone:
+ *
+ *   assigned by rules   two Corner Market purchases (one PENDING) → Groceries,
+ *                       a City Diner meal → Lunch, the Acme Payroll paycheck →
+ *                       Income, a transfer between the two accounts;
+ *   waiting             Bright Pharmacy twice (one answer covers both), fuel
+ *                       at Corner Market (the shop's rule as the one-tap
+ *                       suggestion), a first deposit from Side Gig Co (money
+ *                       in: "Income" is offered), Harbor Books in SAVINGS (so
+ *                       two accounts have something waiting), and a hotel hold
+ *                       the "user" wrote a memo on and the bank then dropped
+ *                       (Keep / Delete).
+ *
+ * THE ROWS ARE EXACTLY WHAT THE REAL IMPORT WRITES: the answer goes through
+ * `planBankSync` (renderer/lib/bank-matching.ts) — the function the cloud job
+ * runs — and the batch it plans is written through the shared `DataStore`,
+ * over the same Hrana connection the phone app uses (turso-executor.ts).
+ * Returns how many rows the import wrote.
+ */
+async function inboxRows(): Promise<number> {
+  const connection = openTurso(url, "mock");
+  // The mock holds this build's schema already (the demo data was just loaded), so the store prepares nothing.
+  const store = new DataStore(connection);
+  const model = (name: string) => resolveModel(name)!;
+  const rowsOf = async <T>(name: string) => JSON.parse(JSON.stringify((await store.list(model(name))).items)) as T[];
+  try {
+    // 0. The demo data may already hold this story from the desktop's bank demo (bank-rows.ts writes
+    //    it into demo.db, which was just copied here). Take it out of the MOCK, so every run starts
+    //    from the same rows with today's dates: its imported rows, its rules, its bank.
+    const storyKeys = new Set(MERCHANTS.map((name) => normalizeMerchantKey(name)));
+    for (const row of await rowsOf<LedgerRow>("AccountTransaction")) {
+      const ofTheStory =
+        String(row.bankTransactionId ?? "").startsWith(TXN_PREFIX) ||
+        // The dropped hold has lost its bank id; it is still the import's row and carries the bank's line.
+        (row.importedAt != null && !row.bankTransactionId && String(row.bankDescription ?? "") === HOTEL_LINE);
+      if (ofTheStory) await store.remove(model("AccountTransaction"), row.id);
+    }
+    for (const rule of await rowsOf<BankRuleRow>("BankRule")) if (storyKeys.has(rule.merchantKey)) await store.remove(model("BankRule"), rule.id);
+    for (const bank of await rowsOf<{ id: string; connectionId: string }>("BankSync")) if (bank.connectionId === CONNECTION_ID) await store.remove(model("BankSync"), bank.id);
+
+    // 1. Which of the app's accounts the made-up bank feeds.
+    const accounts = await rowsOf<AccountRow & { closed?: boolean }>("Account");
+    const checking = accounts.find((account) => !account.closed && account.name.toLowerCase() === "checking");
+    const savings = accounts.find((account) => !account.closed && account.name.toLowerCase() === "savings");
+    if (!checking || !savings) fail("--inbox needs the Cash rows' Checking and Savings accounts, which the mock does not have.");
+    await store.update(model("Account"), checking.id, { bankAccountId: BANK_CHECKING });
+    await store.update(model("Account"), savings.id, { bankAccountId: BANK_SAVINGS });
+
+    // 2. The made-up bank, as the cloud job writes it after a login a week ago.
+    const nowIso = new Date().toISOString();
+    const importFromDay = dayKey(day(7));
+    await store.create(model("BankSync"), {
+      connectionId: CONNECTION_ID,
+      bankName: BANK_NAME,
+      importFromDay,
+      accounts: JSON.stringify(BANK_ACCOUNTS),
+      lastCheckedAt: nowIso,
+      lastTransactionAt: nowIso,
+      needsReconnect: false,
+    });
+
+    // 3. The rules the user is imagined to have taught already, with their payees.
+    const payees = await rowsOf<{ id: string; name: string }>("Payee");
+    const payee = async (name: string) => payees.find((known) => known.name === name)?.id ?? String((await store.create(model("Payee"), { name })).id);
+    await store.create(model("BankRule"), bankRuleValues({ merchantName: "Corner Market", direction: "OUT", kind: "CATEGORY", payeeId: await payee("Corner Market"), categoryItemId: "mock-item-groceries" }) as Record_);
+    await store.create(model("BankRule"), bankRuleValues({ merchantName: "City Diner", direction: "OUT", kind: "CATEGORY", payeeId: await payee("City Diner"), categoryItemId: "mock-item-lunch" }) as Record_);
+    await store.create(model("BankRule"), bankRuleValues({ merchantName: "Acme Payroll", direction: "IN", kind: "INCOME", payeeId: await payee("Acme Payroll") }) as Record_);
+
+    /** Hand one answer to the real matching and write the batch it plans, as one transaction. */
+    const importAnswer = async (answer: ConnectorChanges): Promise<number> => {
+      const plan = planBankSync(answer, {
+        accounts: await rowsOf<AccountRow>("Account"),
+        transactions: await rowsOf<LedgerRow>("AccountTransaction"),
+        rules: await rowsOf<BankRuleRow>("BankRule"),
+        importFromDay,
+        now: new Date().toISOString(),
+      });
+      await store.batch(
+        plan.operations.map((op) =>
+          op.op === "create"
+            ? { op: "create" as const, model: model(op.resource), values: (op.values ?? {}) as Record_ }
+            : op.op === "update"
+              ? { op: "update" as const, model: model(op.resource), id: String(op.id), values: (op.values ?? {}) as Record_ }
+              : { op: "delete" as const, model: model(op.resource), id: String(op.id) },
+        ),
+      );
+      return plan.operations.length;
+    };
+
+    // 4. One answer of the connector…
+    let written = await importAnswer({ added: madeUpAnswer({ extras: true, savings: true }) });
+
+    // 5. …then a second one: the "user" wrote a memo on the hotel hold, and the bank dropped it.
+    //    The import keeps such a row for the user to decide: it reads as dropped in the inbox.
+    const hold = (await rowsOf<LedgerRow>("AccountTransaction")).find((row) => row.bankTransactionId === HOTEL_TXN_ID);
+    if (hold) {
+      await store.update(model("AccountTransaction"), hold.id, { memo: HOTEL_MEMO });
+      written += await importAnswer({ removed: [{ transaction_id: HOTEL_TXN_ID }] });
+    }
+    return written;
+  } finally {
+    await connection.close();
+  }
+}
+
 async function main(): Promise<void> {
   // The demo database is only read (query_only): the dump is taken in memory.
   const demo = openLibsql(source, { readOnly: true });
@@ -256,7 +378,8 @@ async function main(): Promise<void> {
       const checking = await client.execute({ sql: 'SELECT "id" FROM "Account" WHERE lower("name") = ? LIMIT 1', args: ["checking"] });
       const checkingId = checking.rows[0]?.id;
       if (typeof checkingId !== "string") fail("--cash needs the demo data's Checking account, which this demo.db does not have. Run the tour first.");
-      const rows = cashExtras(checkingId);
+      const savings = await client.execute({ sql: 'SELECT "id" FROM "Account" WHERE lower("name") = ? AND "closed" = 0 LIMIT 1', args: ["savings"] });
+      const rows = cashExtras(checkingId, typeof savings.rows[0]?.id === "string" ? savings.rows[0].id : null);
       for (let i = 0; i < rows.length; i += BATCH_SIZE) await client.batch(rows.slice(i, i + BATCH_SIZE), "write");
       extras = rows.length;
     }
@@ -272,13 +395,15 @@ async function main(): Promise<void> {
       await client.batch(rows, "write");
       plan = rows.length;
     }
+    // The bank's rows are imported last, through the data layer, on top of everything loaded above.
+    const inbox = withInbox ? await inboxRows() : 0;
     if (stamp !== undefined) {
       await client.execute({ sql: 'UPDATE "SchemaVersion" SET "version" = ?', args: [Number(stamp)] });
     }
     const version = await client.execute('SELECT max("version") AS v FROM "SchemaVersion"');
     const rows = dump.tables.reduce((sum, table) => sum + table.rows.length, 0);
     console.log(
-      `✔ ${url} now holds the demo data: ${rows} rows in ${dump.tables.length} tables${extras ? ` + ${extras} made-up Cash rows` : ""}${overview ? "; bills, incomes and personal items replaced by the Overview's test household" : ""}${plan ? "; Plan, accounts and transactions replaced by the Plan's test household" : ""}, schema version ${version.rows[0]?.v}.`,
+      `✔ ${url} now holds the demo data: ${rows} rows in ${dump.tables.length} tables${extras ? ` + ${extras} made-up Cash rows` : ""}${overview ? "; bills, incomes and personal items replaced by the Overview's test household" : ""}${plan ? "; Plan, accounts and transactions replaced by the Plan's test household" : ""}${inbox ? `; a made-up bank with ${inbox} imported rows, some waiting in the inbox` : ""}, schema version ${version.rows[0]?.v}.`,
     );
   } finally {
     client.close();

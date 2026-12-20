@@ -39,6 +39,10 @@ export interface PushPlugin {
   register(): Promise<void>;
   addListener(event: "registration", listener: (token: { value: string }) => void): Promise<{ remove(): Promise<void> }>;
   addListener(event: "registrationError", listener: (error: { error: string }) => void): Promise<{ remove(): Promise<void> }>;
+  /** The user tapped a notification; `data` is what the cloud job sent beside its text (notification-tap.ts). */
+  addListener(event: "pushNotificationActionPerformed", listener: (action: { notification?: { data?: unknown } }) => void): Promise<{ remove(): Promise<void> }>;
+  /** A notification arrived while the app is open. */
+  addListener(event: "pushNotificationReceived", listener: (notification: { data?: unknown }) => void): Promise<{ remove(): Promise<void> }>;
   /** Android 8+: a notification channel. Missing in a stand-in; never required. */
   createChannel?(channel: { id: string; name: string; description?: string; importance?: 1 | 2 | 3 | 4 | 5 }): Promise<void>;
 }

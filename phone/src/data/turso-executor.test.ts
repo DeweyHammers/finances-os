@@ -9,12 +9,14 @@
  * connection.test.ts pins the rules on an in-memory database; this file pins
  * that they still hold through the transport: a create is one request, a
  * delete is an interactive transaction (BEGIN … COMMIT over several requests),
- * and an empty cloud stays empty.
+ * a batch of several writes is one too (all or nothing), and an empty cloud
+ * stays empty.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { SCHEMA_VERSION, resolveModel, schemaStatementsIfNotExists } from "../../../shared/data";
 import { startSyncServerProcess, type SyncServerProcess } from "../../../tests/helpers/libsql-sync-server";
 import { Connection, type SavedSettings, type SettingsStorage } from "./connection";
+import { runBatch } from "./queries";
 import { openTurso } from "./turso-executor";
 
 const TOKEN = "test-token-not-real";
@@ -80,6 +82,46 @@ describe("phone data path against the sync mock (Hrana over HTTP)", () => {
 
       // Still this app's version, and only the one stamp the schema came with.
       expect(await cloud.exec('SELECT "version" FROM "SchemaVersion"')).toEqual([{ version: SCHEMA_VERSION }]);
+    } finally {
+      await connection.forget();
+    }
+  }, 30_000);
+
+  it("a batch is ONE transaction over the wire: all of it lands, or none of it (the bank inbox's answers)", async () => {
+    await giveTheCloudTheSchema();
+    const connection = new Connection({ storage: memoryStorage(), open: openTurso });
+    try {
+      await connection.connect(cloud.url, TOKEN);
+      const payee = await connection.run((store) => store.create(model("Payee"), { name: "Corner Market" }));
+      const rule = { merchantKey: "corner market", direction: "OUT", kind: "ASK", merchantName: "Corner Market", payeeId: null, categoryItemId: null };
+
+      // Two writes to two tables, in the desktop API's shape (a resource name each): both are there afterwards.
+      const results = await connection.run((store) =>
+        runBatch(store, [
+          { op: "update", resource: "Payee", id: String(payee.id), values: { name: "Corner Market & Fuel" } },
+          { op: "create", resource: "BankRule", values: rule },
+        ]),
+      );
+      expect(results).toHaveLength(2);
+      expect(await cloud.exec('SELECT "name" FROM "Payee"')).toEqual([{ name: "Corner Market & Fuel" }]);
+      expect(await cloud.exec('SELECT "merchantKey", "kind" FROM "BankRule"')).toEqual([{ merchantKey: "corner market", kind: "ASK" }]);
+
+      // The second write breaks the table's rule (one rule per name and direction): the FIRST is taken back too.
+      await expect(
+        connection.run((store) =>
+          runBatch(store, [
+            { op: "update", resource: "Payee", id: String(payee.id), values: { name: "Renamed in a batch that fails" } },
+            { op: "create", resource: "BankRule", values: rule },
+          ]),
+        ),
+      ).rejects.toThrow();
+      expect(await cloud.exec('SELECT "name" FROM "Payee"')).toEqual([{ name: "Corner Market & Fuel" }]);
+      expect(await cloud.exec('SELECT count(*) AS n FROM "BankRule"')).toEqual([{ n: 1 }]);
+      // The refused transaction was closed properly: the next write goes through on the same connection.
+      // (What the status line says after a refusal is not checked here: the mock's error carries no
+      // SQLite code, which is what connection.ts tells "the database said no" from "no answer" by.)
+      await connection.run((store) => runBatch(store, [{ op: "delete", resource: "Payee", id: String(payee.id) }]));
+      expect(await cloud.exec('SELECT count(*) AS n FROM "Payee"')).toEqual([{ n: 0 }]);
     } finally {
       await connection.forget();
     }

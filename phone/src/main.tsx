@@ -6,6 +6,7 @@
  *   QueryClientProvider  TanStack Query: caching and refetching of what the
  *                        screens read
  *   ConnectionProvider   the one connection to the cloud database + its status
+ *   ToastProvider        the one line that says what just happened, over any screen
  *   HashRouter           the routes (`#/plan`), see App.tsx
  */
 import React from "react";
@@ -15,6 +16,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HashRouter } from "react-router";
 import { theme } from "../../renderer/app/theme";
 import { App } from "./App";
+import { ToastProvider } from "./components/Toast";
 import { ConnectionProvider } from "./data/ConnectionProvider";
 
 const queryClient = new QueryClient({
@@ -40,7 +42,9 @@ createRoot(document.getElementById("root")!).render(
       <QueryClientProvider client={queryClient}>
         <ConnectionProvider>
           <HashRouter>
-            <App />
+            <ToastProvider>
+              <App />
+            </ToastProvider>
           </HashRouter>
         </ConnectionProvider>
       </QueryClientProvider>

@@ -19,9 +19,12 @@ import {
   parseLimitDollars,
   parsePushSettings,
   pushSettingsJson,
+  notificationTapData,
+  readNotificationTap,
   signedMoney,
   tagOf,
   transactionNotes,
+  TAP_TO_ASSIGN,
   type TransactionNote,
 } from "./bank-notify";
 
@@ -41,10 +44,13 @@ const rule = (id: string, values: Parameters<typeof bankRuleValues>[0]): BankRul
 function notesOf(added: ConnectorTransaction[], options: { rules?: BankRuleRow[]; rows?: LedgerRow[]; removed?: string[]; suggestOnly?: boolean; items?: [string, string][] } = {}): TransactionNote[] {
   const changes = { added, removed: (options.removed ?? []).map((transaction_id) => ({ transaction_id })) };
   const plan = planBankSync(changes, { accounts: ACCOUNTS, transactions: options.rows ?? [], rules: options.rules ?? [], importFromDay: 20261219, now: NOW, suggestOnly: options.suggestOnly });
-  return transactionNotes(plan.decisions, added, new Map(options.items ?? []));
+  return transactionNotes(plan.decisions, added, new Map(options.items ?? []), ACCOUNTS);
 }
 
+/** What a phone is told. A notification that brings something to assign ends with "Tap to assign". */
 const say = (notes: TransactionNote[], settings = DEFAULT_PUSH_SETTINGS) => notificationText(notes, [], settings)?.body ?? null;
+/** …the same without that last line, for the tests that are about the lines themselves. */
+const lines = (notes: TransactionNote[], settings = DEFAULT_PUSH_SETTINGS) => say(notes, settings)?.replace(new RegExp(`\\n${TAP_TO_ASSIGN}$`), "") ?? null;
 
 describe("a phone's choices (PushDevice.settings)", () => {
   it("anything missing or unreadable is the default: a phone hears everything until told otherwise", () => {
@@ -81,7 +87,7 @@ describe("a phone's choices (PushDevice.settings)", () => {
 describe("which transactions are told", () => {
   it("a purchase when it is first seen — pending or not, the word 'pending' is never said", () => {
     const notes = notesOf([txn("a", 23.4, { pending: true }), txn("b", 9.99)]);
-    expect(say(notes)).toBe("Corner Market $23.40\nCorner Market $9.99");
+    expect(lines(notes)).toBe("Corner Market $23.40\nCorner Market $9.99");
     expect(say(notes)).not.toMatch(/pending/i);
   });
 
@@ -122,24 +128,24 @@ describe("what a line says", () => {
     const items: [string, string][] = [["item-groceries", "Groceries"]];
     expect(say(notesOf([txn("a", 23.4)], { rules, items }))).toBe("Corner Market $23.40 → Groceries");
     // Suggest-only: the rule is found and not applied, so no envelope is promised.
-    expect(say(notesOf([txn("a", 23.4)], { rules, items, suggestOnly: true }))).toBe("Corner Market $23.40");
+    expect(lines(notesOf([txn("a", 23.4)], { rules, items, suggestOnly: true }))).toBe("Corner Market $23.40");
     // A rule whose Plan item is gone sends the row to the inbox.
-    expect(say(notesOf([txn("a", 23.4)], { rules, items: [] }))).toBe("Corner Market $23.40");
+    expect(lines(notesOf([txn("a", 23.4)], { rules, items: [] }))).toBe("Corner Market $23.40");
     // "Always ask" assigns nothing.
     const ask = [rule("r2", { merchantName: "Corner Market", direction: "OUT", kind: "ASK", payeeId: "payee-1", categoryItemId: null })];
-    expect(say(notesOf([txn("a", 23.4)], { rules: ask, items }))).toBe("Corner Market $23.40");
+    expect(lines(notesOf([txn("a", 23.4)], { rules: ask, items }))).toBe("Corner Market $23.40");
   });
 
   it("a paycheck a rule knows reads as a deposit into Income", () => {
     const rules = [rule("r1", { merchantName: "Acme Payroll", direction: "IN", kind: "INCOME", payeeId: null, categoryItemId: null })];
     const paycheck = txn("p", -700, { merchant_name: "Acme Payroll", original_description: "ACME PAYROLL DIRECT DEP", personal_finance_category: { primary: "INCOME" } });
     expect(say(notesOf([paycheck], { rules }))).toBe("Deposit: Acme Payroll +$700.00 → Income");
-    expect(say(notesOf([paycheck]))).toBe("Deposit: Acme Payroll +$700.00");
+    expect(lines(notesOf([paycheck]))).toBe("Deposit: Acme Payroll +$700.00");
   });
 
   it("without a merchant, the name is what the import made of the bank's own line", () => {
     // The same name the inbox shows for the row (its number is not part of who it was with).
-    expect(say(notesOf([txn("a", 12, { merchant_name: null, name: "  CHECK   1042 ", original_description: null })]))).toBe("Check $12.00");
+    expect(lines(notesOf([txn("a", 12, { merchant_name: null, name: "  CHECK   1042 ", original_description: null })]))).toBe("Check $12.00");
   });
 
   it("says what a transaction is when it is more than a purchase", () => {
@@ -198,6 +204,76 @@ describe("one notification per phone", () => {
     expect(body("low", 4210)).toBe("Low balance: Checking $42.10");
     expect(body("zero", 0)).toBe("Balance at zero: Checking $0.00");
     expect(body("over", -1250)).toBe("Overdrawn: Checking -$12.50");
+  });
+});
+
+describe("something to assign: the last line, and where a tap lands", () => {
+  const rules = [rule("r1", { merchantName: "Corner Market", direction: "OUT", kind: "CATEGORY", payeeId: "payee-1", categoryItemId: "item-groceries" })];
+  const items: [string, string][] = [["item-groceries", "Groceries"]];
+  const pharmacy = (id: string, rest: Partial<ConnectorTransaction> = {}) => txn(id, 12.49, { merchant_name: "Bright Pharmacy", original_description: "BRIGHT PHARMACY #114", ...rest });
+
+  it("ends with 'Tap to assign' exactly when a transaction of it waits in the inbox", () => {
+    // No rule: it waits.
+    expect(say(notesOf([pharmacy("a")]))).toBe("Bright Pharmacy $12.49\nTap to assign");
+    // A rule assigned it: nothing to do, nothing asked.
+    expect(say(notesOf([txn("a", 23.4)], { rules, items }))).toBe("Corner Market $23.40 → Groceries");
+    // One of each: the line is there once, after everything else.
+    expect(say(notesOf([txn("a", 23.4), pharmacy("b")], { rules, items }))).toBe("Corner Market $23.40 → Groceries\nBright Pharmacy $12.49\nTap to assign");
+    // While rules only suggest, everything waits.
+    expect(say(notesOf([txn("a", 23.4)], { rules, items, suggestOnly: true }))).toBe("Corner Market $23.40\nTap to assign");
+    // A paycheck no rule knows waits too (the phone offers "Income" for it).
+    expect(say(notesOf([txn("p", -700, { merchant_name: "Acme Payroll", original_description: "ACME PAYROLL", personal_finance_category: { primary: "INCOME" } })]))).toBe("Deposit: Acme Payroll +$700.00\nTap to assign");
+  });
+
+  it("also when the waiting one is among the 'and N more', and after that line", () => {
+    const notes = notesOf([txn("a", 1), txn("b", 2), txn("c", 3), pharmacy("d")], { rules, items });
+    expect(say(notes)).toBe("Corner Market $1.00 → Groceries\nCorner Market $2.00 → Groceries\nCorner Market $3.00 → Groceries\nand 1 more\nTap to assign");
+  });
+
+  it("not for a balance alert, a changed amount, or a kind of transaction the phone switched off", () => {
+    expect(notificationText([], [{ kind: "low", name: "Checking", cents: 4210 }], DEFAULT_PUSH_SETTINGS)!.body).not.toContain(TAP_TO_ASSIGN);
+    const changed: TransactionNote = { kind: "changed", name: "Diner", amountCents: -2400, beforeCents: -2000, waits: true };
+    expect(notificationText([changed], [], DEFAULT_PUSH_SETTINGS)!.body).toBe("Diner $24.00 (was $20.00)");
+    // The waiting purchase is not told to this phone, so it is not asked to tap for it either.
+    const waiting: TransactionNote = { kind: "new", name: "Bright Pharmacy", amountCents: -1249, waits: true };
+    const fee: TransactionNote = { kind: "new", name: "Monthly Service Fee", amountCents: -3500, tag: "fee" };
+    expect(notificationText([waiting, fee], [], { ...DEFAULT_PUSH_SETTINGS, purchases: false })!.body).toBe("Bank fee: Monthly Service Fee $35.00");
+  });
+
+  it("a tap lands on the one account everything is about — else on the Cash tab", () => {
+    const tapOf = (notes: TransactionNote[], balances: Parameters<typeof notificationText>[1] = [], settings = DEFAULT_PUSH_SETTINGS) => notificationText(notes, balances, settings)!.tap;
+    // Every note of an import knows its account (the app's id, from the bank account the connector names).
+    const inChecking = notesOf([pharmacy("a"), txn("b", 5)]);
+    expect(inChecking.map((note) => note.accountId)).toEqual(["acc-checking", "acc-checking"]);
+    expect(tapOf(inChecking)).toEqual({ open: "cash", account: "acc-checking" });
+    // Two accounts: the Cash tab, where the inbox of every account is.
+    const both = notesOf([pharmacy("a"), pharmacy("b", { account_id: "bank-savings" })]);
+    expect(tapOf(both)).toEqual({ open: "cash" });
+    // A balance alert counts as a line: the same account keeps the tap there, another one does not.
+    expect(tapOf(inChecking, [{ kind: "low", name: "Checking", cents: 4210, accountId: "acc-checking" }])).toEqual({ open: "cash", account: "acc-checking" });
+    expect(tapOf(inChecking, [{ kind: "low", name: "Savings", cents: 4210, accountId: "acc-savings" }])).toEqual({ open: "cash" });
+    // …unless this phone does not hear balance alerts.
+    expect(tapOf(inChecking, [{ kind: "low", name: "Savings", cents: 4210, accountId: "acc-savings" }], { ...DEFAULT_PUSH_SETTINGS, balance: false })).toEqual({ open: "cash", account: "acc-checking" });
+    // A line whose account is not known (a note built without accounts) never narrows the tap.
+    expect(tapOf([{ kind: "new", name: "Corner Market", amountCents: -500 }])).toEqual({ open: "cash" });
+  });
+
+  it("the changed amount of a posting knows its account too", () => {
+    const pending: LedgerRow = { id: "row-1", accountId: "acc-checking", date: "2026-12-17T10:00:00.000Z", inflowCents: 0, outflowCents: 2000, cleared: false, bankTransactionId: "p1", bankMerchant: "Diner", importedAt: NOW, needsReview: true };
+    const changed = notesOf([txn("posted", 24, { pending_transaction_id: "p1", merchant_name: "Diner", original_description: "DINER" })], { rows: [pending], removed: ["p1"] });
+    expect(notificationText(changed, [], DEFAULT_PUSH_SETTINGS)!.tap).toEqual({ open: "cash", account: "acc-checking" });
+  });
+
+  it("travels as text beside the notification, and is read back trusting nothing", () => {
+    expect(notificationTapData({ open: "cash" })).toEqual({ open: "cash" });
+    expect(notificationTapData({ open: "cash", account: "acc-checking" })).toEqual({ open: "cash", account: "acc-checking" });
+    expect(readNotificationTap({ open: "cash", account: "acc-checking" })).toEqual({ open: "cash", account: "acc-checking" });
+    // What Android adds to a tapped notification's data is ignored.
+    expect(readNotificationTap({ open: "cash", "google.sent_time": 1766167500000, from: "1234567890", collapse_key: "app.financesos.phone" })).toEqual({ open: "cash" });
+    // Not this app's note: no tap of ours (a test message, an older job).
+    for (const other of [null, undefined, "cash", 7, {}, { open: "inbox" }, { account: "acc-checking" }]) expect(readNotificationTap(other)).toBeNull();
+    // An account that does not look like an id is dropped, never built into a path.
+    for (const bad of ["../settings", "a/b", "", " ", "x".repeat(65), 12, null]) expect(readNotificationTap({ open: "cash", account: bad })).toEqual({ open: "cash" });
   });
 });
 

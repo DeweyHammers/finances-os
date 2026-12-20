@@ -35,6 +35,16 @@ export const SUBSECTION_RAIL = "rgba(129, 140, 248, 0.25)";
 export const SUBSECTION_HEADER_TINT = "rgba(129, 140, 248, 0.04)";
 export const SUBSECTION_ITEMS_TINT = "rgba(129, 140, 248, 0.025)";
 
+// The BANK badge on a transaction the bank import made or linked (Dec 2026):
+// the indigo the app uses for its own accents, and the lighter indigo of the
+// badge's letters. Shared by the desktop's badge and filter chips
+// (components/accounts/BankBadges.tsx, LedgerSourceFilters.tsx) and the phone's
+// ledger and inbox (phone/src/components/BankMarks.tsx). The PENDING badge and
+// the inbox itself are the app's "needs your attention" amber, WARNING_AMBER.
+export const BANK_COLOR = "#818cf8";
+export const BANK_TEXT_COLOR = "#a5b4fc";
+export const WARNING_AMBER = "#fbbf24";
+
 export const MONTHS = [
   "January",
   "February",

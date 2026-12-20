@@ -58,10 +58,11 @@ import {
   matchesSourceFilter,
   showsSourceFilters,
   sourceFilterCounts,
+  waitingLabel,
   type EditedValues,
   type LedgerSourceFilter,
 } from "../../lib/bank-inbox";
-import { isDroppedByBank, rowMerchantKey, type LedgerRow } from "../../lib/bank-matching";
+import { rowMerchantKey, type LedgerRow } from "../../lib/bank-matching";
 
 interface AccountLedgerProps {
   accountId: string;
@@ -279,7 +280,7 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
           //     and one the bank dropped says that (it waits for a decision,
           //     not for a category).
           const waits = !liveName && !snapshot && isWaitingRow(p.row);
-          const label = liveName || snapshot || (waits ? (isDroppedByBank(p.row) ? "Dropped by your bank" : "Needs a category") : "Ready to Assign");
+          const label = liveName || snapshot || (waits ? waitingLabel(p.row) : "Ready to Assign");
           return (
             <Typography
               sx={{

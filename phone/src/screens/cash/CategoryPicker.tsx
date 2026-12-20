@@ -9,10 +9,16 @@
  *
  * Not offered here, unlike the desktop's dropdown: "Ready to Assign" (the
  * form's Inflow switch is that choice) and transfers (not made on the phone).
+ *
+ * The bank inbox's Assign screen opens the same list (one picker, one set of
+ * numbers, wherever a transaction gets its Plan item — the desktop's rule).
+ * For money coming IN it passes `income`, which puts "Income (a paycheck)" in
+ * front of the Plan's items, as the desktop's Assign dialog does.
  */
 import { Box, ButtonBase, Dialog, IconButton, Typography } from "@mui/material";
 import CheckIcon from "@mui/icons-material/Check";
 import CloseIcon from "@mui/icons-material/Close";
+import { INCOME_CHOICE_LABEL } from "../../../../renderer/lib/bank-inbox";
 import { formatMoney } from "../../../../renderer/lib/cents";
 import { SkeletonRows } from "../../components/ConnectionGate";
 import { useCategoryPicker, type CategoryItemRow } from "../../data/cash";
@@ -22,6 +28,10 @@ interface CategoryPickerProps {
   selectedId: string | null;
   onPick: (itemId: string) => void;
   onClose: () => void;
+  /** The heading; "Category" unless the caller has its own word for the field. */
+  title?: string;
+  /** Offer "Income (a paycheck)" as the first row (the bank inbox, money coming in). */
+  income?: { selected: boolean; onPick: () => void };
 }
 
 /** The desktop dropdown's colours for the available amount. */
@@ -31,7 +41,7 @@ const availableColor = (cents: number): string => {
   return "rgba(255,255,255,0.45)";
 };
 
-export function CategoryPicker({ open, selectedId, onPick, onClose }: CategoryPickerProps) {
+export function CategoryPicker({ open, selectedId, onPick, onClose, title = "Category", income }: CategoryPickerProps) {
   const picker = useCategoryPicker();
 
   const itemRow = (item: CategoryItemRow, indent: boolean) => {
@@ -81,7 +91,7 @@ export function CategoryPicker({ open, selectedId, onPick, onClose }: CategoryPi
             <CloseIcon />
           </IconButton>
           <Typography component="h2" sx={{ flex: 1, fontSize: "1.25rem", fontWeight: 800 }}>
-            Category
+            {title}
           </Typography>
           <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, letterSpacing: "0.06em", color: "text.secondary" }}>
             AVAILABLE
@@ -90,6 +100,31 @@ export function CategoryPicker({ open, selectedId, onPick, onClose }: CategoryPi
       </Box>
 
       <Box sx={{ flex: 1, overflowY: "auto", pb: "calc(16px + env(safe-area-inset-bottom))" }}>
+        {/* A paycheck is no Plan item, so it does not wait for the Plan's lists: it is offered at once. */}
+        {income && (
+          <ButtonBase
+            data-testid="category-income"
+            onClick={income.onPick}
+            sx={{
+              width: "100%",
+              minHeight: 56,
+              px: 2,
+              py: 1,
+              display: "flex",
+              alignItems: "center",
+              gap: 1.5,
+              textAlign: "left",
+              bgcolor: income.selected ? "rgba(61, 188, 131, 0.12)" : "background.paper",
+              borderBottom: "1px solid rgba(148, 163, 184, 0.14)",
+            }}
+          >
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography sx={{ fontSize: "0.95rem", fontWeight: 700, color: "#3DBC83" }}>{INCOME_CHOICE_LABEL}</Typography>
+              <Typography sx={{ fontSize: "0.78rem", color: "text.secondary" }}>No Plan item. It adds to Ready to Assign.</Typography>
+            </Box>
+            {income.selected && <CheckIcon sx={{ fontSize: 20, color: "#3DBC83", flexShrink: 0 }} />}
+          </ButtonBase>
+        )}
         {picker.failed ? (
           <Typography sx={{ p: 3, color: "text.secondary", textAlign: "center" }}>
             Could not read the plan&apos;s categories. Close this and try again.

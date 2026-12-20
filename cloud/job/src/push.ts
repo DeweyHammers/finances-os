@@ -173,6 +173,12 @@ export interface PushMessage {
   body: string;
   /** The Android notification channel (renderer/lib/bank-notify.ts → PUSH_CHANNELS). */
   channel?: string;
+  /**
+   * What the phone app gets when the notification is tapped — where to open
+   * (renderer/lib/bank-notify.ts → notificationTapData). Text only: the push
+   * service carries nothing else. Never a name, an amount or a push address.
+   */
+  data?: Record<string, string>;
 }
 
 /**
@@ -199,6 +205,8 @@ export async function sendPush(deps: PushDeps, key: PushKey, address: string, me
             token: address,
             // A "notification" message: Android itself shows it, app open or not.
             notification: { title: message.title, body: message.body },
+            // Handed to the app with the tap (Android puts it on the intent that opens it).
+            ...(message.data && Object.keys(message.data).length > 0 ? { data: message.data } : {}),
             android: {
               // High priority = delivered now even while the phone dozes.
               priority: "high",

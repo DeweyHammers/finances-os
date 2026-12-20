@@ -963,6 +963,9 @@ and its state — working, or "the bank wants you to log in again".
 - One per transaction, when it is first seen:
   "Corner Market $42.10 → Groceries" (a rule matched) or
   "New: Corner Market $42.10. Tap to assign." (no rule yet).
+  *As built:* one notification per import with a line per transaction
+  (part 1), and since part 2 (0.24.0) a last line "Tap to assign" when
+  something in it waits — see "The phone's inbox".
 - Several at once become one summary ("4 new transactions").
 - When a pending amount changes on posting (a tip, a fuel hold) there is a
   second, quiet one. Posting at the same amount is silent. (Confirmed by
@@ -984,17 +987,28 @@ and its state — working, or "the bank wants you to log in again".
   for a returned item. No bank fee or returned item has occurred on the
   real connection yet, so those two are untested on real data.
 - A tap opens the transaction in the phone app.
+  *As built (part 2, 0.24.0):* a tap opens the account the notification is
+  about, or the Cash tab when it is about more than one — the inbox is on
+  top of both. Not the single transaction: one notification can hold
+  several.
 - Proposed transport: Firebase Cloud Messaging (free, no billing account).
   It adds the notification permission to the APK and a config file that is
   gitignored like the signing key.
 
-### The phone's notifications — built 2026-12-19 (0.23.0, step 5 part 1), NOT YET DEPLOYED
+### The phone's notifications — built 2026-12-19 (0.23.0, step 5 part 1), deployed the same night
 
 The real job now tells the phone, so the spike's job can be taken down once
-this has run for real. **Tried on this PC only**: the job with a made-up
+this has run for real. **Deployed and live since the night of 2026-12-19**
+(PR 54 merged into `main`): the job deployed again (job version 2, holding
+the push project's key), the installed desktop app at 0.23.0, the new phone
+build installed and one phone switched on. **Not seen yet: a real purchase
+announced by the real job**; until it has been, the spike's job stays up
+(and a purchase is announced twice, once by each).
+
+*As it was built:* tried on this PC only — the job with a made-up
 connector and a made-up push service, the demo desktop app, and the phone's
 page in a browser with a made-up push plugin. No real phone, no real push
-project and no deploy were involved.
+project and no deploy were involved in the build itself.
 
 **How the three programs meet.** No address or code is typed anywhere:
 
@@ -1055,7 +1069,8 @@ phone; the choice of what to announce was already the matching module's):
 **The log** keeps what became of a notification ("sent 1", "gone 1", "no
 phone", "not set up", or the push service's code) and never a word of it.
 
-**Decided while building — to confirm with the user:**
+**Decided while building — confirmed by the user on 2026-12-19** ("Keep
+them", in answer to "Keep all eight choices as built?"):
 
 1. **The wording is the spike's final one** (one notification with a line
    per transaction), not the "New: … Tap to assign." of the first proposal
@@ -1079,6 +1094,11 @@ phone", "not set up", or the push service's code) and never a word of it.
    "log in again" notice as a notification (the plan's last step; the
    phone's Settings line and the desktop's card say it meanwhile).
 
+*Since then (part 2, 0.24.0, see "The phone's inbox"):* point 1's wording
+gained a last line, "Tap to assign", now that there is something to tap to;
+and of point 8, the tap is built (it opens the account, not the single
+transaction), while "log in again" as a notification is still open.
+
 **Tested** (made-up data only): the job on stand-ins, with a made-up push
 service that checks the job's signature with the key's public half (15 new
 tests: the key kept only once accepted, announced once and by one run, a
@@ -1093,12 +1113,145 @@ the demo app and the phone page: the key file through the real file field,
 the phone's switch writing its row, purchases, a low balance, a silent
 posting, a changed choice, "Send a test", switching off.
 
-**Not proven until it runs for real:** everything on a real phone with the
+**Not proven until it runs for real** (written before the deploy; since
+then the job's deploy, a real push project's key through Settings and a
+phone switching on have happened — a real purchase's notification has not
+been seen yet): everything on a real phone with the
 new build (the permission question, the address, the two channels, the
 start-up check); a real push project's key through Settings; the job's
 deploy; a bank fee or a returned item actually occurring. That a message
 naming a channel the phone does not have falls back to Android's default
 one is the push service's documented behaviour, not something tried here.
+
+### The phone's inbox — built 2026-12-19 (0.24.0, step 5 part 2), NOT YET DEPLOYED
+
+A bank transaction that waits for its Plan item can now be answered on the
+phone, and the answer teaches the rule exactly as on the desktop. **Tried on
+this PC only**: the phone's page in a browser at 412×915 against the local
+mock, filled with made-up imported rows (`npx tsx scripts/phone-fill-mock.ts
+--inbox`), and the job on its stand-ins. No real phone, no deploy.
+
+**Where it lives, and why there.**
+
+- **A block at the top of the Cash tab**, for every open account — the
+  inbox's home. The Cash tab carries the number that waits (an amber count
+  on its icon, seen from every tab, the Plan start page included), and a
+  tap on a notification lands there.
+- **The same block at the top of an account's ledger**, for that account —
+  where the desktop has it. An account's row on the Cash tab carries its
+  own count.
+- **Not a tab or a screen of its own**: on most days it holds one or two
+  rows, so the user opens Cash, answers, and it is gone. With nothing
+  waiting the block is not there at all (and the rules are not even read).
+  While rules only suggest, everything waits: the block then shows its
+  first four rows and "Show all N", so the accounts stay one thumb away.
+- **In the ledger's list** a waiting row says "Needs a category" (or
+  "Dropped by your bank") where its category would stand, and a tap on it
+  opens the Assign screen instead of the edit form — the form would give
+  it a category without teaching the rule. Rows from the bank carry the
+  desktop's BANK and PENDING marks.
+
+**Answering.**
+
+- **A tap on a row opens the Assign screen** (full screen, like the
+  transaction form): the Plan item through the form's own picker, the
+  payee, and the "FROM NOW ON" card whose switch is ON by default. Off is
+  "just this once", and only then a checkbox offers "Always ask about …".
+  Money coming in has "Income (a paycheck)" as the picker's first row.
+- **The one-tap suggestion** ("Same as Corner Market → Groceries") is a
+  button under the row and on the Assign screen.
+- **A row the bank dropped** has Delete (behind a confirm) and Keep.
+- **Every answer writes exactly what the desktop writes**, as one
+  transaction: the phone calls the desktop's own `planAssign` /
+  `planAcceptSuggestion` / dropped-row operations
+  (`renderer/lib/bank-inbox.ts`) and sends the planned operations through
+  `DataStore.batch` — one transaction over the phone's connection, all or
+  nothing (`phone/src/data/inbox.ts`, `queries.ts → Writer.batch`). The
+  sentences of the "FROM NOW ON" card moved from the desktop's dialog into
+  that shared file, so both apps say the same thing about a choice.
+- **So the phone now writes a third thing**: beside transactions (with the
+  payees they name) and its own `PushDevice` row, the `BankRule` an answer
+  teaches. It still has no rules LIST, no connections and no account
+  mapping (point 15): a rule is changed or deleted on the desktop.
+
+**A tap on a notification.** The job puts a small note beside a
+notification's text (`renderer/lib/bank-notify.ts → NotificationTap`, sent
+as the push message's `data`): open the Cash tab — or, when every line of
+the notification is about ONE of the user's accounts, that account. It
+holds the app's own id of that account and nothing else: no name, no
+amount, no bank id, no transaction. The phone reads it trusting none of it
+(an id that does not look like one is dropped), refreshes its lists, and
+goes there; a tap never leaves an open form (a half-typed transaction, a
+half-made choice). A notification arriving while the app is open only
+refreshes the lists, so the count and the new row appear by themselves.
+
+**The wording's open point — settled this way.** A notification that
+brings something to assign ends with one more line, **"Tap to assign"**
+(after "and N more" when there is one). It is there when at least one of
+the transactions this phone is told about waits in the inbox; never for a
+transaction a rule assigned, a changed amount or a balance alert. While
+rules only suggest, every notification of a purchase ends with it — which
+is true: everything waits.
+
+**This part needs the job deployed again and a new APK** (both, for the
+tap; the inbox itself only needs the APK). The desktop only gets the
+shared wording moved — nothing it shows changes — so it can follow at any
+time. No schema change.
+
+**Decided while building — to confirm with the user:**
+
+1. **Where the inbox lives**: the block on the Cash tab (all accounts) AND
+   in each ledger (that account), with counts on the Cash tab and on the
+   account — not a tab or a screen of its own.
+2. **A tap on a waiting row in the ledger opens Assign, not the edit
+   form.** So a waiting row's amount, date or memo cannot be edited on the
+   phone until it is answered (the desktop can).
+3. **A row of the block is one big button** ("Assign ›" at its right end)
+   instead of the desktop's small Assign button; the one-tap suggestion is
+   a button of its own under the row, full width, so the Plan item it
+   names is never cut off.
+4. **The payee on the Assign screen is a text field**, filled with the
+   payee the desktop would start with (the row's, one of the user's with
+   the merchant's name, or the merchant's name as a new payee). Typed text
+   names an existing payee or makes a new one; an emptied field means what
+   it means on the desktop (the starting payee).
+5. **"Tap to assign"** as the last line of a notification that brings
+   something to assign (see above).
+6. **A tap opens the account (or the Cash tab), not the single
+   transaction**, and never leaves an open form.
+7. **Closed accounts are left out** of the phone's inbox and counts (the
+   phone lists no closed accounts; such a row still waits on the desktop).
+8. **The answer's toast is at the top of the screen**, under the title bar
+   (the bottom holds the tabs and the "+").
+9. **"Use this from now on?"** — the desktop's question after its edit
+   form changed the Plan item of a row from the bank — is NOT on the
+   phone: its edit form saves as before. A rule is taught on the phone
+   only from the inbox.
+
+**Tested** (made-up data only): every kind of answer given the desktop's
+way and the phone's way into two real databases that start alike, the
+tables compared afterwards (with and without "from now on", "always ask",
+the suggestion, another Plan item for the fuel, a paycheck, a name that
+always asks, a line without a name, Keep, Delete); a batch that cannot
+finish leaving nothing; the same batch over real Hrana against the sync
+mock; the block, the Assign screen, the ledger's marks and the counts as
+drawn; the tap's route and the app's listening; the notification's last
+line and its tap in the shared wording and from the job (an id and nothing
+more; not in the log). Then walked in the browser at 412×915: the
+suggestion, Assign with "from now on" (the second waiting purchase of the
+same shop answered with it), a paycheck, "just this once", a dropped row
+kept and another deleted, the count going away from the block, the
+accounts and the tab, a faked tap opening the account, and the Assign
+screen in a 412×500 viewport (the keyboard's size) with the payee field
+above the pinned button.
+
+**Not proven until it runs for real:** anything on a real phone — the tap
+on a real notification with the app open, in the background and closed
+(read from the push plugin's Android source: the note travels on the
+intent that opens the app, and the plugin keeps the event until the page
+listens; not tried), the keyboard over the Assign screen, the toast under
+the real status bar; the job's deploy; what the status line says after the
+database refuses a batch (the mock gives its errors no SQLite code).
 
 ## Proposed: matching
 
@@ -1574,14 +1727,20 @@ usual rule.
    job** — the job sends them, the phone's Settings has its Notifications
    part, the desktop hands the push project's key to the job (see "The
    phone's notifications"). Tried on the PC with a made-up bank and a
-   made-up push service; NOT deployed and not yet on a real phone. Still to
-   do, with the user: deploy the job, update the desktop, install the new
-   phone build, pick the key file, switch the phone on — then the spike can
-   come down. No schema change, so the three need not go out in one sitting,
-   but the notifications need all three.
-   **Part 2, not started:** the phone's inbox and assigning from the phone
-   (which creates the rule), and a tap on a notification opening what it is
-   about.
+   made-up push service, then **deployed the same night** (PR 54 merged;
+   the job deployed again, the desktop at 0.23.0, the new phone build
+   installed, the key file picked, one phone switched on) and its eight
+   choices confirmed by the user. Still to see: a real purchase announced
+   by the real job — then the spike can come down. No schema change.
+   **Part 2 built 2026-12-19 as 0.24.0: the phone's inbox, assigning from
+   the phone (which creates the rule), and a tap on a notification opening
+   the account it is about** (see "The phone's inbox"). Tried on the PC in
+   the browser check against the local mock; NOT deployed and not yet on a
+   real phone. Still to do, with the user: deploy the job again (for the
+   tap and the "Tap to assign" line), install the new phone build; the
+   desktop can follow at any time. No schema change. Not built: the "log in
+   again" notice as a notification, and "Use this from now on?" after an
+   edit on the phone.
 6. **Finish:** the README and the public tour page rewritten as what the
    repo is for now — a showcase of a personal project, with no download yet
    (user, 2026-12-09: keep it a showcase for now, and do this rewrite at the

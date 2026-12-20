@@ -16,6 +16,14 @@
  * so the switch and what it writes can be looked at against the local mock.
  * It grants the permission and hands out one made-up address per browser
  * profile; nothing is ever delivered to it. Never part of a built app.
+ *
+ * The made-up plugin can also FAKE the two things a real notification does,
+ * from the browser's console, so that "a tap opens the inbox" can be walked
+ * without a phone (use-notification-taps.ts listens for both):
+ *
+ *   __pushStandIn.tap({ open: "cash" })                    a tap on a notification
+ *   __pushStandIn.tap({ open: "cash", account: "<id>" })   … that is about one account
+ *   __pushStandIn.arrive()                                 one arriving while the app is open
  */
 import { Capacitor } from "@capacitor/core";
 import { PushNotifications } from "@capacitor/push-notifications";
@@ -37,6 +45,13 @@ export const UNAVAILABLE_WORDS: Record<"browser" | "noProject", string> = {
 function standInPlugin(): PushPlugin {
   const KEY = "push.standin.address";
   const listeners = new Set<(token: { value: string }) => void>();
+  const tapListeners = new Set<(action: { notification?: { data?: unknown } }) => void>();
+  const arrivalListeners = new Set<(notification: { data?: unknown }) => void>();
+  // The console's handle on the two fake events (see the file comment).
+  (window as unknown as { __pushStandIn?: unknown }).__pushStandIn = {
+    tap: (data: unknown) => tapListeners.forEach((listener) => listener({ notification: { data } })),
+    arrive: (data: unknown = {}) => arrivalListeners.forEach((listener) => listener({ data })),
+  };
   return {
     checkPermissions: async () => ({ receive: "granted" }),
     requestPermissions: async () => ({ receive: "granted" }),
@@ -49,8 +64,9 @@ function standInPlugin(): PushPlugin {
       for (const listener of listeners) listener({ value: address });
     },
     async addListener(event: string, listener: any) {
-      if (event === "registration") listeners.add(listener);
-      return { remove: async () => void listeners.delete(listener) };
+      const set = event === "registration" ? listeners : event === "pushNotificationActionPerformed" ? tapListeners : event === "pushNotificationReceived" ? arrivalListeners : null;
+      set?.add(listener);
+      return { remove: async () => void set?.delete(listener) };
     },
   } as PushPlugin;
 }

@@ -67,7 +67,7 @@
  * tests wire stand-ins and call the same functions.
  */
 import { SCHEMA_VERSION } from "../../../shared/data";
-import { PUSH_CHANNELS, balanceNews, notificationText, parsePushSettings, transactionNotes, type BalanceLevel, type BalanceNote } from "../../../renderer/lib/bank-notify";
+import { PUSH_CHANNELS, balanceNews, notificationTapData, notificationText, parsePushSettings, transactionNotes, type BalanceLevel, type BalanceNote } from "../../../renderer/lib/bank-notify";
 import { dayKey, planBankSync, rowsToLoadFor, type AccountRow, type BankRuleRow, type BankSyncPlan, type ConnectorTransaction, type LedgerRow } from "../../../renderer/lib/bank-matching";
 import { REQUEST_MAX_AGE_MS, newJobKey, requestSignature, sameSecret, verifyWebhook, webhookKeyId, whoamiProof } from "./auth";
 import { ConnectorError, createPlaidConnector, type ChangesAnswer, type Connector, type ConnectorAccount, type ConnectorKeys, type LoginResult } from "./connector";
@@ -79,9 +79,11 @@ export const JOB_NAME = "finances-os-bank";
 /**
  * Raised by hand when the doors change. "2" (0.23.0): the push key's two
  * doors and the notifications. An app tells an older job by `verify` not
- * saying whether it holds a push key.
+ * saying whether it holds a push key. "3" (0.24.0): no new door — a
+ * notification now says where a tap on it lands in the phone app and ends
+ * with "Tap to assign" when something waits (bank-notify.ts).
  */
-export const JOB_VERSION = "2";
+export const JOB_VERSION = "3";
 
 // ── What is passed in ───────────────────────────────────────────────────────
 
@@ -317,13 +319,17 @@ function pushSummary(outcomes: readonly string[]): string {
 async function announce(deps: JobDeps, db: JobDatabase, entry: LogEntry, input: { plan: BankSyncPlan; answer: ChangesAnswer; state: DatabaseState; accounts: readonly AccountRow[] }): Promise<void> {
   try {
     const { plan, answer, state } = input;
-    const notes = transactionNotes(plan.decisions, [...answer.added, ...answer.modified], state.itemNames);
+    // The accounts go along so that each note knows which app account it is about (where a tap lands).
+    const notes = transactionNotes(plan.decisions, [...answer.added, ...answer.modified], state.itemNames, input.accounts);
     // Checking accounts only: a savings account sitting near nothing is not
     // news. And only those that feed an app account — its name is what the
     // alert calls it.
     const balances = answer.balances
       .filter((balance) => balance.subtype === "checking")
-      .map((balance) => ({ ...balance, name: input.accounts.find((a) => a.bankAccountId === balance.accountId)?.name }))
+      .map((balance) => {
+        const account = input.accounts.find((a) => a.bankAccountId === balance.accountId);
+        return { ...balance, name: account?.name, appAccountId: account?.id };
+      })
       .filter((balance): balance is typeof balance & { name: string } => !!balance.name);
     if (notes.length === 0 && balances.length === 0) return;
     if (state.devices.length === 0) {
@@ -349,13 +355,19 @@ async function announce(deps: JobDeps, db: JobDatabase, entry: LogEntry, input: 
           const news = balanceNews(balance.cents, settings.lowBalanceCents, memory[balance.accountId]);
           if (news.said) memory[balance.accountId] = news.said;
           else delete memory[balance.accountId];
-          if (news.announce) alerts.push({ kind: news.announce, name: balance.name, cents: balance.cents });
+          if (news.announce) alerts.push({ kind: news.announce, name: balance.name, cents: balance.cents, accountId: balance.appAccountId });
         }
       }
       const message = notificationText(notes, alerts, settings);
       let delivered = true;
       if (message) {
-        const outcome = await sendPush(deps, key, device.address, { title: message.title, body: message.body, channel: (message.quiet ? PUSH_CHANNELS.quiet : PUSH_CHANNELS.alerts).id });
+        const outcome = await sendPush(deps, key, device.address, {
+          title: message.title,
+          body: message.body,
+          channel: (message.quiet ? PUSH_CHANNELS.quiet : PUSH_CHANNELS.alerts).id,
+          // Where a tap lands in the phone app: its Cash tab, or the one account all of this is about.
+          data: notificationTapData(message.tap),
+        });
         outcomes.push(outcome);
         if (outcome === "gone") gone.push(device.address);
         delivered = outcome === "sent";
