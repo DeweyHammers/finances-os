@@ -1,8 +1,17 @@
 # Plan: bank import ("assign once, never again"), Dec 2026
 
-Started with the user on 2026-12-08. **Status: a first draft for discussion.
-Nothing here is built, and only the section "Decided" is agreed.** Everything
-under "Proposed" is the assistant's design and waits for a yes or a change.
+Started with the user on 2026-12-08. **Status, 2026-12-20: built and in use.
+Steps 1 to 5 of the "Order of work" are merged to `main` and run on the
+user's real bank; step 6, the finish, is built on branch `bank-import-finish`
+(0.25.0), committed there on the user's word, and not deployed.**
+
+How to read this file now. It began as a draft for discussion and grew into
+the record of the build. The status notes below this line are in the order
+things happened, oldest first. "Decided" is what the user agreed to. The
+sections called "Proposed" are the assistant's original design, kept as
+written; wherever a piece was built, a "Built" part under it says what was
+made and what differs. Each built step also lists the choices the assistant
+made on the way, and whether the user has confirmed them.
 
 The repo is public: this file names no bank, employer, person or amount of
 the user's. Examples are made up ("Corner Market", "Alex"). The user's bank is
@@ -1253,6 +1262,124 @@ listens; not tried), the keyboard over the Assign screen, the toast under
 the real status bar; the job's deploy; what the status line says after the
 database refuses a batch (the mock gives its errors no SQLite code).
 
+### The finish — built 2026-12-20 (0.25.0, step 6), NOT YET DEPLOYED
+
+Four pieces, kept apart so that each can be committed by itself.
+
+**1. The README**, rewritten as what the repo is for now: a showcase of a
+personal project, with no download yet. What it does in a short list that
+links into the tour, a "Bank import (optional)" part (what it is, the four
+things it needs, where the step-by-step is), how it is built (one data
+layer, one set of rules shared by the desktop, the phone and the cloud job),
+how to run it yourself, the status. The Prisma-era description is gone.
+
+**2. The tour** has a 17th step, "Connect your bank" (`docs/index.html#bank`,
+the target the Bank page's and Settings' guide links already pointed at), with
+six pictures made by `tour.mjs`: Settings → Bank set up, the Bank page, the
+inbox above the ledger, the Assign dialog with "From now on", the ledger after
+the answer, and the learned rule. The story: Alex connected "Example Bank" two
+days before the story's last day; the paycheck and one purchase that were
+typed in already are recognised and only gain the BANK mark; two purchases at
+Corner Market and a meal at City Diner wait; one answer assigns both Corner
+Market purchases and teaches the rule. It is made with the stand-in job of
+`main/bank-job-standin.ts` and `scripts/demo/bank-rows.ts --tour`, which hands
+a made-up answer (`bank-answer.ts → tourAnswer`) to the real matching code.
+The page's hero and footer now say that this is a showcase with no download,
+and the "Phone app: coming soon" line became what the phone app is.
+
+**3. Three notices.** Each changes the cloud job, so the job has to be
+deployed again (`npm run bank-job:deploy`, the user's); the desktop shows its
+part after `deploy:prod`, the phone its new switch and line with a new APK.
+No schema change.
+
+- *The balance check.* The connector's change answer already carries the
+  balances of the accounts that have something new. The job now notes both
+  of the bank's numbers ("current" = what has posted, "available" = less the
+  pending purchases) and the time on the account in the connection's account
+  list (`BankSync.accounts`, JSON — so no migration), in the same request as
+  the rows. The app compares (`renderer/lib/bank-balance.ts`, pure): an
+  account is in step when its posted rows equal "current", OR all its rows
+  equal "available", OR all its rows equal "current"; only when no pair is
+  equal does it say by how much the two differ. Shown on the Bank page's
+  account tile ("Balance matches your bank" / "$12.50 more here than at your
+  bank") and, only while it differs, as an amber note under the ledger's
+  header with both numbers. Because the desktop writes into the same list
+  (the "don't import" flags), the import's write is guarded: a list that
+  changed since the run read it makes the run write nothing, and the next
+  run starts from what is there.
+- *"Your bank wants a new login" as a notification.* Wherever the job marks a
+  connection as needing a login (an import the bank refuses, the connector's
+  own report), the phones are told: "Example Bank wants you to log in again.
+  Nothing is imported from it until you do. On your PC: Bank → Log in
+  again." The connector's warning that a login WILL lapse is said as "will
+  want a new login soon". Once per trouble: what was said is kept with the
+  connection in the job's storage and forgotten when the connection works
+  again. It counts as said only when the push service took it for at least
+  one phone, so with no phone or no push key the next run tries again.
+- *Nothing checked for a day.* Two halves, because a job that is not running
+  cannot report itself. (a) The job, when it is alive but its imports keep
+  failing for 24 hours (the connector refuses for a reason that is not a
+  login, the database is of another version because the app was updated and
+  the job was not, an account lost its answer), tells the phones once. (b)
+  The apps work it out from the row's own "last checked" time, which the job
+  refreshes hourly: the bank's card on the Bank page and its line in the
+  phone's Settings turn to "NOT CHECKED" with a sentence. That half needs no
+  job at all.
+
+The phone's Notifications part gets one new switch, "Bank connection", for
+both of the last two; a phone row from before it reads as on, so a phone
+that still has the older app hears the notices and merely lacks the switch.
+
+**4. A proof of one tour step as a moving clip** (the user's ask of
+2026-12-19): `scripts/demo/record.mjs` records the page with Chrome's own
+screencast, draws a pointer into the page (headless Chrome has none), clicks
+with real mouse events and types at a person's pace, and writes an animated
+WebP with `sharp`. `scripts/demo/clip-proof.mjs` records the "A lower price
+for a while" step with it, into a gitignored folder. The tour itself is
+unchanged. Whether the other steps follow is the user's decision.
+
+**Decided while building — to confirm with the user:**
+
+1. *The bank's balance lives in the account list's JSON, not in a column.* No
+   migration, so the desktop, the phone and the job do not have to go out
+   together. The cost: the list is written by two programs, hence the guard.
+2. *"In step" is any one of three equal pairs.* Banks differ in what
+   "available" counts, and a warning that fires on an ordinary day would be
+   ignored on the day it matters.
+3. *A transaction typed in by hand that the bank has not shown yet counts as
+   a difference.* The app cannot tell it from a mistake (a row has no
+   "created at"). The note says so in words.
+4. *The check is on the desktop only*, on the Bank page (always) and in the
+   ledger (only while it differs). No phone screen and no notification for it.
+5. *Only accounts that hold money are compared* (checking, savings and their
+   kind): a card's balance is what is owed.
+6. *One new phone switch, "Bank connection", covers both notices*, on by
+   default.
+7. *A connection notice carries no place to land:* the fix is on the desktop,
+   so a tap just opens the phone app.
+8. *"A day" is 24 hours since the last check, and a bank that was only just
+   added and still waits for its accounts' answers is not nagged.*
+9. *A job that cannot reach the database cannot notify* (the phones'
+   addresses are in the database). Only the apps' own "NOT CHECKED" covers
+   that case, and a job that is gone altogether.
+10. *The tour's bank step uses the stand-in job, not the real job run
+    locally*, so Settings → Bank shows the demo's blue note ("a made-up cloud
+    job answers here") in the picture, and the address in it is a made-up
+    example. The alternative would have put a loopback address in the picture.
+11. *No pictures of the cloud provider's, the connector's or the push
+    service's own sites.* Those are theirs; the job's README has the steps in
+    words.
+12. *The README lost its long feature lists and its emoji headings*, and
+    gained a text diagram of how the parts fit.
+
+**Still the user's to decide:** whether `cloud/spike/` stays in the repo once
+the spike's job is taken down; whether the tour's steps become moving clips;
+and, unchanged from "For other people", whether an APK is ever published.
+
+**Not proven until it runs for real:** the three notices on a real phone and
+a real connection, and above all whether the user's bank reports its two
+balances the way the comparison expects.
+
 ## Proposed: matching
 
 Every transaction the connector reports goes through these steps in order.
@@ -1741,6 +1868,14 @@ usual rule.
    desktop can follow at any time. No schema change. Not built: the "log in
    again" notice as a notification, and "Use this from now on?" after an
    edit on the phone.
+   **Built 2026-12-20 as 0.25.0 on branch `bank-import-finish`** (see "The
+   finish"): the README and the tour page rewritten, the tour's bank step
+   with six pictures and the `#bank` target of the app's guide links, the
+   balance check, the "log in again" notification and the notice for a day
+   without a check. Committed on that branch the same day; NOT deployed. The three notices change
+   the cloud job (version "4"), so they need the job deployed again; no
+   schema change. Also made: a proof of ONE tour step as a moving clip, for
+   the user to look at before anything is decided for the other steps.
 6. **Finish:** the README and the public tour page rewritten as what the
    repo is for now — a showcase of a personal project, with no download yet
    (user, 2026-12-09: keep it a showcase for now, and do this rewrite at the
