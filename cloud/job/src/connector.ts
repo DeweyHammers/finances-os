@@ -71,6 +71,21 @@ export interface ChangesAnswer extends Required<Pick<ConnectorChanges, "added" |
   cursor: string;
   /** Requests it took (one per page). */
   calls: number;
+  /**
+   * The balances that came with the answer: only of accounts that HAVE
+   * something new (an account nothing happened in is not in the answer at
+   * all — which is fine: its balance has not moved).
+   */
+  balances: ConnectorBalance[];
+}
+
+/** An account's balance as the connector last read it, for the balance alert. */
+export interface ConnectorBalance {
+  accountId: string;
+  /** "checking", "savings" …, or "". */
+  subtype: string;
+  /** Signed cents. "Available" when the bank gives it (that counts pending purchases), else "current". */
+  cents: number;
 }
 
 export interface Connector {
@@ -229,7 +244,8 @@ export function createPlaidConnector(baseUrl: string, keys: ConnectorKeys, fetch
       // The connector's rule: when the data changes while it is being paged
       // through, begin again from the cursor the loop started with.
       for (let attempt = 0; ; attempt++) {
-        const out: ChangesAnswer = { added: [], modified: [], removed: [], cursor: start ?? "", calls: 0 };
+        const out: ChangesAnswer = { added: [], modified: [], removed: [], cursor: start ?? "", calls: 0, balances: [] };
+        const balances = new Map<string, ConnectorBalance>();
         let at = start;
         try {
           for (let page = 0; page < MAX_PAGES; page++) {
@@ -245,10 +261,18 @@ export function createPlaidConnector(baseUrl: string, keys: ConnectorKeys, fetch
             out.added.push(...(Array.isArray(answer.added) ? answer.added : []));
             out.modified.push(...(Array.isArray(answer.modified) ? answer.modified : []));
             out.removed.push(...(Array.isArray(answer.removed) ? answer.removed : []));
+            // The answer also describes the accounts its transactions belong to, balance included.
+            for (const account of Array.isArray(answer.accounts) ? answer.accounts : []) {
+              const accountId = text(account?.account_id);
+              const amount = typeof account?.balances?.available === "number" ? account.balances.available : account?.balances?.current;
+              if (!accountId || typeof amount !== "number" || !Number.isFinite(amount)) continue;
+              balances.set(accountId, { accountId, subtype: text(account.subtype).slice(0, 40), cents: Math.round(amount * 100) });
+            }
             at = text(answer.next_cursor);
             out.cursor = at;
             if (!answer.has_more) break;
           }
+          out.balances = [...balances.values()];
           return out;
         } catch (error) {
           const mutated = error instanceof ConnectorError && error.code === "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION";

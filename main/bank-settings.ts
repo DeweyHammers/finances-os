@@ -2,7 +2,7 @@
  * bank-settings.ts — where this PC keeps what it needs to talk to the cloud
  * job of the bank import (plans/bank-import.md → "The Bank page", point 17).
  *
- *   bank-job.json beside the database   { url, key: { kind, data }, savedAt, connectorKeysSavedAt, databaseFingerprint }
+ *   bank-job.json beside the database   { url, key: { kind, data }, savedAt, connectorKeysSavedAt, databaseFingerprint, pushKeySavedAt }
  *
  * Kept exactly like the cloud database's token (main/sync-settings.ts):
  *
@@ -21,7 +21,10 @@
  *     writes the imported rows there). They are not stored a second time:
  *     this file keeps a FINGERPRINT of what was handed over (a hash — it
  *     cannot be turned back into the token), so the app can tell when the
- *     sync settings changed and the job needs the new ones.
+ *     sync settings changed and the job needs the new ones;
+ *   - the PUSH PROJECT's key (for phone notifications) is handled like the
+ *     connector's: picked once in Settings, handed straight to the job, and
+ *     only the date is remembered here.
  *
  * Outside Electron (tests, scripts/demo/serve.ts) there is no safeStorage and
  * the key is stored in plain text with a loud warning, as for sync — those
@@ -43,6 +46,8 @@ export interface BankSettings {
   connectorKeysSavedAt: string | null;
   /** A hash of the cloud database's address and token as last handed to the job, or null: not yet. */
   databaseFingerprint?: string | null;
+  /** When the push project's key was handed to the job (ISO), or null: not yet. */
+  pushKeySavedAt?: string | null;
 }
 
 interface StoredBankSettings {
@@ -51,6 +56,7 @@ interface StoredBankSettings {
   savedAt: string;
   connectorKeysSavedAt: string | null;
   databaseFingerprint?: string | null;
+  pushKeySavedAt?: string | null;
 }
 
 /** `bank-job.json` beside the real database (prisma/ in dev, %APPDATA% in PROD). */
@@ -71,6 +77,7 @@ export function loadBankSettings(): BankSettings | null {
     key: decryptSecret(raw.key as StoredToken, "cloud job key"),
     connectorKeysSavedAt: typeof raw.connectorKeysSavedAt === "string" ? raw.connectorKeysSavedAt : null,
     databaseFingerprint: typeof raw.databaseFingerprint === "string" ? raw.databaseFingerprint : null,
+    pushKeySavedAt: typeof raw.pushKeySavedAt === "string" ? raw.pushKeySavedAt : null,
   };
 }
 
@@ -82,6 +89,7 @@ export function saveBankSettings(settings: BankSettings): void {
     savedAt: new Date().toISOString(),
     connectorKeysSavedAt: settings.connectorKeysSavedAt,
     databaseFingerprint: settings.databaseFingerprint ?? null,
+    pushKeySavedAt: settings.pushKeySavedAt ?? null,
   };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(stored, null, 2) + "\n", "utf8");

@@ -11,17 +11,20 @@
  *   - nothing is imported twice, whatever arrives twice or at the same time;
  *   - the job never touches a database of another schema version;
  *   - nothing is imported for a bank account the user has not decided about;
- *   - the log holds counts and codes only.
+ *   - a purchase is announced to the phone once, by the run that wrote it,
+ *     and a notification that fails never fails the import;
+ *   - the log holds counts and codes only — never a word of a notification.
  *
  * ALL DATA IS MADE UP: "Example Bank", Corner Market, Acme Payroll.
  */
 import { beforeEach, describe, expect, it } from "vitest";
 import { DataStore, SCHEMA_VERSION, resolveModel } from "../../../shared/data";
 import { bankRuleValues, type ConnectorTransaction } from "../../../renderer/lib/bank-matching";
+import { DEFAULT_PUSH_SETTINGS, PUSH_CHANNELS, pushSettingsJson, type PushSettings } from "../../../renderer/lib/bank-notify";
 import { requestSignature, whoamiProof } from "./auth";
 import { writeImport } from "./database";
 import { DEFAULT_SETTINGS, JOB_NAME, handleRequest, tick, type JobDeps } from "./job";
-import { FakeConnector, MemoryKv, SqliteCloud } from "../test/stand-ins";
+import { FakeConnector, FakePush, MemoryKv, SqliteCloud, routedFetch } from "../test/stand-ins";
 
 const ORIGIN = "https://bank-job.example.com";
 /** A Saturday evening in the US: the job's own (UTC) day is the same one here. */
@@ -39,8 +42,9 @@ async function harness() {
   const kv = new MemoryKv();
   const cloud = await SqliteCloud.withSchema();
   const connector = new FakeConnector();
+  const push = new FakePush();
   const clock = { now: START };
-  const deps: JobDeps = { kv, fetch: connector.fetch, now: () => clock.now, openDatabase: cloud.open, connectorUrl: connector.baseUrl };
+  const deps: JobDeps = { kv, fetch: routedFetch(connector, push), now: () => clock.now, openDatabase: cloud.open, connectorUrl: connector.baseUrl, pushUrls: { token: push.tokenUrl, send: push.sendUrl } };
   /** The app's own data layer on the same database: how the desktop's rows get there. */
   const store = new DataStore({ exec: async (sql, params = []) => cloud.run(sql, params as any[]), close: async () => undefined });
   let key = "";
@@ -49,6 +53,7 @@ async function harness() {
     kv,
     cloud,
     connector,
+    push,
     clock,
     deps,
     store,
@@ -90,6 +95,14 @@ async function harness() {
       const { report, item } = connector.finishLogin(token);
       expect((await h.report(report)).status).toBe(200);
       return item!;
+    },
+    /** Settings → Bank, row 4: the push project's key file, handed to the job. */
+    async pushKey() {
+      expect((await h.app("push-key", await push.keyFile())).status).toBe(200);
+    },
+    /** The phone's Notifications switch: its push address in the database, with what it wants to hear. */
+    async phone(address: string, settings: Partial<PushSettings> = {}) {
+      return store.create(model("PushDevice"), { address, platform: "android", name: "Made-up phone", settings: pushSettingsJson({ ...DEFAULT_PUSH_SETTINGS, ...settings }) });
     },
     bank: (connectionId: string) => cloud.rows("BankSync").find((row) => row.connectionId === connectionId),
     ledger: () => cloud.rows("AccountTransaction", '"date", "id"'),
@@ -335,8 +348,10 @@ describe("importing", () => {
     expect(h.bank(item.itemId)).toMatchObject({ cursor: "c1" });
     expect(h.bank(item.itemId).lastTransactionAt).toBe(START);
     // Three requests to the database for the whole import: state, rows, the write.
+    // (The state read also brings the phones and the Plan's names for the
+    // notification — more statements, the same one request.)
     expect(h.cloud.batches.slice(before)).toEqual([
-      ["read", 4],
+      ["read", 6],
       ["read", 2],
       ["write", 4],
     ]);
@@ -554,19 +569,268 @@ describe("removing a bank", () => {
   });
 });
 
+// ── Telling the phone ───────────────────────────────────────────────────────
+
+const PHONE = "made-up-push-address-of-one-phone-0001";
+const TABLET = "made-up-push-address-of-another-one-0002";
+
+describe("the push project's key", () => {
+  it("is kept only once the push service accepted it, and verify says so", async () => {
+    await h.claim();
+    expect((await h.app("verify")).body.pushKey).toBe(false);
+    // Not a key file at all.
+    expect((await h.app("push-key", { project_id: "x" })).status).toBe(400);
+    // A key file of ANOTHER project: well-formed, and not what the service knows.
+    const other = await new FakePush().keyFile();
+    expect(await h.app("push-key", { ...other, project_id: (await h.push.keyFile()).project_id, client_email: (await h.push.keyFile()).client_email })).toMatchObject({ status: 409, body: { error: { code: "PUSH_REFUSED", detail: "INVALID_GRANT" } } });
+    expect(h.kv.entries.has("push")).toBe(false);
+    expect(h.kv.entries.has("push-token")).toBe(false);
+
+    await h.pushKey();
+    expect(h.kv.json("push")).toMatchObject({ projectId: "made-up-push-project" });
+    expect((await h.app("verify")).body.pushKey).toBe(true);
+    // Nothing of it comes back out, and nothing of it is logged.
+    const key = (await h.push.keyFile()).private_key;
+    expect(JSON.stringify((await h.app("verify")).body)).not.toContain(key.slice(40, 80));
+    expect(JSON.stringify(h.kv.log())).not.toContain(key.slice(40, 80));
+  });
+
+  it("'send a test' reaches every phone that has notifications on — and says when there is none", async () => {
+    await h.setUp();
+    expect((await h.app("push/test")).body.error.code).toBe("NO_PUSH_KEY");
+    await h.pushKey();
+    expect((await h.app("push/test")).body.error.code).toBe("NO_PHONE");
+    await h.phone(PHONE);
+    await h.phone(TABLET);
+    h.push.gone.add(TABLET);
+    expect((await h.app("push/test")).body).toEqual({ devices: 2, sent: 1, gone: 1, failed: null });
+    expect(h.push.sent).toEqual([{ address: PHONE, title: "Finances OS", body: "Test: your cloud job can reach this phone.", channel: PUSH_CHANNELS.alerts.id }]);
+    // The address the service no longer knows is forgotten.
+    expect(h.cloud.rows("PushDevice").map((row) => row.address)).toEqual([PHONE]);
+  });
+});
+
+describe("telling the phone", () => {
+  /** A connected bank, the push key at the job, and one phone that hears everything. */
+  async function listening(settings: Partial<PushSettings> = {}) {
+    const bank = await h.connected();
+    await h.pushKey();
+    await h.phone(PHONE, settings);
+    return bank;
+  }
+  const bodies = (address = PHONE) => h.push.sent.filter((sent) => sent.address === address).map((sent) => sent.body);
+
+  it("a purchase is announced once, when it is first seen — the same report twice says it once", async () => {
+    const { item, checking } = await listening();
+    const report = h.connector.feed(item.itemId, { added: [txn("m1", checking, 23.4, "2026-12-19", { pending: true })] });
+    await h.report(report);
+    await h.report(report);
+    expect(h.push.sent).toEqual([{ address: PHONE, title: "Finances OS", body: "Corner Market $23.40", channel: PUSH_CHANNELS.alerts.id }]);
+    expect(h.kv.log().filter((entry) => entry.push)).toMatchObject([{ push: "sent 1" }]);
+    expect(h.ledger()).toHaveLength(1);
+  });
+
+  it("two runs from the same cursor: one writes, and only that one tells the phone", async () => {
+    const { item, checking } = await listening();
+    h.connector.feed(item.itemId, { added: [txn("m1", checking, 23.4, "2026-12-19")] });
+    const report = { webhook_type: "TRANSACTIONS", webhook_code: "SYNC_UPDATES_AVAILABLE", item_id: item.itemId };
+    await Promise.all([h.report(report), h.report(report)]);
+    expect(h.ledger()).toHaveLength(1);
+    expect(bodies()).toEqual(["Corner Market $23.40"]);
+  });
+
+  it("says where a rule put it — and nothing of the kind while rules only suggest", async () => {
+    const { item, checking } = await listening();
+    await groceriesRule(h);
+    const payee = await h.store.create(model("Payee"), { name: "Acme Payroll" });
+    await h.store.create(model("BankRule"), bankRuleValues({ merchantName: "Acme Payroll", direction: "IN", kind: "INCOME", payeeId: String(payee.id), categoryItemId: null }));
+    const paycheck = (id: string) => txn(id, checking, -700, "2026-12-19", { merchant_name: "Acme Payroll", original_description: "ACME PAYROLL DIRECT DEP", personal_finance_category: { primary: "INCOME" } });
+
+    // Suggest-only (a fresh job): the rows wait in the inbox, so no envelope is named.
+    await h.report(h.connector.feed(item.itemId, { added: [txn("m1", checking, 23.4, "2026-12-19"), paycheck("p1")] }));
+    expect(bodies().at(-1)).toBe("Deposit: Acme Payroll +$700.00\nCorner Market $23.40");
+
+    await h.app("settings", { suggestOnly: false });
+    await h.report(h.connector.feed(item.itemId, { added: [txn("m2", checking, 9.99, "2026-12-19"), paycheck("p2")] }));
+    expect(bodies().at(-1)).toBe("Deposit: Acme Payroll +$700.00 → Income\nCorner Market $9.99 → Groceries");
+  });
+
+  it("a posting at the same amount is silent; at another amount it is said once more, quietly", async () => {
+    const { item, checking } = await listening();
+    await h.report(h.connector.feed(item.itemId, { added: [txn("a-pending", checking, 20, "2026-12-19", { pending: true, merchant_name: "Diner", original_description: "DINER" }), txn("b-pending", checking, 4.5, "2026-12-19", { pending: true })] }));
+    expect(bodies()).toHaveLength(1);
+
+    h.clock.now += 2 * 86_400_000;
+    await h.report(h.connector.feed(item.itemId, { added: [txn("b-posted", checking, 4.5, "2026-12-21", { pending_transaction_id: "b-pending" })], removed: [{ transaction_id: "b-pending" }] }));
+    expect(bodies()).toHaveLength(1);
+
+    await h.report(h.connector.feed(item.itemId, { added: [txn("a-posted", checking, 24, "2026-12-21", { pending_transaction_id: "a-pending", merchant_name: "Diner", original_description: "DINER" })], removed: [{ transaction_id: "a-pending" }] }));
+    expect(h.push.sent.at(-1)).toEqual({ address: PHONE, title: "Finances OS", body: "Diner $24.00 (was $20.00)", channel: PUSH_CHANNELS.quiet.id });
+    expect(h.ledger()).toHaveLength(2);
+  });
+
+  it("says nothing about a purchase the user typed in themselves, nor about a move between their own accounts", async () => {
+    await h.setUp();
+    const item = await h.addBank();
+    const [checking, savings] = item.accounts.map((a) => a.id);
+    const account = await h.feeds(checking, "Checking");
+    await h.feeds(savings, "Savings");
+    await h.pushKey();
+    await h.phone(PHONE);
+    await h.store.create(model("AccountTransaction"), { accountId: account.id, date: "2026-12-19T10:00:00.000Z", payeeId: null, categoryItemId: null, memo: "lunch", inflowCents: 0, outflowCents: 1250, isAdjustment: false, cleared: true });
+    await h.report(
+      h.connector.feed(item.itemId, {
+        added: [
+          txn("typed", checking, 12.5, "2026-12-19", { merchant_name: "Sandwich Shop", original_description: "SANDWICH SHOP" }),
+          txn("out", checking, 150, "2026-12-19", { merchant_name: null, original_description: "ONLINE TRANSFER TO SAVINGS", personal_finance_category: { primary: "TRANSFER_OUT" } }),
+          txn("in", savings, -150, "2026-12-19", { merchant_name: null, original_description: "ONLINE TRANSFER FROM CHECKING", personal_finance_category: { primary: "TRANSFER_IN" } }),
+        ],
+      }),
+    );
+    expect(h.ledger()).toHaveLength(3);
+    expect(h.push.sent).toEqual([]);
+  });
+
+  it("each phone hears what its own switches ask for; three lines, then 'and N more'", async () => {
+    const { item, checking } = await listening({ purchases: false });
+    await h.phone(TABLET);
+    const fee = txn("fee", checking, 35, "2026-12-19", { merchant_name: null, name: "Monthly service fee", original_description: "MONTHLY SERVICE FEE", personal_finance_category: { primary: "BANK_FEES", detailed: "BANK_FEES_OTHER_BANK_FEES" } });
+    const shops = ["Corner Market", "Juice Bar", "Bright Pharmacy"].map((name, i) => txn(`s${i}`, checking, 5 + i, "2026-12-19", { merchant_name: name, original_description: name.toUpperCase() }));
+    await h.report(h.connector.feed(item.itemId, { added: [...shops, fee] }));
+    // The phone with purchases off hears only the fee.
+    expect(bodies(PHONE)).toEqual(["Bank fee: Monthly Service Fee $35.00"]);
+    // The other one: the fee first, two purchases, and the rest counted.
+    expect(bodies(TABLET)).toEqual(["Bank fee: Monthly Service Fee $35.00\nCorner Market $5.00\nJuice Bar $6.00\nand 1 more"]);
+    expect(h.kv.log().at(-1).push).toBe("sent 2");
+
+    // Everything off: nothing is sent to it at all.
+    const row = h.cloud.rows("PushDevice").find((r) => r.address === PHONE);
+    await h.store.update(model("PushDevice"), row.id, { settings: pushSettingsJson({ ...DEFAULT_PUSH_SETTINGS, purchases: false, fees: false }) });
+    await h.report(h.connector.feed(item.itemId, { added: [{ ...fee, transaction_id: "fee2" }] }));
+    expect(bodies(PHONE)).toHaveLength(1);
+    expect(bodies(TABLET)).toHaveLength(2);
+  });
+
+  it("a low balance is said once per crossing, by each phone's own limit", async () => {
+    const { item, checking } = await listening({ lowBalanceCents: 50_00, purchases: false });
+    await h.phone(TABLET, { lowBalanceCents: 200_00, purchases: false });
+    let n = 0;
+    const buy = async (balance: number) => {
+      item.balances[checking] = balance;
+      await h.report(h.connector.feed(item.itemId, { added: [txn(`b${++n}`, checking, 1, "2026-12-19")] }));
+    };
+
+    await buy(500); // fine for both
+    expect(h.push.sent).toEqual([]);
+    await buy(150); // under the tablet's limit only
+    expect(bodies(TABLET)).toEqual(["Low balance: Checking $150.00"]);
+    expect(bodies(PHONE)).toEqual([]);
+    await buy(140); // still low: not news
+    expect(h.push.sent).toHaveLength(1);
+    await buy(42.1); // now under the phone's limit too
+    expect(bodies(PHONE)).toEqual(["Low balance: Checking $42.10"]);
+    await buy(0);
+    await buy(-12.5);
+    expect(bodies(PHONE).slice(1)).toEqual(["Balance at zero: Checking $0.00", "Overdrawn: Checking -$12.50"]);
+    await buy(30); // back up to merely low: remembered, not said
+    expect(bodies(PHONE)).toHaveLength(3);
+    await buy(900); // recovered: forgotten, and a recovery is not announced
+    expect(h.kv.json("balance-said")).toEqual({});
+    await buy(20); // the next dip is news again
+    expect(bodies(PHONE).at(-1)).toBe("Low balance: Checking $20.00");
+    expect(bodies(TABLET).at(-1)).toBe("Low balance: Checking $20.00");
+  });
+
+  it("a savings account near nothing is not news, and a phone with the alert off hears none", async () => {
+    await h.setUp();
+    const item = await h.addBank();
+    const [checking, savings] = item.accounts.map((a) => a.id);
+    await h.feeds(checking, "Checking");
+    await h.feeds(savings, "Savings");
+    await h.pushKey();
+    await h.phone(PHONE, { balance: false, purchases: false });
+    await h.phone(TABLET, { purchases: false });
+    item.balances[savings] = 3;
+    await h.report(h.connector.feed(item.itemId, { added: [txn("s1", savings, 1, "2026-12-19")] }));
+    expect(h.push.sent).toEqual([]);
+    item.balances[checking] = 3;
+    await h.report(h.connector.feed(item.itemId, { added: [txn("c1", checking, 1, "2026-12-19")] }));
+    expect(h.push.sent.map((sent) => sent.address)).toEqual([TABLET]);
+  });
+
+  it("a notification that cannot be sent never fails the import — and a balance alert is tried again", async () => {
+    const { item, checking } = await listening();
+    item.balances[checking] = 10;
+    h.push.failWith = { status: 503, code: "UNAVAILABLE" };
+    await h.report(h.connector.feed(item.itemId, { added: [txn("m1", checking, 23.4, "2026-12-19")] }));
+    expect(h.ledger()).toHaveLength(1);
+    expect(h.bank(item.itemId).cursor).toBe("c1");
+    expect(h.kv.log().at(-1)).toMatchObject({ writes: 1, push: "UNAVAILABLE 1" });
+    expect(h.kv.entries.has("balance-said")).toBe(false);
+
+    h.push.failWith = null;
+    await h.report(h.connector.feed(item.itemId, { added: [txn("m2", checking, 1, "2026-12-19")] }));
+    expect(bodies()).toEqual(["Low balance: Checking $10.00\nCorner Market $1.00"]);
+  });
+
+  it("a phone the push service no longer knows is forgotten; the others still hear", async () => {
+    const { item, checking } = await listening();
+    await h.phone(TABLET);
+    h.push.gone.add(PHONE);
+    await h.report(h.connector.feed(item.itemId, { added: [txn("m1", checking, 23.4, "2026-12-19")] }));
+    expect(h.push.sent.map((sent) => sent.address)).toEqual([TABLET]);
+    expect(h.cloud.rows("PushDevice").map((row) => row.address)).toEqual([TABLET]);
+    expect(h.kv.log().at(-1).push).toBe("gone 1 · sent 1");
+  });
+
+  it("with no phone, or no push key, the import runs and the log says which is missing", async () => {
+    const { item, checking } = await h.connected();
+    await h.report(h.connector.feed(item.itemId, { added: [txn("m1", checking, 23.4, "2026-12-19")] }));
+    expect(h.kv.log().at(-1)).toMatchObject({ writes: 1, push: "no phone" });
+    await h.phone(PHONE);
+    await h.report(h.connector.feed(item.itemId, { added: [txn("m2", checking, 1, "2026-12-19")] }));
+    expect(h.kv.log().at(-1)).toMatchObject({ writes: 1, push: "not set up" });
+    expect(h.ledger()).toHaveLength(2);
+    expect(h.push.sent).toEqual([]);
+  });
+
+  it("signs in to the push service once, not for every message — and again when its token is refused", async () => {
+    const { item, checking } = await listening();
+    const tokensAfterKey = h.push.tokens; // handing the key over made one
+    await h.report(h.connector.feed(item.itemId, { added: [txn("m1", checking, 1, "2026-12-19")] }));
+    await h.report(h.connector.feed(item.itemId, { added: [txn("m2", checking, 2, "2026-12-19")] }));
+    expect(h.push.tokens).toBe(tokensAfterKey);
+    h.push.revokeTokens();
+    await h.report(h.connector.feed(item.itemId, { added: [txn("m3", checking, 3, "2026-12-19")] }));
+    expect(h.push.tokens).toBe(tokensAfterKey + 1);
+    expect(bodies()).toHaveLength(3);
+    // An hour later the kept token has run out: a new one is made.
+    h.clock.now += 61 * 60_000;
+    await h.report(h.connector.feed(item.itemId, { added: [txn("m4", checking, 4, "2026-12-19")] }));
+    expect(h.push.tokens).toBe(tokensAfterKey + 2);
+  });
+});
+
 // ── What is written down ────────────────────────────────────────────────────
 
 describe("the log", () => {
   it("holds counts and codes — never a merchant, an amount, an account number or a key", async () => {
     const { item, checking } = await h.connected();
     await groceriesRule(h);
+    // With a phone listening: the notification's words go to the push service and into no log line.
+    await h.pushKey();
+    await h.phone(PHONE);
+    item.balances[checking] = 12.34;
     await h.report(h.connector.feed(item.itemId, { added: [txn("m1", checking, 23.4, "2026-12-19"), txn("p1", checking, 700.55, "2026-12-19", { merchant_name: "Acme Payroll", original_description: "ACME PAYROLL DIRECT DEP" })] }));
+    expect(h.push.sent[0].body).toContain("Corner Market $23.40");
+    await h.app("push/test");
     h.clock.now = Date.parse("2026-12-19T19:00:00.000Z");
     await tick(h.deps);
     const log = (await h.app("log")).body;
     expect(log.entries.length).toBeGreaterThanOrEqual(2);
+    expect(log.entries.some((entry: any) => entry.push === "sent 1")).toBe(true);
     const text = JSON.stringify(log);
-    for (const secret of ["Corner", "CORNER", "Acme", "ACME", "23.4", "2340", "700", "4821", "7730", h.key, h.connector.keys.secret, item.accessToken, "made-up-database-token"]) {
+    for (const secret of ["Corner", "CORNER", "Acme", "ACME", "23.4", "2340", "700", "4821", "7730", "12.34", "1234", "Checking", "Low balance", PHONE, h.key, h.connector.keys.secret, item.accessToken, "made-up-database-token"]) {
       expect(text).not.toContain(secret);
     }
   });

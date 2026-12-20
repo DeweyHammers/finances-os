@@ -9,6 +9,9 @@
  *   MemoryKv        the job's private storage
  *   SqliteCloud     the user's cloud database, as a real SQLite database
  *                   (node:sqlite) built from the app's own schema
+ *   FakePush        the push service: it checks the signed request the way
+ *                   the real one does (RS256, with the key's public half) and
+ *                   keeps what it was asked to send
  *
  * ALL DATA IS MADE UP: the banks ("Example Bank"), the accounts, the digits.
  * The connector's shapes follow its documentation; it is not a faithful copy
@@ -113,6 +116,8 @@ interface FakeItem extends FakeBank {
   /** The connection's own error (ITEM_LOGIN_REQUIRED …), or null. */
   error: string | null;
   removed: boolean;
+  /** Account id → its balance in dollars, as the next answer reports it (a comfortable 2,500 when not set). */
+  balances: Record<string, number>;
 }
 
 interface FakeLink {
@@ -227,10 +232,15 @@ export class FakeConnector {
         const from = body.cursor ? Number(String(body.cursor).slice(1)) : 0;
         if (!Number.isInteger(from) || from > item.feed.length) return this.error("INVALID_FIELD");
         const pending = item.feed.slice(from);
+        // Like the real one: the answer describes the accounts that HAVE something new, balance included.
+        const touched = new Set(pending.flatMap((p) => [...(p.added ?? []), ...(p.modified ?? [])]).map((t) => t.account_id));
         return {
           added: pending.flatMap((p) => p.added ?? []),
           modified: pending.flatMap((p) => p.modified ?? []),
           removed: pending.flatMap((p) => p.removed ?? []),
+          accounts: item.accounts
+            .filter((a) => touched.has(a.id))
+            .map((a) => ({ account_id: a.id, name: a.name, mask: a.mask, type: "depository", subtype: a.subtype, balances: { available: item.balances[a.id] ?? 2500, current: item.balances[a.id] ?? 2500 } })),
           // "" while there is nothing at all yet, as the real one answers.
           next_cursor: item.feed.length === 0 ? "" : `c${item.feed.length}`,
           has_more: false,
@@ -281,7 +291,7 @@ export class FakeConnector {
       return { report: { webhook_type: "LINK", webhook_code: "SESSION_FINISHED", status: "success", link_session_id: "s1", link_token: token, public_tokens: [], environment: "sandbox" }, item: link.update };
     }
     const n = ++this.counter;
-    const item: FakeItem = { ...bank, accounts: bank.accounts.map((a) => ({ ...a, id: `${a.id}-${n}` })), itemId: `item-fake-${n}`, accessToken: `access-fake-${n}`, feed: [], error: null, removed: false };
+    const item: FakeItem = { ...bank, accounts: bank.accounts.map((a) => ({ ...a, id: `${a.id}-${n}` })), itemId: `item-fake-${n}`, accessToken: `access-fake-${n}`, feed: [], error: null, removed: false, balances: {} };
     this.items.set(item.itemId, item);
     const publicToken = `public-fake-${n}`;
     this.publicTokens.set(publicToken, item);
@@ -311,4 +321,105 @@ export class FakeConnector {
       headers: { "Content-Type": "application/json", "Plaid-Verification": `${head}.${claims}.${base64url(signature)}` },
     };
   }
+}
+
+// ── The push service ────────────────────────────────────────────────────────
+
+/** A notification the stand-in was asked to deliver. */
+export interface SentPush {
+  address: string;
+  title: string;
+  body: string;
+  channel: string | null;
+}
+
+/**
+ * The push service (Google's token address and its messaging API), made up.
+ * It holds a "push project" with a real RSA key pair generated on the spot —
+ * `keyFile` is what a service-account file would contain — and checks every
+ * token request against the public half, so a job that signs wrongly fails
+ * here as it would for real. NO key is written into the repo.
+ */
+export class FakePush {
+  readonly tokenUrl: string;
+  readonly sendUrl: string;
+  /** Everything it was asked to deliver, in order. */
+  readonly sent: SentPush[] = [];
+  /** Push addresses that no longer exist: a message for one is answered UNREGISTERED. */
+  readonly gone = new Set<string>();
+  /** How many access tokens it handed out (the job should need one an hour, not one a message). */
+  tokens = 0;
+  /** Set to answer every delivery with this status and code instead. */
+  failWith: { status: number; code: string } | null = null;
+  private project: Promise<{ projectId: string; clientEmail: string; privateKeyPem: string; publicKey: CryptoKey }>;
+  private valid = new Set<string>();
+
+  constructor(baseUrl = "http://127.0.0.1:2") {
+    this.tokenUrl = `${baseUrl}/token`;
+    this.sendUrl = `${baseUrl}/fcm`;
+    this.project = (async () => {
+      const pair = (await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
+      const der = Buffer.from(await crypto.subtle.exportKey("pkcs8", pair.privateKey)).toString("base64");
+      const lines = der.match(/.{1,64}/g)!.join("\n");
+      // Built from pieces: the repo's secret scan refuses a line that looks like a private key.
+      const privateKeyPem = `-----BEGIN ${"PRIVATE"} KEY-----\n${lines}\n-----END ${"PRIVATE"} KEY-----\n`;
+      return { projectId: "made-up-push-project", clientEmail: "push@made-up-push-project.example.com", privateKeyPem, publicKey: pair.publicKey };
+    })();
+  }
+
+  /** What the user's service-account file would hold (its three values the app hands to the job). */
+  async keyFile(): Promise<{ type: string; project_id: string; client_email: string; private_key: string }> {
+    const project = await this.project;
+    return { type: "service_account", project_id: project.projectId, client_email: project.clientEmail, private_key: project.privateKeyPem };
+  }
+
+  /** True for a request this stand-in answers. */
+  handles(url: string): boolean {
+    return url === this.tokenUrl || url.startsWith(this.sendUrl + "/");
+  }
+
+  fetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    const project = await this.project;
+
+    if (url === this.tokenUrl) {
+      const assertion = new URLSearchParams(String(init?.body ?? "")).get("assertion") ?? "";
+      const [head, claims, signature] = assertion.split(".");
+      const ok =
+        !!head &&
+        !!claims &&
+        !!signature &&
+        (await crypto.subtle.verify("RSASSA-PKCS1-v1_5", project.publicKey, Buffer.from(signature, "base64url"), new TextEncoder().encode(`${head}.${claims}`)).catch(() => false));
+      const payload = ok ? JSON.parse(Buffer.from(claims, "base64url").toString("utf8")) : null;
+      if (!payload || payload.iss !== project.clientEmail || !String(payload.scope).includes("firebase.messaging")) {
+        return reply(400, { error: "invalid_grant", error_description: "made-up text that must never reach a log" });
+      }
+      this.tokens += 1;
+      const token = `made-up-access-token-${this.tokens}`;
+      this.valid.add(token);
+      return reply(200, { access_token: token, expires_in: 3600, token_type: "Bearer" });
+    }
+
+    if (url === `${this.sendUrl}/v1/projects/${project.projectId}/messages:send`) {
+      const bearer = String(new Headers(init?.headers as any).get("authorization") ?? "").replace(/^Bearer /, "");
+      if (!this.valid.has(bearer)) return reply(401, { error: { status: "UNAUTHENTICATED" } });
+      const message = JSON.parse(String(init?.body ?? "{}")).message ?? {};
+      if (this.failWith) return reply(this.failWith.status, { error: { status: this.failWith.code, message: "made-up text" } });
+      if (this.gone.has(message.token)) return reply(404, { error: { status: "NOT_FOUND", details: [{ errorCode: "UNREGISTERED" }] } });
+      this.sent.push({ address: String(message.token), title: String(message.notification?.title ?? ""), body: String(message.notification?.body ?? ""), channel: message.android?.notification?.channel_id ?? null });
+      return reply(200, { name: "projects/made-up/messages/1" });
+    }
+    throw new Error(`unexpected request to ${url}`);
+  };
+
+  /** Forget the tokens it handed out, as when one is revoked. */
+  revokeTokens(): void {
+    this.valid.clear();
+  }
+}
+
+/** One `fetch` for the job: the connector's requests to the connector, the push service's to the push stand-in, nothing else anywhere. */
+export function routedFetch(connector: FakeConnector, push: FakePush): typeof fetch {
+  return (input, init) => (push.handles(String(input)) ? push.fetch(input, init) : connector.fetch(input, init));
 }

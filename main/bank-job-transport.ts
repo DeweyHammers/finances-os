@@ -45,7 +45,7 @@ function sameText(a: string, b: string): boolean {
 }
 
 /** The job's error codes this app knows; anything else is FAILED. */
-const KNOWN_CODES: readonly BankJobErrorCode[] = ["WRONG_KEY", "NOT_CLAIMED", "NO_CONNECTOR_KEYS", "NO_DATABASE", "DATABASE_REFUSED", "CONNECTOR_REFUSED", "UNKNOWN_CONNECTION", "STALE", "FAILED"];
+const KNOWN_CODES: readonly BankJobErrorCode[] = ["WRONG_KEY", "NOT_CLAIMED", "NO_CONNECTOR_KEYS", "NO_DATABASE", "DATABASE_REFUSED", "CONNECTOR_REFUSED", "UNKNOWN_CONNECTION", "PUSH_REFUSED", "NO_PUSH_KEY", "NO_PHONE", "STALE", "FAILED"];
 
 export function httpsTransport(address: string, key: string, fetcher: typeof fetch = fetch): BankJobTransport {
   const base = address.replace(/\/+$/, "");

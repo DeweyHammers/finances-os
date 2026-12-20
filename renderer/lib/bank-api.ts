@@ -29,6 +29,8 @@ export interface BankStatus {
   databaseHandedOver: boolean;
   /** Everything is in place: "Add a bank" may be offered. */
   ready: boolean;
+  /** When the push project's key was handed to the job (ISO), or null: the job cannot notify a phone yet. */
+  pushKeySavedAt: string | null;
   /** The made-up stand-in answers instead of a real job (the demo app, tests). */
   standIn: boolean;
 }
@@ -48,7 +50,21 @@ export interface BankJobFacts {
   schemaVersion: number | null;
   connectorKeys: boolean;
   database: boolean;
+  /** The job holds a push key. Null = it did not say: a job from before notifications, to be deployed again. */
+  pushKey: boolean | null;
   settings: BankJobSettings;
+}
+
+/** What "Send a test" did. */
+export interface BankPushTest {
+  /** Phones that have notifications switched on. */
+  devices: number;
+  /** Of those, how many the push service took the test for. */
+  sent: number;
+  /** Phones the push service no longer knows (forgotten by the job). */
+  gone: number;
+  /** The push service's code for another failure, or null. */
+  failed: string | null;
 }
 
 /** The choices for "how often", in minutes, with the words the control shows. */
@@ -123,6 +139,29 @@ export async function saveBankJobSettings(change: Partial<BankJobSettings>): Pro
 /** Settings → Bank: hand the job the cloud database this PC syncs with (nothing is typed: the app holds it already). */
 export async function handDatabaseToJob(): Promise<BankStatus> {
   return parse<BankStatus>(await fetch(`${API_URL}/bank/database`, post()));
+}
+
+/**
+ * Settings → Bank: hand the push project's key to the job. `keyFile` is the
+ * TEXT of the key file the user picked; it is sent once and kept nowhere here.
+ */
+export async function savePushKey(keyFile: string): Promise<BankStatus> {
+  return parse<BankStatus>(await fetch(`${API_URL}/bank/push-key`, post({ keyFile })));
+}
+
+/** Settings → Bank: one test notification to every phone that has notifications on. */
+export async function sendTestPush(): Promise<BankPushTest> {
+  return parse<BankPushTest>(await fetch(`${API_URL}/bank/push-test`, post()));
+}
+
+/** What a test's result reads as, for the toast. */
+export function describePushTest(result: BankPushTest): string {
+  const phones = (n: number) => `${n} phone${n === 1 ? "" : "s"}`;
+  if (result.sent === result.devices) return `Test sent to ${phones(result.sent)}. It should show within a few seconds.`;
+  const parts = [`Test sent to ${result.sent} of ${phones(result.devices)}.`];
+  if (result.gone > 0) parts.push(`${result.gone === 1 ? "One is" : `${result.gone} are`} no longer reachable and was forgotten: open the phone app there to switch notifications back on.`);
+  if (result.failed) parts.push(`The push service answered ${result.failed}.`);
+  return parts.join(" ");
 }
 
 /** The Bank page, while it waits: ask the job to look now. `open` = login pages still open. */

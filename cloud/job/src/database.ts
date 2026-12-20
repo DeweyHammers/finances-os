@@ -8,6 +8,7 @@
  * Everything it does is one of three BATCH requests:
  *
  *   readState    the schema version, the connections, the accounts, the rules
+ *                (and, for the notification: the phones and the Plan's names)
  *   readRows     the ledger rows one answer of the connector needs
  *   writeImport  the rows of an import AND the connection's new cursor
  *
@@ -75,6 +76,18 @@ export interface DatabaseState {
   banks: Rec[];
   accounts: Rec[];
   rules: Rec[];
+  /** The phones to notify (`PushDevice`): where to send, and what each wants to hear. */
+  devices: DeviceRow[];
+  /** A Plan item's id → the name the Plan shows for it, for "→ Groceries" in a notification. */
+  itemNames: Map<string, string>;
+}
+
+export interface DeviceRow {
+  id: string;
+  /** The push service's address of that install. */
+  address: string;
+  /** JSON text (renderer/lib/bank-notify.ts → parsePushSettings). */
+  settings: string | null;
 }
 
 /** One request: is this database the job's version, and what does an import need to know before asking the connector. */
@@ -89,13 +102,22 @@ export async function readState(db: JobDatabase): Promise<DatabaseState> {
         { sql: `SELECT ${selectList(bankSync)} FROM "BankSync"`, args: [] },
         { sql: 'SELECT "id", "name", "bankAccountId" FROM "Account"', args: [] },
         { sql: `SELECT ${selectList(bankRule)} FROM "BankRule"`, args: [] },
+        { sql: 'SELECT "id", "address", "settings" FROM "PushDevice"', args: [] },
+        // The name the Plan SHOWS: an item made from a bill or a personal
+        // entry carries its source's live name, not the one stored on it.
+        {
+          sql:
+            'SELECT i."id" AS "id", COALESCE(b."name", i."sourcePersonalName", i."name") AS "name" ' +
+            'FROM "BudgetCategoryItem" i LEFT JOIN "Bill" b ON b."id" = i."sourceBillId"',
+          args: [],
+        },
       ],
       "read",
     );
   } catch (error) {
     // An older database has no BankSync table, an empty one no tables at all.
     // Both are "not this job's version"; anything else is a real failure.
-    if (/no such table/i.test(String((error as Error)?.message ?? error))) return { version: await readVersion(db), banks: [], accounts: [], rules: [] };
+    if (/no such table/i.test(String((error as Error)?.message ?? error))) return { version: await readVersion(db), banks: [], accounts: [], rules: [], devices: [], itemNames: new Map() };
     throw error;
   }
   return {
@@ -103,7 +125,32 @@ export async function readState(db: JobDatabase): Promise<DatabaseState> {
     banks: results[1].map((row) => toRecord(bankSync, row)),
     accounts: results[2].map((row) => ({ id: row.id, name: row.name, bankAccountId: row.bankAccountId })),
     rules: results[3].map((row) => toRecord(bankRule, row)),
+    devices: results[4]
+      .filter((row) => typeof row.address === "string" && row.address)
+      .map((row) => ({ id: String(row.id), address: String(row.address), settings: typeof row.settings === "string" ? row.settings : null })),
+    itemNames: new Map(results[5].filter((row) => typeof row.name === "string" && row.name).map((row) => [String(row.id), String(row.name)])),
   };
+}
+
+/** The phones alone (the "send a test" door): one request. */
+export async function readDevices(db: JobDatabase): Promise<DeviceRow[]> {
+  const [rows] = await db.batch([{ sql: 'SELECT "id", "address", "settings" FROM "PushDevice"', args: [] }], "read");
+  return rows
+    .filter((row) => typeof row.address === "string" && row.address)
+    .map((row) => ({ id: String(row.id), address: String(row.address), settings: typeof row.settings === "string" ? row.settings : null }));
+}
+
+/**
+ * Forget phones the push service no longer knows (the app was uninstalled, or
+ * its address changed — the app hands the new one over at its next start).
+ * By ADDRESS: a row the phone re-used for a new address in the meantime stays.
+ */
+export async function forgetDevices(db: JobDatabase, addresses: readonly string[]): Promise<void> {
+  if (addresses.length === 0) return;
+  await db.batch(
+    addresses.map((address) => ({ sql: 'DELETE FROM "PushDevice" WHERE "address" = ?', args: [address] })),
+    "write",
+  );
 }
 
 /** The schema version alone; 0 when the database has no version table. */

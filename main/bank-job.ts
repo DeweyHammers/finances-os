@@ -22,6 +22,11 @@
  *                          assign by themselves or only suggest
  *   checkConnections()     "look now": finish a login that is done, start a
  *                          bank's first import once its accounts have answers
+ *   setPushKey(key)        hand the push project's key to the job (picked
+ *                          once in Settings; the app does not keep it): with
+ *                          it the job can notify the phone
+ *   sendTestPush()         one test notification to every phone that has
+ *                          notifications switched on
  *
  * WHAT A CALL DOES NOT DO. The job answers a start with an ADDRESS, not with
  * a bank: the login happens on the connector's and the bank's own pages, and
@@ -55,7 +60,9 @@ export type BankJobDoor =
   | "connections/start"
   | "connections/reconnect"
   | "connections/remove"
-  | "connections/check";
+  | "connections/check"
+  | "push-key"
+  | "push/test";
 
 /** One request to the job: the door and its body in, the job's JSON answer out. Throws `BankJobError` when the job says no. */
 export type BankJobTransport = (door: BankJobDoor, body: Record<string, unknown>) => Promise<unknown>;
@@ -74,6 +81,10 @@ export type BankJobTransport = (door: BankJobDoor, body: Record<string, unknown>
  *   CONNECTOR_REFUSED the connector said no (its code is in `detail`: a
  *                     wrong key, the plan's limit of connections, …)
  *   UNKNOWN_CONNECTION the job knows no connection with that id
+ *   PUSH_REFUSED      the push service did not accept the push project's key
+ *                     (its code is in `detail`)
+ *   NO_PUSH_KEY       the job has no push key yet
+ *   NO_PHONE          no phone has notifications switched on
  *   NOT_AVAILABLE     this build has no way to reach a job (see `transportFor`)
  *   FAILED            anything else
  */
@@ -88,6 +99,9 @@ export type BankJobErrorCode =
   | "DATABASE_REFUSED"
   | "CONNECTOR_REFUSED"
   | "UNKNOWN_CONNECTION"
+  | "PUSH_REFUSED"
+  | "NO_PUSH_KEY"
+  | "NO_PHONE"
   | "NOT_AVAILABLE"
   | "FAILED";
 
@@ -113,7 +127,32 @@ export interface BankJobFacts {
   database: boolean;
   /** The schema version the job was built for; it writes to no other. Null when it did not say. */
   schemaVersion: number | null;
+  /**
+   * True when the job holds a push project's key and can notify the phone.
+   * NULL when it did not say: a job deployed before it could send
+   * notifications, which has to be deployed again first.
+   */
+  pushKey: boolean | null;
   settings: BankJobSettings;
+}
+
+/** The three values of a push project's key file (a Firebase service account) the job needs. */
+export interface BankPushKey {
+  projectId: string;
+  clientEmail: string;
+  privateKey: string;
+}
+
+/** What "send a test" did. */
+export interface BankPushTest {
+  /** Phones that have notifications switched on. */
+  devices: number;
+  /** Of those, how many the push service took the test for. */
+  sent: number;
+  /** Phones the push service no longer knows (the job forgot them). */
+  gone: number;
+  /** The push service's code for another failure, or null. */
+  failed: string | null;
 }
 
 /** How the job works, as far as the user decides it (cloud/job/src/job.ts → JobSettings). */
@@ -158,6 +197,8 @@ export interface BankJob {
   setSettings(settings: Partial<BankJobSettings>): Promise<BankJobSettings>;
   /** How many login pages are still open, after the job looked. */
   checkConnections(): Promise<{ open: number }>;
+  setPushKey(key: BankPushKey): Promise<void>;
+  sendTestPush(): Promise<BankPushTest>;
 }
 
 /** A link is only ever an https address (or nothing): never open what the job's answer does not clearly make one. */
@@ -166,16 +207,17 @@ function readLink(answer: unknown): BankJobLink {
   return { url: typeof url === "string" && /^https:\/\//i.test(url) ? url : null };
 }
 
-/** The five calls, on any transport. All knowledge of door names and answer shapes is here. */
+/** The calls, on any transport. All knowledge of door names and answer shapes is here. */
 export function createBankJob(transport: BankJobTransport): BankJob {
   return {
     async verify() {
-      const answer = (await transport("verify", {})) as { jobVersion?: unknown; connectorKeys?: unknown; database?: unknown; schemaVersion?: unknown; settings?: unknown } | null;
+      const answer = (await transport("verify", {})) as { jobVersion?: unknown; connectorKeys?: unknown; database?: unknown; schemaVersion?: unknown; pushKey?: unknown; settings?: unknown } | null;
       return {
         jobVersion: typeof answer?.jobVersion === "string" ? answer.jobVersion : "unknown",
         connectorKeys: answer?.connectorKeys === true,
         database: answer?.database === true,
         schemaVersion: Number.isInteger(answer?.schemaVersion) ? Number(answer?.schemaVersion) : null,
+        pushKey: typeof answer?.pushKey === "boolean" ? answer.pushKey : null,
         settings: readSettings(answer?.settings),
       };
     },
@@ -200,6 +242,13 @@ export function createBankJob(transport: BankJobTransport): BankJob {
     async checkConnections() {
       const answer = (await transport("connections/check", {})) as { open?: unknown } | null;
       return { open: Number(answer?.open) || 0 };
+    },
+    async setPushKey(key) {
+      await transport("push-key", { projectId: key.projectId, clientEmail: key.clientEmail, privateKey: key.privateKey });
+    },
+    async sendTestPush() {
+      const answer = (await transport("push/test", {})) as { devices?: unknown; sent?: unknown; gone?: unknown; failed?: unknown } | null;
+      return { devices: Number(answer?.devices) || 0, sent: Number(answer?.sent) || 0, gone: Number(answer?.gone) || 0, failed: typeof answer?.failed === "string" ? answer.failed : null };
     },
   };
 }

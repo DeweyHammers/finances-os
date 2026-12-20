@@ -844,7 +844,8 @@ built until he says otherwise.**
 3. **The job starts careful**: rules only suggest, and it asks every 30
    minutes. Both are one click in Settings.
 4. **No notification from the real job yet** (the plan's order: the phone
-   is step 5). The spike's job is untouched by all this and keeps sending
+   is step 5 — *built since, as 0.23.0: see "The phone's notifications"*).
+   The spike's job is untouched by all this and keeps sending
    its notifications from its own connection — at the price of the bank
    being read on two connections until the spike is taken down. It can no
    longer read the database once that is schema 5 (it only ever counted
@@ -986,6 +987,118 @@ and its state — working, or "the bank wants you to log in again".
 - Proposed transport: Firebase Cloud Messaging (free, no billing account).
   It adds the notification permission to the APK and a config file that is
   gitignored like the signing key.
+
+### The phone's notifications — built 2026-12-19 (0.23.0, step 5 part 1), NOT YET DEPLOYED
+
+The real job now tells the phone, so the spike's job can be taken down once
+this has run for real. **Tried on this PC only**: the job with a made-up
+connector and a made-up push service, the demo desktop app, and the phone's
+page in a browser with a made-up push plugin. No real phone, no real push
+project and no deploy were involved.
+
+**How the three programs meet.** No address or code is typed anywhere:
+
+```
+desktop  Settings → Bank → 4 · Phone notifications
+         "Choose the key file" (the push project's key) ──▶ the job keeps it
+phone    Settings → Notifications → the switch
+         Android's permission → its push address ──▶ a PushDevice row in the database
+job      after an import's rows are written:
+         reads the PushDevice rows ──▶ one notification per phone, through the push service
+```
+
+- **The desktop** (`components/settings/BankSection.tsx`, row 4): the key
+  is a file (a Firebase "service account" key), so it is picked, not typed.
+  The app sends three of its values to the job, which signs in to the push
+  service with them once and only then keeps them. Nothing of the key stays
+  on the PC — only the date, like the connector's keys. "Send a test" sends
+  one notification to every phone that is switched on and says how many it
+  reached. A job deployed before this is recognised (it does not say whether
+  it holds a push key) and the row says to deploy it again.
+- **The phone** (`phone/src/screens/NotificationsSection.tsx`,
+  `data/bank-notifications.ts`): one switch, "Notify me about new bank
+  transactions". On = permission, address, the row; off = the row is
+  removed. While on, a switch per kind of alert and the balance alert's
+  limit, stored in the phone's own row. Below, the bank connections as
+  read-only lines (name, WORKING or LOG IN AGAIN, last checked). With no
+  bank connected the switch is off and disabled. At every start the app
+  hands its address over again if it changed or its row is gone. "Forget
+  this device" also switches notifications off.
+- **The job** (`cloud/job/src/job.ts → announce`, `push.ts`): after the
+  write, and only by the run that wrote — of two runs at once one writes and
+  that one notifies, so a purchase is announced once. A notification that
+  cannot be sent never fails or undoes the import. A phone the push service
+  no longer knows is removed from the database (the app puts itself back at
+  its next start).
+
+**What is said** (`renderer/lib/bank-notify.ts`, shared by the job and the
+phone; the choice of what to announce was already the matching module's):
+
+- A transaction once, when first seen: "Corner Market $42.10". With "→
+  Groceries" (or "→ Income") only when a rule really assigned it; while
+  rules only suggest, no envelope is named.
+- One notification per import, a line per transaction, the most urgent
+  first; at most three lines, then "and 2 more".
+- A posting at the same amount: nothing. At another amount: "Diner $24.00
+  (was $20.00)", on a second, silent notification channel.
+- Never: a purchase the user typed in themselves, a move between their own
+  accounts, the word "pending".
+- "Deposit: ", "Bank fee: ", "Overdraft fee: ", "Returned item: " in front
+  of a transaction that is one (the connector's category; the bank's line
+  for a returned item).
+- "Low balance: Checking $42.10", "Balance at zero", "Overdrawn": a
+  checking account that feeds an app account, against each phone's own
+  limit, once per crossing (kept by the job per phone and account; a
+  recovery is not announced and makes the next dip news again). An alert
+  that could not be sent is tried again at the next read.
+
+**The log** keeps what became of a notification ("sent 1", "gone 1", "no
+phone", "not set up", or the push service's code) and never a word of it.
+
+**Decided while building — to confirm with the user:**
+
+1. **The wording is the spike's final one** (one notification with a line
+   per transaction), not the "New: … Tap to assign." of the first proposal
+   above: there is nothing to tap to until the phone has its inbox (part 2).
+2. **Five switches**, all on for a phone that was just switched on:
+   purchases and payments · deposits · bank fees (overdraft fees among
+   them) · returned items · low balance, with its limit ($100 to start
+   from). Point 18 named the alerts; how they are grouped is this build's.
+3. **The balance alert is for checking accounts only** (the spike's rule),
+   and only for one that feeds an app account — its name is what the alert
+   calls it.
+4. **Two notification channels on the phone**: transactions and alerts show
+   on screen with a sound; a changed amount is silent. Android lets the user
+   change either afterwards.
+5. **The job removes a phone the push service calls gone.**
+6. **"Forget this device" switches the phone's notifications off first.**
+7. **A phone build without a push project still builds** and says in its
+   Settings that it cannot receive notifications (the spike's build stopped
+   without the file). Nothing of the user's push project is in the repo.
+8. **Not in part 1:** a tap opening the transaction (part 2), and the
+   "log in again" notice as a notification (the plan's last step; the
+   phone's Settings line and the desktop's card say it meanwhile).
+
+**Tested** (made-up data only): the job on stand-ins, with a made-up push
+service that checks the job's signature with the key's public half (15 new
+tests: the key kept only once accepted, announced once and by one run, a
+rule's envelope, silent and changed postings, typed-in and transfers left
+out, each phone's switches, the balance alert per crossing and per limit, a
+failed notification, a gone phone, no phone / no key, one sign-in an hour,
+the log searched for the notification's words); the desktop's routes on the
+stand-in job and over the real transport against the real job; the row in
+Settings; the shared wording; the phone's switching on and off, its
+start-up check, and its section as drawn. Then the whole path by hand in
+the demo app and the phone page: the key file through the real file field,
+the phone's switch writing its row, purchases, a low balance, a silent
+posting, a changed choice, "Send a test", switching off.
+
+**Not proven until it runs for real:** everything on a real phone with the
+new build (the permission question, the address, the two channels, the
+start-up check); a real push project's key through Settings; the job's
+deploy; a bank fee or a returned item actually occurring. That a message
+naming a channel the phone does not have falls back to Android's default
+one is the push service's documented behaviour, not something tried here.
 
 ## Proposed: matching
 
@@ -1387,7 +1500,7 @@ or token is ever stored here.
 | `address` | text, unique | The push service's address for this install. |
 | `platform` | text, default `android` | |
 | `name` | text | A label for the device. |
-| `settings` | text (JSON) | Which alerts this device wants (point 18), and the low-balance limit. Shape to be fixed with the phone piece; a JSON column so that piece needs no further migration. |
+| `settings` | text (JSON) | Which alerts this device wants (point 18), and the low-balance limit: `{ purchases, deposits, fees, returned, balance, lowBalanceCents }` (fixed with the phone piece, 0.23.0; read by `parsePushSettings`, where anything missing is "on"). A JSON column, so that piece needed no migration. |
 | `updatedAt` | date-time | The last time the phone confirmed the address. |
 
 None of these is an Optimize input, so no signature changes and no re-plan
@@ -1457,6 +1570,18 @@ usual rule.
 5. **The phone:** the Notifications part of Settings (the switch and the
    read-only connection lines), the notification, the inbox, assigning
    (which creates the rule). New APK.
+   **Part 1 of two built 2026-12-19 as 0.23.0: notifications from the real
+   job** — the job sends them, the phone's Settings has its Notifications
+   part, the desktop hands the push project's key to the job (see "The
+   phone's notifications"). Tried on the PC with a made-up bank and a
+   made-up push service; NOT deployed and not yet on a real phone. Still to
+   do, with the user: deploy the job, update the desktop, install the new
+   phone build, pick the key file, switch the phone on — then the spike can
+   come down. No schema change, so the three need not go out in one sitting,
+   but the notifications need all three.
+   **Part 2, not started:** the phone's inbox and assigning from the phone
+   (which creates the rule), and a tap on a notification opening what it is
+   about.
 6. **Finish:** the README and the public tour page rewritten as what the
    repo is for now — a showcase of a personal project, with no download yet
    (user, 2026-12-09: keep it a showcase for now, and do this rewrite at the

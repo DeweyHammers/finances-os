@@ -20,21 +20,15 @@ const repoRoot = path.resolve(here, "..");
 // The desktop and the phone share ONE version: the root package.json's.
 const { version } = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
 
-// Bank import spike, check 3 (plans/bank-import.md): the address of the user's
-// own cloud job, written by `bank-check.mjs worker-webhook` into a gitignored
-// file. On this PC it is built into the page so Settings can offer "Bank
-// notifications"; on any other checkout the file is missing, the address is
-// empty and that section does not exist.
-function bankSpikeUrl(): string {
-  try {
-    const saved = JSON.parse(fs.readFileSync(path.join(repoRoot, "cloud/spike/.secrets/worker.json"), "utf8"));
-    return typeof saved.url === "string" ? saved.url : "";
-  } catch {
-    return "";
-  }
-}
+// Notifications (plans/bank-import.md, point 16). The Android app can only
+// ask the push service for an address when it was built with a push project's
+// config file — which is the user's own, gitignored, and missing on any other
+// checkout. The page is told at build time, so that a build without the file
+// says "no push project" instead of asking (the plugin's `register()` takes
+// the whole app down when there is none).
+const hasPushProject = fs.existsSync(path.join(here, "android/app/google-services.json"));
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   root: here,
   // Relative asset URLs: inside the APK the page is served from the app's own
   // files, not from a web server's root.
@@ -43,7 +37,10 @@ export default defineConfig({
   cacheDir: path.join(repoRoot, "node_modules/.vite-phone"),
   define: {
     __APP_VERSION__: JSON.stringify(version),
-    __BANK_SPIKE_URL__: JSON.stringify(bankSpikeUrl()),
+    __PUSH_PROJECT__: JSON.stringify(hasPushProject),
+    // The dev PC only, and only at the dev server: a made-up push plugin in
+    // the browser check (phone/src/data/push-plugin.ts). Never in a build.
+    __PUSH_STANDIN__: JSON.stringify(command === "serve" && process.env.PHONE_PUSH_STANDIN === "1"),
   },
   build: {
     outDir: path.join(here, "dist"),
@@ -55,4 +52,4 @@ export default defineConfig({
     host: "localhost",
     fs: { allow: [repoRoot] },
   },
-});
+}));

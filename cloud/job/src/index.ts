@@ -9,6 +9,7 @@
 import { connectorBaseUrl } from "./connector";
 import { openTursoDatabase } from "./database";
 import { handleRequest, tick, type JobDeps, type Kv } from "./job";
+import { pushUrls } from "./push";
 
 interface Env {
   /** The job's private storage (Workers KV, created by the first deploy). */
@@ -20,6 +21,9 @@ interface Env {
   };
   /** The connector's address; only its own two, or this machine in a local test. */
   PLAID_BASE_URL?: string;
+  /** Local test only (this machine): stand-ins for the push service's two addresses. */
+  GOOGLE_TOKEN_URL?: string;
+  FCM_BASE_URL?: string;
 }
 
 interface Context {
@@ -34,6 +38,7 @@ function depsOf(env: Env, context?: Context): JobDeps {
     now: () => Date.now(),
     openDatabase: openTursoDatabase,
     connectorUrl: connectorBaseUrl(env.PLAID_BASE_URL),
+    pushUrls: pushUrls({ token: env.GOOGLE_TOKEN_URL, send: env.FCM_BASE_URL }),
     defer: context ? (work) => context.waitUntil(work) : undefined,
   };
 }

@@ -6,6 +6,7 @@
  *                                    1. ask the connector what changed
  *                                    2. match: already here? a rule? the inbox
  *                                    3. write the rows to the user's database
+ *                                    4. tell the phone (push.ts, bank-notify.ts)
  *
  * It is the ONE importer: it runs while the PC is off and the phone is in a
  * pocket. The matching is not written here — it is the app's own module
@@ -27,6 +28,11 @@
  *                job needs to put its row back if the database loses it
  *   link:…       a hosted login page that is still open
  *   settings     how often to ask for a read; whether rules only suggest
+ *   push         the push project's key (picked in Settings → Bank): with it
+ *                the job can send notifications. `push-token` is the hour-long
+ *                access token made from it.
+ *   balance-said per phone and account, the balance alert that was last sent,
+ *                so "low" is said once per crossing and not at every check
  *   log:…        what each run did — COUNTS, TIMES AND CODES ONLY, never a
  *                merchant, an amount, an account number or a key
  *
@@ -43,6 +49,13 @@
  * and THAT run imports. Once an hour a run imports without waiting to be
  * told — the net for a report that never arrived.
  *
+ * THE PHONE IS TOLD AFTER THE WRITE, and only by the run that wrote: of two
+ * runs at once one writes and one notifies, so a purchase is announced once.
+ * Where to send is read from the database (`PushDevice`, written by the phone
+ * app's own Notifications switch), together with what each phone wants to
+ * hear. A notification's TEXT names merchants and amounts; it goes to the
+ * push service and nowhere else — the log keeps "sent 1", never a word of it.
+ *
  * THE CURSOR LIVES IN THE DATABASE, with the rows it filled (`BankSync`), and
  * moves in the same transaction as they are written. If the database's rows
  * are ever replaced by an older set (a sandbox kept, a backup restored), the
@@ -54,15 +67,21 @@
  * tests wire stand-ins and call the same functions.
  */
 import { SCHEMA_VERSION } from "../../../shared/data";
+import { PUSH_CHANNELS, balanceNews, notificationText, parsePushSettings, transactionNotes, type BalanceLevel, type BalanceNote } from "../../../renderer/lib/bank-notify";
 import { dayKey, planBankSync, rowsToLoadFor, type AccountRow, type BankRuleRow, type BankSyncPlan, type ConnectorTransaction, type LedgerRow } from "../../../renderer/lib/bank-matching";
 import { REQUEST_MAX_AGE_MS, newJobKey, requestSignature, sameSecret, verifyWebhook, webhookKeyId, whoamiProof } from "./auth";
-import { ConnectorError, createPlaidConnector, type Connector, type ConnectorAccount, type ConnectorKeys, type LoginResult } from "./connector";
-import { patchConnection, readRows, readState, readVersion, upsertConnection, writeImport, type JobDatabase, type Rec } from "./database";
+import { ConnectorError, createPlaidConnector, type ChangesAnswer, type Connector, type ConnectorAccount, type ConnectorKeys, type LoginResult } from "./connector";
+import { forgetDevices, patchConnection, readDevices, readRows, readState, readVersion, upsertConnection, writeImport, type DatabaseState, type JobDatabase, type Rec } from "./database";
+import { PushError, forgetPushToken, pushAccessToken, readPushKey, sendPush, type PushUrls } from "./push";
 
 /** How the job names itself in `whoami`, so the app can tell "not a job" from "another key". */
 export const JOB_NAME = "finances-os-bank";
-/** Raised by hand when the doors change in a way an older app could not use. */
-export const JOB_VERSION = "1";
+/**
+ * Raised by hand when the doors change. "2" (0.23.0): the push key's two
+ * doors and the notifications. An app tells an older job by `verify` not
+ * saying whether it holds a push key.
+ */
+export const JOB_VERSION = "2";
 
 // ── What is passed in ───────────────────────────────────────────────────────
 
@@ -85,6 +104,8 @@ export interface JobDeps {
   openDatabase(url: string, token: string): JobDatabase;
   /** The connector's address (connector.ts → connectorBaseUrl). */
   connectorUrl: string;
+  /** The push service's addresses (push.ts → pushUrls); Google's own when left out. */
+  pushUrls?: PushUrls;
   /** Work to finish after the answer has been sent (a Worker's `waitUntil`). Without it the work is awaited. */
   defer?(work: Promise<unknown>): void;
 }
@@ -155,6 +176,12 @@ export interface LogEntry {
   /** The connection's row was missing from the database and was put back. */
   restored?: number;
   links?: number;
+  /**
+   * What became of the notification: "sent 1", "sent 1 · gone 1" (a phone the
+   * push service no longer knows was forgotten), "no phone", "not set up",
+   * or the push service's own code. Never a word of the text.
+   */
+  push?: string;
   error?: string;
   ms?: number;
 }
@@ -187,6 +214,7 @@ const codeOf = (value: unknown): string | undefined => (typeof value === "string
 function shortError(error: unknown): string {
   if (error instanceof ConnectorError) return error.code;
   if (error instanceof JobError) return error.code;
+  if (error instanceof PushError) return error.code;
   const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
   return message.replace(/(https?|libsql|wss?):\/\/\S+/g, "<address>").slice(0, 120);
 }
@@ -262,6 +290,92 @@ function readAccountList(value: unknown): ListedAccount[] {
 function accountListJson(accounts: readonly ConnectorAccount[], existing: readonly ListedAccount[] = []): string {
   const skipped = new Set(existing.filter((a) => a.skip).map((a) => a.id));
   return JSON.stringify(accounts.map((a) => ({ id: a.id, name: a.name, mask: a.mask, subtype: a.subtype, skip: skipped.has(a.id) })));
+}
+
+// ── Telling the phone ───────────────────────────────────────────────────────
+
+/** `balance-said`: per phone (its PushDevice id) and bank account, the balance alert last sent. */
+type BalanceSaid = Record<string, Record<string, BalanceLevel>>;
+
+/** "sent 2 · gone 1 · INVALID_ARGUMENT 1" — how many phones each outcome was for. */
+function pushSummary(outcomes: readonly string[]): string {
+  const counts = new Map<string, number>();
+  for (const outcome of outcomes) counts.set(outcome, (counts.get(outcome) ?? 0) + 1);
+  return [...counts].map(([outcome, n]) => `${outcome} ${n}`).join(" · ");
+}
+
+/**
+ * Tell every phone what an import brought — after its rows are written, and
+ * only by the run that wrote them. Each phone gets ONE notification with what
+ * its own switches ask for (bank-notify.ts). Never throws: a notification
+ * that could not be sent must not undo or fail the import.
+ *
+ * Balance alerts are per phone, because each has its own limit: what was
+ * last said is remembered only once the push service took the message, so an
+ * alert that could not be sent is tried again at the next read.
+ */
+async function announce(deps: JobDeps, db: JobDatabase, entry: LogEntry, input: { plan: BankSyncPlan; answer: ChangesAnswer; state: DatabaseState; accounts: readonly AccountRow[] }): Promise<void> {
+  try {
+    const { plan, answer, state } = input;
+    const notes = transactionNotes(plan.decisions, [...answer.added, ...answer.modified], state.itemNames);
+    // Checking accounts only: a savings account sitting near nothing is not
+    // news. And only those that feed an app account — its name is what the
+    // alert calls it.
+    const balances = answer.balances
+      .filter((balance) => balance.subtype === "checking")
+      .map((balance) => ({ ...balance, name: input.accounts.find((a) => a.bankAccountId === balance.accountId)?.name }))
+      .filter((balance): balance is typeof balance & { name: string } => !!balance.name);
+    if (notes.length === 0 && balances.length === 0) return;
+    if (state.devices.length === 0) {
+      if (notes.length > 0) entry.push = "no phone";
+      return;
+    }
+    const key = readPushKey(await getJson(deps, "push"));
+    if (!key) {
+      if (notes.length > 0) entry.push = "not set up";
+      return;
+    }
+
+    const said = balances.length > 0 ? ((await getJson<BalanceSaid>(deps, "balance-said")) ?? {}) : {};
+    const saidBefore = JSON.stringify(said);
+    const outcomes: string[] = [];
+    const gone: string[] = [];
+    for (const device of state.devices) {
+      const settings = parsePushSettings(device.settings);
+      const alerts: BalanceNote[] = [];
+      const memory: Record<string, BalanceLevel> = { ...(said[device.id] ?? {}) };
+      if (settings.balance) {
+        for (const balance of balances) {
+          const news = balanceNews(balance.cents, settings.lowBalanceCents, memory[balance.accountId]);
+          if (news.said) memory[balance.accountId] = news.said;
+          else delete memory[balance.accountId];
+          if (news.announce) alerts.push({ kind: news.announce, name: balance.name, cents: balance.cents });
+        }
+      }
+      const message = notificationText(notes, alerts, settings);
+      let delivered = true;
+      if (message) {
+        const outcome = await sendPush(deps, key, device.address, { title: message.title, body: message.body, channel: (message.quiet ? PUSH_CHANNELS.quiet : PUSH_CHANNELS.alerts).id });
+        outcomes.push(outcome);
+        if (outcome === "gone") gone.push(device.address);
+        delivered = outcome === "sent";
+      }
+      // An alert that did not go out is not "said": the next read tries again.
+      if (balances.length > 0 && (delivered || alerts.length === 0)) {
+        if (settings.balance && Object.keys(memory).length > 0) said[device.id] = memory;
+        else delete said[device.id];
+      }
+    }
+    if (balances.length > 0) {
+      // Phones that are no longer in the database are forgotten here too.
+      for (const id of Object.keys(said)) if (!state.devices.some((device) => device.id === id)) delete said[id];
+      if (JSON.stringify(said) !== saidBefore) await putJson(deps, "balance-said", said);
+    }
+    if (gone.length > 0) await forgetDevices(db, gone).catch(() => undefined);
+    if (outcomes.length > 0) entry.push = pushSummary(outcomes);
+  } catch (error) {
+    entry.push = `failed: ${shortError(error)}`;
+  }
 }
 
 // ── One import ──────────────────────────────────────────────────────────────
@@ -396,7 +510,12 @@ export async function syncConnection(deps: JobDeps, connectionId: string, entry:
     if (Object.keys(patch).length > 0) {
       const outcome = await writeImport(db, { bankRowId: String(bank.id), expectCursor: cursor, bank: patch, operations: plan.operations });
       if (outcome === "raced") entry.raced = 1;
-      else if (plan.operations.length > 0) entry.writes = plan.operations.length;
+      else {
+        if (plan.operations.length > 0) entry.writes = plan.operations.length;
+        // The rows are in the database: now the phone may hear of them. (A
+        // run that lost the race says nothing — the one that wrote does.)
+        await announce(deps, db, entry, { plan, answer, state, accounts });
+      }
     }
     if (!connection.started) {
       // Read again: a door may have changed the list while this run worked.
@@ -667,6 +786,7 @@ const DOORS: Record<string, Door> = {
       schemaVersion: SCHEMA_VERSION,
       connectorKeys: !!(await getJson<ConnectorKeys>(deps, "connector"))?.secret,
       database: !!(await getJson<{ token: string }>(deps, "database"))?.token,
+      pushKey: !!readPushKey(await getJson(deps, "push")),
       settings: await loadSettings(deps),
       connections: Object.keys(await loadConnections(deps)).length,
     };
@@ -703,6 +823,49 @@ const DOORS: Record<string, Door> = {
     }
     await putJson(deps, "database", { url, token, savedAt: new Date(deps.now()).toISOString() });
     return { ok: true, databaseVersion: version, schemaVersion: SCHEMA_VERSION };
+  },
+
+  /**
+   * The push project's key (a Firebase service-account file, picked in
+   * Settings → Bank), kept only once the push service itself accepted it:
+   * with it the job can send notifications to the phone.
+   */
+  async "push-key"(deps, body) {
+    const key = readPushKey(body);
+    if (!key) throw new JobError("FAILED", "That is not a push project's key.", 400);
+    try {
+      await pushAccessToken(deps, key, { fresh: true });
+    } catch (error) {
+      await forgetPushToken(deps);
+      if (error instanceof PushError && error.code !== "UNREACHABLE") throw new JobError("PUSH_REFUSED", "The push service did not accept that key.", 409, error.code);
+      throw new JobError("FAILED", "The push service could not be reached.", 502);
+    }
+    await putJson(deps, "push", { ...key, savedAt: new Date(deps.now()).toISOString() });
+    return { ok: true };
+  },
+
+  /** "Send a test": one notification to every phone that has them switched on. */
+  async "push/test"(deps) {
+    const key = readPushKey(await getJson(deps, "push"));
+    if (!key) throw new JobError("NO_PUSH_KEY", "The job has no push key yet.");
+    const db = await databaseFor(deps);
+    try {
+      const devices = await readDevices(db).catch(() => []);
+      if (devices.length === 0) throw new JobError("NO_PHONE", "No phone has notifications switched on.");
+      const outcomes: string[] = [];
+      const gone: string[] = [];
+      for (const device of devices) {
+        const outcome = await sendPush(deps, key, device.address, { title: "Finances OS", body: "Test: your cloud job can reach this phone.", channel: PUSH_CHANNELS.alerts.id });
+        outcomes.push(outcome);
+        if (outcome === "gone") gone.push(device.address);
+      }
+      await forgetDevices(db, gone).catch(() => undefined);
+      await writeLog(deps, { at: new Date(deps.now()).toISOString(), kind: "door", code: "push-test", push: pushSummary(outcomes) });
+      const sent = outcomes.filter((outcome) => outcome === "sent").length;
+      return { devices: devices.length, sent, gone: gone.length, failed: outcomes.find((outcome) => outcome !== "sent" && outcome !== "gone") ?? null };
+    } finally {
+      db.close();
+    }
   },
 
   async settings(deps, body) {
