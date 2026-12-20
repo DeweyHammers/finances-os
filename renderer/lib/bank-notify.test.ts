@@ -11,6 +11,8 @@ import { bankRuleValues, planBankSync, type AccountRow, type BankRuleRow, type C
 import {
   DEFAULT_PUSH_SETTINGS,
   MAX_LOW_BALANCE_CENTS,
+  NOTHING_CHECKED_AFTER_MS,
+  connectionNoticeText,
   PUSH_SWITCHES,
   balanceLevel,
   balanceNews,
@@ -70,7 +72,7 @@ describe("a phone's choices (PushDevice.settings)", () => {
   });
 
   it("has one switch per kind of alert, each a setting that exists", () => {
-    expect(PUSH_SWITCHES.map((item) => item.key)).toEqual(["purchases", "deposits", "fees", "returned", "balance"]);
+    expect(PUSH_SWITCHES.map((item) => item.key)).toEqual(["purchases", "deposits", "fees", "returned", "balance", "connection"]);
     for (const item of PUSH_SWITCHES) expect(typeof DEFAULT_PUSH_SETTINGS[item.key]).toBe("boolean");
   });
 
@@ -298,5 +300,45 @@ describe("the balance alert", () => {
     expect(balanceNews(500_00, 100_00, "low")).toEqual({ announce: null, said: null });
     // What was stored is not trusted either.
     expect(balanceNews(50_00, 100_00, "nonsense" as never)).toEqual({ announce: "low", said: "low" });
+  });
+});
+
+// ── The import itself in trouble ────────────────────────────────────────────
+
+describe("a connection in trouble (connectionNoticeText)", () => {
+  it("says which bank, what is wrong, and where to fix it — the desktop, since the phone only shows connections", () => {
+    expect(connectionNoticeText("login", "Example Bank", DEFAULT_PUSH_SETTINGS)).toEqual({
+      title: "Finances OS",
+      body: "Example Bank wants you to log in again.\nNothing is imported from it until you do. On your PC: Bank → Log in again.",
+    });
+    expect(connectionNoticeText("login-soon", "Example Bank", DEFAULT_PUSH_SETTINGS)?.body).toBe("Example Bank will want a new login soon.\nOn your PC: Bank → Log in again, before the import stops.");
+    expect(connectionNoticeText("stale", "Example Bank", DEFAULT_PUSH_SETTINGS)?.body).toBe(
+      "Nothing could be checked at Example Bank for a day.\nThe import is not running. On your PC: look at the Bank page and Settings → Bank.",
+    );
+  });
+
+  it("is one switch of its own: off hears none of the three, whatever else is on", () => {
+    const off = { ...DEFAULT_PUSH_SETTINGS, connection: false };
+    for (const trouble of ["login", "login-soon", "stale"] as const) expect(connectionNoticeText(trouble, "Example Bank", off)).toBeNull();
+    // …and on is enough, with every other alert off.
+    const only = { purchases: false, deposits: false, fees: false, returned: false, balance: false, connection: true, lowBalanceCents: 0 };
+    expect(connectionNoticeText("login", "Example Bank", only)).not.toBeNull();
+  });
+
+  it("a phone row from before the switch existed hears it (anything missing is on)", () => {
+    const older = parsePushSettings('{"purchases":true,"deposits":true,"fees":true,"returned":true,"balance":true,"lowBalanceCents":10000}');
+    expect(older.connection).toBe(true);
+    expect(connectionNoticeText("stale", "Example Bank", older)).not.toBeNull();
+  });
+
+  it("a bank without a name, or with a very long one, still reads as a sentence", () => {
+    expect(connectionNoticeText("login", "  ", DEFAULT_PUSH_SETTINGS)?.body).toMatch(/^Your bank wants you to log in again\./);
+    const long = connectionNoticeText("login", `Example   Bank ${"of Somewhere ".repeat(10)}`, DEFAULT_PUSH_SETTINGS)!.body;
+    expect(long.split("\n")[0].length).toBeLessThanOrEqual(40 + " wants you to log in again.".length);
+    expect(long).toMatch(/^Example Bank of Somewhere/);
+  });
+
+  it("'a day' is a day: the job refreshes 'last checked' every hour, so a quiet evening is never stale", () => {
+    expect(NOTHING_CHECKED_AFTER_MS).toBe(24 * 60 * 60 * 1000);
   });
 });

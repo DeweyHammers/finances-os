@@ -17,8 +17,14 @@
  * the user's and is written by the desktop: an account's `skip` flag — "don't
  * import this one" — inside the `accounts` JSON. (For part 4: when the job
  * rewrites `accounts`, it must keep the `skip` flags it finds.)
+ *
+ * Since 0.25.0 the job also notes the BANK'S BALANCE on each account of that
+ * list (`availableCents`, `currentCents`, `balanceAt`), for the balance check
+ * (lib/bank-balance.ts). The desktop only reads those — and keeps them when
+ * it writes a `skip` flag.
  */
 import type { BatchOperation } from "./batch-api";
+import { NOTHING_CHECKED_AFTER_MS } from "./bank-notify";
 
 // ── Connections ─────────────────────────────────────────────────────────────
 
@@ -47,6 +53,16 @@ export interface BankAccountInfo {
   subtype: string;
   /** The user chose "don't import" for this one. */
   skip: boolean;
+  /**
+   * The bank's own balance of the account, as the last import that touched it
+   * found it — in cents, null when the bank gave none (or no import has noted
+   * one yet). "Available" counts purchases still pending, "current" is what
+   * has posted. See lib/bank-balance.ts.
+   */
+  availableCents: number | null;
+  currentCents: number | null;
+  /** When those were noted (ISO), or null. */
+  balanceAt: string | null;
 }
 
 /** An Account row, as far as this file reads it. */
@@ -73,6 +89,8 @@ export function parseBankAccounts(json: string | null | undefined): BankAccountI
   }
   if (!Array.isArray(parsed)) return [];
   const accounts: BankAccountInfo[] = [];
+  // Whole cents only: anything else in that place is not a balance.
+  const cents = (value: unknown): number | null => (typeof value === "number" && Number.isInteger(value) ? value : null);
   for (const entry of parsed) {
     if (!entry || typeof entry !== "object") continue;
     const raw = entry as Record<string, unknown>;
@@ -84,6 +102,9 @@ export function parseBankAccounts(json: string | null | undefined): BankAccountI
       mask: typeof raw.mask === "string" ? raw.mask.replace(/\D/g, "").slice(-4) : "",
       subtype: typeof raw.subtype === "string" ? raw.subtype : "",
       skip: raw.skip === true,
+      availableCents: cents(raw.availableCents),
+      currentCents: cents(raw.currentCents),
+      balanceAt: typeof raw.balanceAt === "string" && !Number.isNaN(new Date(raw.balanceAt).getTime()) ? raw.balanceAt : null,
     });
   }
   return accounts;
@@ -97,15 +118,53 @@ export function visibleConnections<T extends BankConnectionRow>(rows: readonly T
     .sort((a, b) => String(a.createdAt ?? "").localeCompare(String(b.createdAt ?? "")) || a.id.localeCompare(b.id));
 }
 
-/** The chip on a bank's card: is the connection fine, or does the bank want a new login. */
-export function connectionState(row: BankConnectionRow): "working" | "login" {
-  return row.needsReconnect === true ? "login" : "working";
+/**
+ * The chip on a bank's card (and the word beside a bank in the phone's
+ * Settings):
+ *
+ *   login    the bank wants a new login — nothing is imported until then
+ *   stale    nothing was checked for a day. The job refreshes "last checked"
+ *            every hour, so this is not a quiet evening: the job has stopped,
+ *            or cannot reach the bank or the database. Worked out HERE, from
+ *            the time alone, so it shows even when the job is not running at
+ *            all and can send no notification about itself.
+ *   working  neither
+ *
+ * A login the bank asks for comes first: it is the cause, and it has its own
+ * button.
+ */
+export type ConnectionState = "working" | "login" | "stale";
+export function connectionState(row: BankConnectionRow, now: Date = new Date()): ConnectionState {
+  if (row.needsReconnect === true) return "login";
+  const checked = row.lastCheckedAt ? new Date(row.lastCheckedAt).getTime() : NaN;
+  if (Number.isFinite(checked) && now.getTime() - checked > NOTHING_CHECKED_AFTER_MS) return "stale";
+  return "working";
 }
 
-export const CONNECTION_STATE_LABEL: Record<ReturnType<typeof connectionState>, string> = {
+export const CONNECTION_STATE_LABEL: Record<ConnectionState, string> = {
   working: "WORKING",
   login: "LOG IN AGAIN",
+  stale: "NOT CHECKED",
 };
+
+/**
+ * The sentence under a bank that is not working, in the desktop's words
+ * (where the fix is one click away) and the phone's (which only shows the
+ * connection: the fix is on the desktop). Null for a working bank.
+ */
+export function connectionTroubleNote(state: ConnectionState, where: "desktop" | "phone"): string | null {
+  if (state === "login") {
+    return where === "desktop"
+      ? "Your bank wants you to log in again. Nothing is imported from it until you do."
+      : "Your bank wants a new login. Log in again in the desktop app (Bank page).";
+  }
+  if (state === "stale") {
+    return where === "desktop"
+      ? "Nothing has been checked for over a day. Your cloud job may have stopped, or it cannot reach your bank or your database: see Settings → Bank."
+      : "Nothing has been checked for over a day. Look at the Bank page of the desktop app.";
+  }
+  return null;
+}
 
 /**
  * A moment as the card says it: "2:10 pm" today, "yesterday 2:10 pm", "Dec 12"

@@ -14,6 +14,7 @@ import {
   bankAccountTiles,
   connectionLine,
   connectionState,
+  connectionTroubleNote,
   describeMoment,
   fedAccountNames,
   joinNames,
@@ -56,13 +57,25 @@ const APP_ACCOUNTS: AppAccountRow[] = [
   { id: "a-wallet", name: "Wallet", sortOrder: 2, bankAccountId: null },
 ];
 
+/** What an account reads as while no import has noted its bank balance. */
+const NO_BALANCE = { availableCents: null, currentCents: null, balanceAt: null };
+
 describe("parseBankAccounts — the job's JSON is never trusted", () => {
   it("reads the accounts of a connection", () => {
     expect(parseBankAccounts(ACCOUNTS_JSON)).toEqual([
-      { id: "ba-check", name: "Everyday Checking", mask: "4821", subtype: "checking", skip: false },
-      { id: "ba-save", name: "Rainy Day Savings", mask: "7730", subtype: "savings", skip: false },
-      { id: "ba-card", name: "Rewards Card", mask: "9001", subtype: "credit card", skip: true },
+      { id: "ba-check", name: "Everyday Checking", mask: "4821", subtype: "checking", skip: false, ...NO_BALANCE },
+      { id: "ba-save", name: "Rainy Day Savings", mask: "7730", subtype: "savings", skip: false, ...NO_BALANCE },
+      { id: "ba-card", name: "Rewards Card", mask: "9001", subtype: "credit card", skip: true, ...NO_BALANCE },
     ]);
+  });
+
+  it("reads the bank's balance an import noted on an account — whole cents and a real time, or nothing", () => {
+    const noted = { id: "x", name: "A", availableCents: 81240, currentCents: 83580, balanceAt: "2026-12-19T18:31:00.000Z" };
+    expect(parseBankAccounts(JSON.stringify([noted]))[0]).toMatchObject({ availableCents: 81240, currentCents: 83580, balanceAt: "2026-12-19T18:31:00.000Z" });
+    // A bank that gives one number only.
+    expect(parseBankAccounts(JSON.stringify([{ ...noted, availableCents: null }]))[0]).toMatchObject({ availableCents: null, currentCents: 83580 });
+    // Dollars, text, a date that is none: not believed.
+    expect(parseBankAccounts(JSON.stringify([{ id: "x", availableCents: 812.4, currentCents: "83580", balanceAt: "yesterday" }]))[0]).toMatchObject(NO_BALANCE);
   });
 
   it.each([null, undefined, "", "not json", "{}", "42", '"text"'])("gives an empty list for %j", (json) => {
@@ -71,8 +84,8 @@ describe("parseBankAccounts — the job's JSON is never trusted", () => {
 
   it("skips entries without an id and fills what is missing", () => {
     expect(parseBankAccounts(JSON.stringify([null, 7, { name: "No id" }, { id: "x" }, { id: "y", name: "  ", mask: 12, skip: "yes" }]))).toEqual([
-      { id: "x", name: "Account", mask: "", subtype: "", skip: false },
-      { id: "y", name: "Account", mask: "", subtype: "", skip: false },
+      { id: "x", name: "Account", mask: "", subtype: "", skip: false, ...NO_BALANCE },
+      { id: "y", name: "Account", mask: "", subtype: "", skip: false, ...NO_BALANCE },
     ]);
   });
 
@@ -93,10 +106,35 @@ describe("a bank's card", () => {
   });
 
   it("the chip: working, or the bank wants a new login", () => {
-    expect(CONNECTION_STATE_LABEL[connectionState(bank())]).toBe("WORKING");
-    expect(CONNECTION_STATE_LABEL[connectionState(bank({ needsReconnect: true }))]).toBe("LOG IN AGAIN");
+    // Half an hour after the row's last check.
+    const soonAfter = new Date("2026-12-16T22:40:00.000Z");
+    expect(CONNECTION_STATE_LABEL[connectionState(bank(), soonAfter)]).toBe("WORKING");
+    expect(CONNECTION_STATE_LABEL[connectionState(bank({ needsReconnect: true }), soonAfter)]).toBe("LOG IN AGAIN");
     // A column that is empty in an older row reads as "fine".
-    expect(connectionState(bank({ needsReconnect: null }))).toBe("working");
+    expect(connectionState(bank({ needsReconnect: null }), soonAfter)).toBe("working");
+  });
+
+  it("the chip: NOT CHECKED once a day has gone by without a check — worked out from the row's time alone", () => {
+    const checked = "2026-12-16T22:10:00.000Z";
+    const after = (hours: number) => new Date(Date.parse(checked) + hours * 3_600_000);
+    // The job refreshes "last checked" hourly: a day is not a quiet evening.
+    expect(connectionState(bank({ lastCheckedAt: checked }), after(23))).toBe("working");
+    expect(connectionState(bank({ lastCheckedAt: checked }), after(24))).toBe("working");
+    expect(connectionState(bank({ lastCheckedAt: checked }), after(24.1))).toBe("stale");
+    expect(CONNECTION_STATE_LABEL[connectionState(bank({ lastCheckedAt: checked }), after(72))]).toBe("NOT CHECKED");
+    // A login the bank asks for is the cause, and has its own button: it comes first.
+    expect(connectionState(bank({ lastCheckedAt: checked, needsReconnect: true }), after(72))).toBe("login");
+    // A bank that was only just added has no time yet, and one with a time that cannot be read says nothing.
+    expect(connectionState(bank({ lastCheckedAt: null }), after(72))).toBe("working");
+    expect(connectionState(bank({ lastCheckedAt: "not a date" }), after(72))).toBe("working");
+  });
+
+  it("says what is wrong and where to fix it — the desktop's words and the phone's", () => {
+    expect(connectionTroubleNote("working", "desktop")).toBeNull();
+    expect(connectionTroubleNote("login", "desktop")).toBe("Your bank wants you to log in again. Nothing is imported from it until you do.");
+    expect(connectionTroubleNote("login", "phone")).toBe("Your bank wants a new login. Log in again in the desktop app (Bank page).");
+    expect(connectionTroubleNote("stale", "desktop")).toMatch(/^Nothing has been checked for over a day\. .*Settings → Bank\.$/);
+    expect(connectionTroubleNote("stale", "phone")).toBe("Nothing has been checked for over a day. Look at the Bank page of the desktop app.");
   });
 
   // 2:10 pm and 1:52 pm on Dec 16, local time, whatever zone the test runs in.

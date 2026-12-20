@@ -118,6 +118,12 @@ interface FakeItem extends FakeBank {
   removed: boolean;
   /** Account id → its balance in dollars, as the next answer reports it (a comfortable 2,500 when not set). */
   balances: Record<string, number>;
+  /**
+   * Account id → its POSTED ("current") balance in dollars, when a test wants
+   * it to differ from the one above (which is then "available": what is left
+   * after the purchases still pending). Not set = the two are the same.
+   */
+  posted?: Record<string, number>;
 }
 
 interface FakeLink {
@@ -240,7 +246,7 @@ export class FakeConnector {
           removed: pending.flatMap((p) => p.removed ?? []),
           accounts: item.accounts
             .filter((a) => touched.has(a.id))
-            .map((a) => ({ account_id: a.id, name: a.name, mask: a.mask, type: "depository", subtype: a.subtype, balances: { available: item.balances[a.id] ?? 2500, current: item.balances[a.id] ?? 2500 } })),
+            .map((a) => ({ account_id: a.id, name: a.name, mask: a.mask, type: "depository", subtype: a.subtype, balances: { available: item.balances[a.id] ?? 2500, current: item.posted?.[a.id] ?? item.balances[a.id] ?? 2500 } })),
           // "" while there is nothing at all yet, as the real one answers.
           next_cursor: item.feed.length === 0 ? "" : `c${item.feed.length}`,
           has_more: false,

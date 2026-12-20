@@ -20,9 +20,9 @@
  * The switch is honest about where it cannot work: the browser check, and a
  * build made without a push project (data/push-plugin.ts).
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Alert, Box, InputAdornment, Switch, TextField, Typography } from "@mui/material";
-import { connectionLine, type BankConnectionRow } from "../../../renderer/lib/bank-connections";
+import { CONNECTION_STATE_LABEL, connectionLine, connectionState, connectionTroubleNote, type BankConnectionRow } from "../../../renderer/lib/bank-connections";
 import { PUSH_SWITCHES, limitDollarsText, parseLimitDollars, parsePushSettings, pushSettingsJson, type PushSettings } from "../../../renderer/lib/bank-notify";
 import { Card, SectionTitle } from "../components/SettingsParts";
 import { TURN_ON_WORDS, deviceName, turnOff, turnOn, type PushDeviceRow, type PushStorage } from "../data/bank-notifications";
@@ -86,18 +86,23 @@ function LimitRow({ cents, disabled, onSave }: { cents: number; disabled: boolea
 
 /** One bank connection, read only. */
 function BankLine({ bank, now }: { bank: BankConnectionRow; now: Date }) {
-  const wantsLogin = bank.needsReconnect === true;
+  // The desktop card's own states and words (bank-connections.ts): a bank that
+  // wants a new login, and one where nothing was checked for a day — which the
+  // phone works out from the row's time, so it shows even when the cloud job
+  // has stopped and can send no notification about itself.
+  const state = connectionState(bank, now);
+  const trouble = connectionTroubleNote(state, "phone");
   return (
     <Box sx={{ py: 1.25 }}>
       <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 1.5 }}>
         <Typography sx={{ fontSize: "0.95rem", fontWeight: 600, minWidth: 0, overflowWrap: "anywhere" }}>{bank.bankName || "Your bank"}</Typography>
-        <Typography sx={{ fontSize: "0.72rem", fontWeight: 800, letterSpacing: "0.06em", whiteSpace: "nowrap", color: wantsLogin ? AMBER : GREEN }}>
-          {wantsLogin ? "LOG IN AGAIN" : "WORKING"}
+        <Typography sx={{ fontSize: "0.72rem", fontWeight: 800, letterSpacing: "0.06em", whiteSpace: "nowrap", color: trouble ? AMBER : GREEN }}>
+          {CONNECTION_STATE_LABEL[state]}
         </Typography>
       </Box>
-      <Typography sx={{ fontSize: "0.8rem", color: wantsLogin ? AMBER : "text.secondary" }}>
-        {wantsLogin ? "Your bank wants a new login. Log in again in the desktop app (Bank page)." : connectionLine(bank, now)}
-      </Typography>
+      {/* A stale bank keeps its "Last checked …" line: when it stopped is the useful part. */}
+      {state !== "login" && <Typography sx={{ fontSize: "0.8rem", color: "text.secondary" }}>{connectionLine(bank, now)}</Typography>}
+      {trouble && <Typography sx={{ fontSize: "0.8rem", color: AMBER }}>{trouble}</Typography>}
     </Box>
   );
 }
@@ -191,9 +196,12 @@ export function NotificationsSection({ availability = pushAvailability(), storag
           {on &&
             own &&
             PUSH_SWITCHES.map((item) => (
-              <SwitchRow key={item.key} label={item.label} hint={item.hint} checked={settings[item.key]} disabled={busy || !connected} onChange={(next) => void change({ [item.key]: next })} />
+              <Fragment key={item.key}>
+                <SwitchRow label={item.label} hint={item.hint} checked={settings[item.key]} disabled={busy || !connected} onChange={(next) => void change({ [item.key]: next })} />
+                {/* The limit belongs to the balance alert: it sits right under that switch, not at the end of the list. */}
+                {item.key === "balance" && settings.balance && <LimitRow cents={settings.lowBalanceCents} disabled={busy || !connected} onSave={(cents) => void change({ lowBalanceCents: cents })} />}
+              </Fragment>
             ))}
-          {on && own && settings.balance && <LimitRow cents={settings.lowBalanceCents} disabled={busy || !connected} onSave={(cents) => void change({ lowBalanceCents: cents })} />}
         </Card>
       </Box>
 

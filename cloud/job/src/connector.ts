@@ -79,13 +79,25 @@ export interface ChangesAnswer extends Required<Pick<ConnectorChanges, "added" |
   balances: ConnectorBalance[];
 }
 
-/** An account's balance as the connector last read it, for the balance alert. */
+/**
+ * An account's balance as the connector last read it — for the balance alert,
+ * and for the balance check (the bank's number beside the app's own, see
+ * renderer/lib/bank-balance.ts).
+ */
 export interface ConnectorBalance {
   accountId: string;
   /** "checking", "savings" …, or "". */
   subtype: string;
   /** Signed cents. "Available" when the bank gives it (that counts pending purchases), else "current". */
   cents: number;
+  /**
+   * The two numbers a bank has, each as given (null = the bank gave none):
+   * "available" counts purchases that are still pending, "current" is what
+   * has posted. The balance check needs both, because the app's own ledger
+   * has both too (every row / the rows that are no longer pending).
+   */
+  availableCents: number | null;
+  currentCents: number | null;
 }
 
 export interface Connector {
@@ -264,9 +276,12 @@ export function createPlaidConnector(baseUrl: string, keys: ConnectorKeys, fetch
             // The answer also describes the accounts its transactions belong to, balance included.
             for (const account of Array.isArray(answer.accounts) ? answer.accounts : []) {
               const accountId = text(account?.account_id);
-              const amount = typeof account?.balances?.available === "number" ? account.balances.available : account?.balances?.current;
-              if (!accountId || typeof amount !== "number" || !Number.isFinite(amount)) continue;
-              balances.set(accountId, { accountId, subtype: text(account.subtype).slice(0, 40), cents: Math.round(amount * 100) });
+              const cents = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? Math.round(value * 100) : null);
+              const availableCents = cents(account?.balances?.available);
+              const currentCents = cents(account?.balances?.current);
+              const amount = availableCents ?? currentCents;
+              if (!accountId || amount === null) continue;
+              balances.set(accountId, { accountId, subtype: text(account.subtype).slice(0, 40), cents: amount, availableCents, currentCents });
             }
             at = text(answer.next_cursor);
             out.cursor = at;

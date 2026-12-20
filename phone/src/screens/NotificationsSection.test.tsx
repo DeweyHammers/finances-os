@@ -260,4 +260,14 @@ describe("the banks, read only", () => {
     // The connector's code is never shown.
     expect(screen.queryByText(/ITEM_LOGIN_REQUIRED/)).toBeNull();
   });
+
+  it("a bank where nothing was checked for a day says so, and still says when it last was", async () => {
+    // BANK's last check is long before the day the test runs on.
+    lists({ BankSync: [{ ...BANK, lastCheckedAt: "2026-01-05T22:10:00.000Z" }] });
+    render(<NotificationsSection availability={READY} storage={storageWith(null).storage} />);
+    expect(await screen.findByText("NOT CHECKED")).toBeTruthy();
+    expect(screen.getByText("Nothing has been checked for over a day. Look at the Bank page of the desktop app.")).toBeTruthy();
+    expect(screen.getByText(/^Last checked /)).toBeTruthy();
+    expect(screen.queryByText("WORKING")).toBeNull();
+  });
 });

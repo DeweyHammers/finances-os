@@ -33,6 +33,8 @@
  *                access token made from it.
  *   balance-said per phone and account, the balance alert that was last sent,
  *                so "low" is said once per crossing and not at every check
+ *                (and, inside `connections`, per bank: which trouble of the
+ *                connection the phone has been told about — `said`)
  *   log:…        what each run did — COUNTS, TIMES AND CODES ONLY, never a
  *                merchant, an amount, an account number or a key
  *
@@ -56,6 +58,18 @@
  * hear. A notification's TEXT names merchants and amounts; it goes to the
  * push service and nowhere else — the log keeps "sent 1", never a word of it.
  *
+ * WHEN THE IMPORT ITSELF IS IN TROUBLE the phone is told too, once per
+ * trouble: the bank wants a new login, or nothing could be checked for a day
+ * (`noticeConnection`). What a job that is not running at all cannot say, the
+ * apps say by themselves from the row's "last checked" time.
+ *
+ * THE BANK'S BALANCE IS NOTED BESIDE THE ROWS. Each answer of the connector
+ * brings the balances of the accounts that have something new; they are
+ * written into the connection's account list in the same request as the rows,
+ * so the app can hold its own balance against the bank's (the balance check,
+ * renderer/lib/bank-balance.ts). A number in the user's own database — never
+ * in the log.
+ *
  * THE CURSOR LIVES IN THE DATABASE, with the rows it filled (`BankSync`), and
  * moves in the same transaction as they are written. If the database's rows
  * are ever replaced by an older set (a sandbox kept, a backup restored), the
@@ -67,11 +81,23 @@
  * tests wire stand-ins and call the same functions.
  */
 import { SCHEMA_VERSION } from "../../../shared/data";
-import { PUSH_CHANNELS, balanceNews, notificationTapData, notificationText, parsePushSettings, transactionNotes, type BalanceLevel, type BalanceNote } from "../../../renderer/lib/bank-notify";
+import {
+  NOTHING_CHECKED_AFTER_MS,
+  PUSH_CHANNELS,
+  balanceNews,
+  connectionNoticeText,
+  notificationTapData,
+  notificationText,
+  parsePushSettings,
+  transactionNotes,
+  type BalanceLevel,
+  type BalanceNote,
+  type ConnectionTrouble,
+} from "../../../renderer/lib/bank-notify";
 import { dayKey, planBankSync, rowsToLoadFor, type AccountRow, type BankRuleRow, type BankSyncPlan, type ConnectorTransaction, type LedgerRow } from "../../../renderer/lib/bank-matching";
 import { REQUEST_MAX_AGE_MS, newJobKey, requestSignature, sameSecret, verifyWebhook, webhookKeyId, whoamiProof } from "./auth";
-import { ConnectorError, createPlaidConnector, type ChangesAnswer, type Connector, type ConnectorAccount, type ConnectorKeys, type LoginResult } from "./connector";
-import { forgetDevices, patchConnection, readDevices, readRows, readState, readVersion, upsertConnection, writeImport, type DatabaseState, type JobDatabase, type Rec } from "./database";
+import { ConnectorError, createPlaidConnector, type ChangesAnswer, type Connector, type ConnectorAccount, type ConnectorBalance, type ConnectorKeys, type LoginResult } from "./connector";
+import { forgetDevices, patchConnection, readDevices, readRows, readState, readVersion, upsertConnection, writeImport, type DatabaseState, type DeviceRow, type JobDatabase, type Rec } from "./database";
 import { PushError, forgetPushToken, pushAccessToken, readPushKey, sendPush, type PushUrls } from "./push";
 
 /** How the job names itself in `whoami`, so the app can tell "not a job" from "another key". */
@@ -81,9 +107,12 @@ export const JOB_NAME = "finances-os-bank";
  * doors and the notifications. An app tells an older job by `verify` not
  * saying whether it holds a push key. "3" (0.24.0): no new door — a
  * notification now says where a tap on it lands in the phone app and ends
- * with "Tap to assign" when something waits (bank-notify.ts).
+ * with "Tap to assign" when something waits (bank-notify.ts). "4" (0.25.0):
+ * no new door either — the phone is told when a bank wants a new login or
+ * nothing could be checked for a day, and each import notes the bank's
+ * balances in the connection's account list (the balance check).
  */
-export const JOB_VERSION = "3";
+export const JOB_VERSION = "4";
 
 // ── What is passed in ───────────────────────────────────────────────────────
 
@@ -130,6 +159,14 @@ interface StoredConnection {
    * with the user's answers and not with the question asked again.
    */
   skipped?: string[];
+  /**
+   * Which trouble of this connection the phone has been told about, so each
+   * is said once and not at every run that meets it: `login` = how far the
+   * login notice went ("soon" = it will lapse, "now" = it has), `stale` =
+   * "nothing checked for a day" was said. Forgotten when the connection
+   * works again, so the next trouble is news.
+   */
+  said?: { login?: "soon" | "now"; stale?: boolean };
 }
 type Connections = Record<string, StoredConnection>;
 
@@ -268,6 +305,25 @@ async function databaseFor(deps: JobDeps): Promise<JobDatabase> {
 interface ListedAccount extends ConnectorAccount {
   /** The user chose "don't import" (written by the desktop). */
   skip: boolean;
+  /** The bank's balances as last noted by an import (see `accountsWithBalances`), kept when the list is rewritten. */
+  balance?: NotedBalance;
+}
+
+/** What an import notes about an account's balance: the bank's two numbers (cents, null = not given) and when. */
+interface NotedBalance {
+  availableCents: number | null;
+  currentCents: number | null;
+  balanceAt: string;
+}
+
+const centsOrNull = (value: unknown): number | null => (typeof value === "number" && Number.isInteger(value) ? value : null);
+
+/** The balance noted on an entry of the list, or undefined when there is none worth keeping. */
+function notedBalanceOf(entry: any): NotedBalance | undefined {
+  const availableCents = centsOrNull(entry?.availableCents);
+  const currentCents = centsOrNull(entry?.currentCents);
+  if (availableCents === null && currentCents === null) return undefined;
+  return { availableCents, currentCents, balanceAt: text(entry?.balanceAt) };
 }
 
 /** `BankSync.accounts` — JSON text another program may have written: nothing about it is trusted. */
@@ -281,17 +337,48 @@ function readAccountList(value: unknown): ListedAccount[] {
   if (!Array.isArray(parsed)) return [];
   return parsed
     .filter((entry) => entry && typeof entry === "object" && typeof entry.id === "string" && entry.id)
-    .map((entry) => ({ id: entry.id, name: text(entry.name) || "Account", mask: text(entry.mask), subtype: text(entry.subtype), skip: entry.skip === true }));
+    .map((entry) => ({ id: entry.id, name: text(entry.name) || "Account", mask: text(entry.mask), subtype: text(entry.subtype), skip: entry.skip === true, balance: notedBalanceOf(entry) }));
 }
 
 /**
  * The account list the job writes. The `skip` flags are the user's ("don't
  * import this one", set on the desktop's Bank page): whatever the connector
- * says about an account, the flag found in the database is kept.
+ * says about an account, the flag found in the database is kept. So is the
+ * balance an import noted for it.
  */
 function accountListJson(accounts: readonly ConnectorAccount[], existing: readonly ListedAccount[] = []): string {
-  const skipped = new Set(existing.filter((a) => a.skip).map((a) => a.id));
-  return JSON.stringify(accounts.map((a) => ({ id: a.id, name: a.name, mask: a.mask, subtype: a.subtype, skip: skipped.has(a.id) })));
+  const before = new Map(existing.map((a) => [a.id, a]));
+  return JSON.stringify(accounts.map((a) => ({ id: a.id, name: a.name, mask: a.mask, subtype: a.subtype, skip: before.get(a.id)?.skip === true, ...(before.get(a.id)?.balance ?? {}) })));
+}
+
+/**
+ * The connection's account list with the balances an answer brought noted on
+ * the accounts they belong to — the bank's side of the balance check. Null
+ * when the answer brought none for a listed account, or the list cannot be
+ * read (then it is left alone).
+ *
+ * Every entry is carried over AS IT IS, unknown keys included: the list is
+ * also the desktop's (the "don't import" flags), and whatever a newer app
+ * keeps there is not this function's to drop.
+ */
+function accountsWithBalances(listText: string, balances: readonly ConnectorBalance[], nowIso: string): string | null {
+  if (balances.length === 0) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(listText);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed)) return null;
+  const byAccount = new Map(balances.map((balance) => [balance.accountId, balance]));
+  let noted = false;
+  const next = parsed.map((entry) => {
+    const balance = entry && typeof entry === "object" ? byAccount.get((entry as any).id) : undefined;
+    if (!balance) return entry;
+    noted = true;
+    return { ...(entry as object), availableCents: balance.availableCents, currentCents: balance.currentCents, balanceAt: nowIso };
+  });
+  return noted ? JSON.stringify(next) : null;
 }
 
 // ── Telling the phone ───────────────────────────────────────────────────────
@@ -390,6 +477,97 @@ async function announce(deps: JobDeps, db: JobDatabase, entry: LogEntry, input: 
   }
 }
 
+// ── Telling the phone that the import itself is in trouble ──────────────────
+
+/** How far a login notice went: nothing said, "it will lapse", "it has". Only further is news. */
+const LOGIN_RANK = { none: 0, soon: 1, now: 2 } as const;
+
+/** Has a bank gone a day without a successful check? (`lastCheckedAt` as the database gives it: a Date, or text.) */
+function nothingCheckedForADay(lastCheckedAt: unknown, nowMs: number): boolean {
+  if (!lastCheckedAt) return false;
+  const at = lastCheckedAt instanceof Date ? lastCheckedAt.getTime() : new Date(String(lastCheckedAt)).getTime();
+  return Number.isFinite(at) && nowMs - at > NOTHING_CHECKED_AFTER_MS;
+}
+
+/**
+ * Tell every phone that wants to know ("Bank connection", bank-notify.ts)
+ * that a bank's connection is in trouble: the bank wants a new login (or will
+ * soon), or nothing could be checked for a day.
+ *
+ * ONCE PER TROUBLE. What was said is remembered with the connection (`said`)
+ * and forgotten when it works again (`forgetSaid`), so a job that meets the
+ * same refusal every ten minutes says it one time. It counts as said only
+ * when the push service took it for at least one phone: with no phone, no
+ * push key, or a service that is down, the next run that meets the trouble
+ * tries again — and a phone that is switched on tomorrow still hears of it.
+ *
+ * Never throws: a notice that could not be sent must not fail the run it is
+ * part of. `devices` is passed by a run that has read them already (saving a
+ * request); without it they are read here.
+ */
+async function noticeConnection(deps: JobDeps, db: JobDatabase, connectionId: string, trouble: ConnectionTrouble, entry: LogEntry, devices?: readonly DeviceRow[]): Promise<void> {
+  try {
+    const connection = (await loadConnections(deps))[connectionId];
+    if (!connection) return;
+    const said = connection.said ?? {};
+    const rank = trouble === "login" ? LOGIN_RANK.now : LOGIN_RANK.soon;
+    if (trouble === "stale" ? said.stale === true : LOGIN_RANK[said.login ?? "none"] >= rank) return;
+
+    const phones = devices ?? (await readDevices(db));
+    if (phones.length === 0) {
+      entry.push = "no phone";
+      return;
+    }
+    const key = readPushKey(await getJson(deps, "push"));
+    if (!key) {
+      entry.push = "not set up";
+      return;
+    }
+    const outcomes: string[] = [];
+    const gone: string[] = [];
+    for (const device of phones) {
+      const message = connectionNoticeText(trouble, connection.bankName, parsePushSettings(device.settings));
+      if (!message) continue; // this phone has the switch off
+      // No `data`: the fix is on the desktop, so a tap just opens the app where it was.
+      const outcome = await sendPush(deps, key, device.address, { title: message.title, body: message.body, channel: PUSH_CHANNELS.alerts.id });
+      outcomes.push(outcome);
+      if (outcome === "gone") gone.push(device.address);
+    }
+    if (gone.length > 0) await forgetDevices(db, gone).catch(() => undefined);
+    if (outcomes.length > 0) entry.push = pushSummary(outcomes);
+    // Said = at least one phone has it, or every phone chose not to hear it
+    // (nothing to try again for either).
+    if (outcomes.length === 0 || outcomes.includes("sent")) {
+      // Read again: a door may have changed the list while the messages went out.
+      const latest = await loadConnections(deps);
+      if (latest[connectionId]) {
+        const next = { ...(latest[connectionId].said ?? {}) };
+        if (trouble === "stale") next.stale = true;
+        else next.login = trouble === "login" ? "now" : "soon";
+        latest[connectionId].said = next;
+        await saveConnections(deps, latest);
+      }
+    }
+  } catch (error) {
+    entry.push = `failed: ${shortError(error)}`;
+  }
+}
+
+/**
+ * The connection works again: forget what the phone was told, so the next
+ * trouble is news. `keepLogin` = the bank still warns that its login will
+ * lapse (the import works meanwhile); that notice stays said.
+ */
+async function forgetSaid(deps: JobDeps, connectionId: string, connection: StoredConnection, options: { keepLogin?: boolean } = {}): Promise<void> {
+  const said = connection.said;
+  if (!said || (!said.stale && (options.keepLogin || !said.login))) return; // nothing to forget: no write
+  const latest = await loadConnections(deps);
+  if (!latest[connectionId]) return;
+  if (options.keepLogin && said.login) latest[connectionId].said = { login: said.login };
+  else delete latest[connectionId].said;
+  await saveConnections(deps, latest);
+}
+
 // ── One import ──────────────────────────────────────────────────────────────
 
 /** Errors of a connection that mean "the user has to log in at the bank again". */
@@ -424,6 +602,13 @@ export async function syncConnection(deps: JobDeps, connectionId: string, entry:
     // The phone's rule, and the plan's: a database of another version is not touched.
     if (state.version !== SCHEMA_VERSION) {
       entry.db = `database ${state.version}, job ${SCHEMA_VERSION}`;
+      // An app update that changed the database's shape, and the job was not
+      // deployed again: nothing is imported until it is. After a day the
+      // phone says so (the rows needed for that are still readable).
+      const stuck = state.banks.find((b) => b.connectionId === connectionId);
+      if (connection.started && stuck && !stuck.removedAt && nothingCheckedForADay(stuck.lastCheckedAt, deps.now())) {
+        await noticeConnection(deps, db, connectionId, "stale", entry, state.devices);
+      }
       return;
     }
     const nowIso = new Date(deps.now()).toISOString();
@@ -460,6 +645,10 @@ export async function syncConnection(deps: JobDeps, connectionId: string, entry:
     }
     if (listed.length === 0 || undecided > 0) {
       entry.waiting = undecided;
+      // A bank that WAS importing and now has an account without an answer
+      // (its app account was deleted, say) imports nothing either. A bank
+      // that was only just added is not nagged about.
+      if (connection.started && nothingCheckedForADay(bank.lastCheckedAt, deps.now())) await noticeConnection(deps, db, connectionId, "stale", entry, state.devices);
       return;
     }
 
@@ -470,12 +659,21 @@ export async function syncConnection(deps: JobDeps, connectionId: string, entry:
     } catch (error) {
       if (!(error instanceof ConnectorError)) throw error;
       entry.error = error.code;
-      // The bank wants a new login: say so on the Bank page (once).
-      if (LOGIN_CODES.has(error.code) && !(bank.needsReconnect === true && bank.lastError === error.code)) {
-        await patchConnection(db, connectionId, { needsReconnect: true, lastError: error.code });
+      if (LOGIN_CODES.has(error.code)) {
+        // The bank wants a new login: say so on the Bank page (once) …
+        if (!(bank.needsReconnect === true && bank.lastError === error.code)) await patchConnection(db, connectionId, { needsReconnect: true, lastError: error.code });
+        // … and on the phone (once: `said`). Nothing is imported until the login.
+        await noticeConnection(deps, db, connectionId, "login", entry, state.devices);
+      } else if (connection.started && nothingCheckedForADay(bank.lastCheckedAt, deps.now())) {
+        // Any other refusal (the connector is down, its keys were withdrawn)
+        // is tried again by itself — until a day has gone by without a check.
+        await noticeConnection(deps, db, connectionId, "stale", entry, state.devices);
       }
       return;
     }
+    // The connector answered: whatever the phone was told about this
+    // connection is over (a warning that the login WILL lapse stands).
+    await forgetSaid(deps, connectionId, connection, { keepLogin: WARNING_CODES.has(text(bank.lastError)) });
     Object.assign(entry, { added: answer.added.length || undefined, modified: answer.modified.length || undefined, removed: answer.removed.length || undefined });
 
     let plan: BankSyncPlan = { decisions: [], operations: [] };
@@ -519,8 +717,17 @@ export async function syncConnection(deps: JobDeps, connectionId: string, entry:
       if (bank.needsReconnect === true) patch.needsReconnect = false;
     }
 
+    // The bank's side of the balance check: the balances this answer brought,
+    // noted on their accounts in the same request as the rows they go with.
+    // (An answer only describes accounts that have something new, so this
+    // never makes a write of its own.)
+    const listText = text(bank.accounts);
+    const accountsNow = Object.keys(patch).length > 0 ? accountsWithBalances(listText, answer.balances, nowIso) : null;
+    if (accountsNow) patch.accounts = accountsNow;
+
     if (Object.keys(patch).length > 0) {
-      const outcome = await writeImport(db, { bankRowId: String(bank.id), expectCursor: cursor, bank: patch, operations: plan.operations });
+      // Rewriting the list is only safe while it is still the one read above (see writeImport).
+      const outcome = await writeImport(db, { bankRowId: String(bank.id), expectCursor: cursor, expectAccounts: accountsNow ? listText : undefined, bank: patch, operations: plan.operations });
       if (outcome === "raced") entry.raced = 1;
       else {
         if (plan.operations.length > 0) entry.writes = plan.operations.length;
@@ -596,6 +803,10 @@ async function finishRelogin(deps: JobDeps, connectionId: string): Promise<void>
       const bank = state.banks.find((b) => b.connectionId === connectionId);
       patch.accounts = accountListJson(described.accounts, readAccountList(bank?.accounts));
       connection.accounts = described.accounts;
+    }
+    // Logged in again: whatever the phone was told about this bank is over.
+    if (connection.said || (described && described.accounts.length > 0)) {
+      delete connection.said;
       await saveConnections(deps, connections);
     }
     await patchConnection(db, connectionId, patch);
@@ -726,6 +937,8 @@ async function handleReport(deps: JobDeps, body: any): Promise<void> {
         const db = await databaseFor(deps);
         try {
           await patchConnection(db, connectionId, { needsReconnect: true, lastError: reason });
+          // The phone hears it too, once: "wants a new login", or "will want one soon".
+          await noticeConnection(deps, db, connectionId, WARNING_CODES.has(reason) ? "login-soon" : "login", entry);
         } finally {
           db.close();
         }

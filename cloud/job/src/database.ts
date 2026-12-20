@@ -240,15 +240,27 @@ export type WriteOutcome = "written" | "raced";
  * only if its cursor is still `expectCursor` — then the ledger rows. One
  * request, all or nothing. "raced" = another run moved the cursor first, and
  * this one wrote nothing.
+ *
+ * `expectAccounts` (given when the run rewrites the row's `accounts` list, to
+ * note the bank's balances in it): the list must still be the text this run
+ * read. The desktop writes into that list too — an account's "don't import"
+ * flag — and a list rewritten from an older reading would take a flag set a
+ * second ago back out. So a list that changed meanwhile is "raced" as well:
+ * nothing is written, and the next run starts from what is there now.
  */
-export async function writeImport(db: JobDatabase, input: { bankRowId: string; expectCursor: string | null; bank: Rec; operations: { op: "create" | "update" | "delete"; id?: string; values?: Rec }[] }): Promise<WriteOutcome> {
+export async function writeImport(
+  db: JobDatabase,
+  input: { bankRowId: string; expectCursor: string | null; expectAccounts?: string | null; bank: Rec; operations: { op: "create" | "update" | "delete"; id?: string; values?: Rec }[] },
+): Promise<WriteOutcome> {
   const txn = model("AccountTransaction");
   const operations: WriteOperation[] = input.operations.map((op) =>
     op.op === "create" ? { op: "create", model: txn, values: op.values ?? {} } : op.op === "update" ? { op: "update", model: txn, id: String(op.id), values: op.values ?? {} } : { op: "delete", model: txn, id: String(op.id) },
   );
   const statements: SqlStatement[] = [
     // `IS` compares NULL with NULL as equal: a connection that was never read has no cursor.
-    updateWhere(model("BankSync"), input.bank, '"id" = ? AND "cursor" IS ?', [input.bankRowId, input.expectCursor]),
+    input.expectAccounts === undefined
+      ? updateWhere(model("BankSync"), input.bank, '"id" = ? AND "cursor" IS ?', [input.bankRowId, input.expectCursor])
+      : updateWhere(model("BankSync"), input.bank, '"id" = ? AND "cursor" IS ? AND "accounts" IS ?', [input.bankRowId, input.expectCursor, input.expectAccounts]),
     FAIL_IF_NOTHING_CHANGED,
     ...writeStatements(operations),
   ];
