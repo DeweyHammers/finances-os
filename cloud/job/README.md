@@ -56,11 +56,11 @@ first deploy also creates the job's storage and notes its id in
    key is made by the job and shown once. (Lost it? Delete the entry
    `job-key` in the job's storage — Cloudflare dashboard → Storage &
    Databases → KV — and open the page again.)
-2. **Finances OS → Settings → Bank → 1 · Your cloud job**: paste the address
+2. **Finances OS → Settings → Bank → Your cloud job**: paste the address
    and the key. The app first makes the address prove it is your job, and
    only then talks to it. It also hands the job your cloud database's address
    and token (the ones it syncs with), so the job can write there.
-3. **2 · Your bank connector's keys**: the connector's client id and secret.
+3. **Your bank connector's keys** (the next row): the connector's client id and secret.
    They go to the job, which checks them with the connector before keeping
    them. The app does not store them.
 4. **Bank page → Add a bank.** The login happens on the connector's and your
@@ -70,7 +70,7 @@ first deploy also creates the job's storage and notes its id in
 
 ### Notifications on your phone (optional)
 
-5. **Settings → Bank → 4 · Phone notifications → Choose the key file.** The
+5. **Settings → Bank → Phone notifications → Choose the key file.** The
    file comes from your own push project: Firebase console → Project settings
    → Service accounts → **Generate new private key**. The app hands it to the
    job, which signs in to the push service with it once before keeping it.
