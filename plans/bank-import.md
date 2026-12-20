@@ -1,9 +1,13 @@
 # Plan: bank import ("assign once, never again"), Dec 2026
 
-Started with the user on 2026-12-08. **Status, 2026-12-20: built and in use.
-Steps 1 to 5 of the "Order of work" are merged to `main` and run on the
-user's real bank; step 6, the finish, is built on branch `bank-import-finish`
-(0.25.0), committed there on the user's word, and not deployed.**
+Started with the user on 2026-12-08. **Status, 2026-12-20: built, merged
+and in use. All six steps of the "Order of work" are on `main` (0.25.0) and
+deployed: the cloud job, the desktop and the phone build. The choices made
+while building steps 5 and 6, and parts 3 and 4 of step 3, were put to the
+user and confirmed; the Bank page's three (step 3 part 2, under "The Bank
+page" → Built) were never put to him as a list and stand as built. What is
+left is watching it on the real bank (see the end of "Order of work") and
+taking the spike's job down.**
 
 How to read this file now. It began as a draft for discussion and grew into
 the record of the build. The status notes below this line are in the order
@@ -754,7 +758,7 @@ a browser (tests only): "Always ask", Delete on a dropped row. Not
 checked at all: the installed app's window, a synced install, the Plan
 page reacting to an imported paycheck.
 
-### The cloud job, for real — built 2026-12-19 (0.21.0, step 3 part 4), NOT YET DEPLOYED
+### The cloud job, for real — built 2026-12-19 (0.21.0, step 3 part 4), deployed the same day
 
 The job that imports (`cloud/job/`), the desktop's real way to reach it,
 and the two settings the user decides. **Tried on this PC only, with a
@@ -1132,13 +1136,17 @@ deploy; a bank fee or a returned item actually occurring. That a message
 naming a channel the phone does not have falls back to Android's default
 one is the push service's documented behaviour, not something tried here.
 
-### The phone's inbox — built 2026-12-19 (0.24.0, step 5 part 2), NOT YET DEPLOYED
+### The phone's inbox — built 2026-12-19 (0.24.0, step 5 part 2), deployed the same night
 
 A bank transaction that waits for its Plan item can now be answered on the
 phone, and the answer teaches the rule exactly as on the desktop. **Tried on
-this PC only**: the phone's page in a browser at 412×915 against the local
-mock, filled with made-up imported rows (`npx tsx scripts/phone-fill-mock.ts
---inbox`), and the job on its stand-ins. No real phone, no deploy.
+the PC before it went out**: the phone's page in a browser at 412×915
+against the local mock, filled with made-up imported rows (`npx tsx
+scripts/phone-fill-mock.ts --inbox`), and the job on its stand-ins.
+**Deployed 2026-12-19** (PR 56 merged; the job deployed again as version
+"3", the desktop at 0.24.0, the new phone build installed by the user). Not
+yet reported from the real phone: a tap on a real notification, and the
+keyboard over the Assign screen.
 
 **Where it lives, and why there.**
 
@@ -1207,7 +1215,8 @@ tap; the inbox itself only needs the APK). The desktop only gets the
 shared wording moved — nothing it shows changes — so it can follow at any
 time. No schema change.
 
-**Decided while building — to confirm with the user:**
+**Decided while building — confirmed by the user on 2026-12-20** ("Keep all
+nine", after the nine were listed to him in plain words):
 
 1. **Where the inbox lives**: the block on the Cash tab (all accounts) AND
    in each ledger (that account), with counts on the Cash tab and on the
@@ -1262,7 +1271,7 @@ listens; not tried), the keyboard over the Assign screen, the toast under
 the real status bar; the job's deploy; what the status line says after the
 database refuses a batch (the mock gives its errors no SQLite code).
 
-### The finish — built 2026-12-20 (0.25.0, step 6), NOT YET DEPLOYED
+### The finish — built 2026-12-20 (0.25.0, step 6), deployed the same day
 
 Four pieces, kept apart so that each can be committed by itself.
 
@@ -1879,19 +1888,25 @@ usual rule.
    **Part 2 built 2026-12-19 as 0.24.0: the phone's inbox, assigning from
    the phone (which creates the rule), and a tap on a notification opening
    the account it is about** (see "The phone's inbox"). Tried on the PC in
-   the browser check against the local mock; NOT deployed and not yet on a
-   real phone. Still to do, with the user: deploy the job again (for the
-   tap and the "Tap to assign" line), install the new phone build; the
-   desktop can follow at any time. No schema change. Not built: the "log in
-   again" notice as a notification, and "Use this from now on?" after an
-   edit on the phone.
+   the browser check against the local mock, then **deployed the same
+   night** (PR 56 merged; the job deployed again, the desktop at 0.24.0,
+   the new phone build installed) and its nine choices confirmed by the
+   user on 2026-12-20. No schema change. Not built in this part: the "log
+   in again" notice as a notification (it came with step 6), and "Use this
+   from now on?" after an edit on the phone (left out on purpose).
    **Built 2026-12-20 as 0.25.0 on branch `bank-import-finish`** (see "The
    finish"): the README and the tour page rewritten, the tour's bank step
    with six pictures and the `#bank` target of the app's guide links, the
    balance check, the "log in again" notification and the notice for a day
-   without a check. Committed on that branch the same day; NOT deployed. The three notices change
-   the cloud job (version "4"), so they need the job deployed again; no
-   schema change. Also made: a proof of ONE tour step as a moving clip, for
+   without a check. Merged as PR 57 and **deployed 2026-12-20** (the job as
+   version "4", the desktop at 0.25.0, the new phone build installed by the
+   user); its twelve choices are confirmed. No schema change.
+   **What is still to be seen on the real bank:** a real purchase announced
+   by the real job (then the spike's job comes down — the user's to run;
+   `cloud/spike/` stays in the repo by his decision), a real tap on a
+   notification, whether the bank reports its two balances the way the
+   balance check expects, and a bank fee or a returned item actually
+   occurring. Rules still only suggest until the user switches that on. Also made: a proof of ONE tour step as a moving clip, for
    the user to look at before anything is decided for the other steps (he
    said yes to them on 2026-12-20; built the same day in a session of its
    own, seven clips, see `CLAUDE.md` → "Demo tour").
