@@ -27,8 +27,9 @@ jobs:
   test:
     name: Vitest
     runs-on: windows-latest
-    # Install (~2 min) + the four test steps' own limits below.
-    timeout-minutes: 40
+    # Install (~2 min) + the six test steps' own limits below (54 min if every
+    # one of them hangs until it is cancelled).
+    timeout-minutes: 60
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -44,15 +45,28 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # The suite runs in two parts, each with its own time limit and one retry,
-      # because of what the hosted runner did on Oct 30 2026: one run had a
-      # Vitest worker die mid-file (native libsql under load), another sat for
-      # 18 minutes with the JS thread blocked inside a native libsql sync call
-      # in main/sync.routes.test.ts — a hang Vitest's own timeouts can't break,
-      # which ate the whole job's budget before the retry could start. The
-      # same commits passed on their twin runs and locally every time. A step
-      # that hangs is cancelled by its timeout and counts as a failure, so the
-      # retry still runs; a real failure fails twice and turns the check red.
+      # The suite runs in two parts, each with its own time limit and two
+      # retries, because of what the hosted runner did on Oct 30 2026: one run
+      # had a Vitest worker die mid-file (native libsql under load), another sat
+      # for 18 minutes with the JS thread blocked inside a native libsql sync
+      # call in main/sync.routes.test.ts — a hang Vitest's own timeouts can't
+      # break, which ate the whole job's budget before the retry could start.
+      # The same commits passed on their twin runs and locally every time. A
+      # step that hangs is cancelled by its timeout and counts as a failure, so
+      # the retry still runs; a real failure fails three times and turns the
+      # check red.
+      #
+      # Two retries, not one, since Dec 20 2026: a pull request that changed
+      # two Markdown files had the worker die in the sync tests on the first
+      # try AND on its one retry ("Worker exited unexpectedly", no failed
+      # assertion, in two different tests), which left the check red and the
+      # pull request waiting for a re-run by hand. The re-run then lost a
+      # worker once more, in the other part.
+      #
+      # How the chain works: `continue-on-error` lets the job go on after a
+      # failed try, and each retry runs only when the try before it failed
+      # (`outcome` is the result BEFORE continue-on-error is applied). The last
+      # retry has no `continue-on-error`, so it is the one that fails the job.
       - name: Test (everything but the sync tests)
         id: test
         run: npx vitest run --exclude main/sync.routes.test.ts
@@ -60,7 +74,14 @@ jobs:
         timeout-minutes: 12
 
       - name: Test (everything but the sync tests) — retry once
+        id: test_retry
         if: steps.test.outcome == 'failure'
+        run: npx vitest run --exclude main/sync.routes.test.ts
+        continue-on-error: true
+        timeout-minutes: 12
+
+      - name: Test (everything but the sync tests) — retry twice
+        if: steps.test_retry.outcome == 'failure'
         run: npx vitest run --exclude main/sync.routes.test.ts
         timeout-minutes: 12
 
@@ -71,6 +92,13 @@ jobs:
         timeout-minutes: 6
 
       - name: Sync tests — retry once
+        id: sync_retry
         if: steps.sync.outcome == 'failure'
+        run: npx vitest run main/sync.routes.test.ts
+        continue-on-error: true
+        timeout-minutes: 6
+
+      - name: Sync tests — retry twice
+        if: steps.sync_retry.outcome == 'failure'
         run: npx vitest run main/sync.routes.test.ts
         timeout-minutes: 6
