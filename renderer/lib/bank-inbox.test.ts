@@ -11,9 +11,14 @@
  */
 import { describe, it, expect } from "vitest";
 import {
+  assignSentence,
   bankEditOverrides,
   deleteDroppedOperations,
   describeInboxRow,
+  droppedSettledMessage,
+  fromNowOnDescription,
+  fromNowOnLabel,
+  INCOME_CHOICE_LABEL,
   inboxCounts,
   inboxEntries,
   inboxRows,
@@ -23,12 +28,14 @@ import {
   keepDroppedOperations,
   planAcceptSuggestion,
   planAssign,
+  rememberFor,
   rowBadges,
   ruleQuestionAfterEdit,
   showsSourceFilters,
   sourceFilterCounts,
   type LedgerSourceFilter,
   waitingCountLabel,
+  waitingLabel,
 } from "./bank-inbox";
 import { INCOME_MEMO, matchRemovedTransaction, planBankSync, type BankRuleRow, type LedgerRow } from "./bank-matching";
 import { hasPaycheckForPeriod } from "./budget-utils";
@@ -590,5 +597,49 @@ describe("'Use this from now on?' after the edit form changed a Plan item", () =
     const paycheck = waiting({ bankMerchant: "Acme Payroll", bankDescription: "ACME PAYROLL DIRECT DEP", memo: INCOME_MEMO, inflowCents: 70000, outflowCents: 0, needsReview: false });
     const q = ruleQuestionAfterEdit({ before: paycheck, saved: { categoryItemId: "c-dining" }, rules: RULES, itemName });
     expect(q!.body).toBe("Money from Acme Payroll counts as Income by rule. Send it to Dining Out from now on?");
+  });
+});
+
+// ── The words both apps show ────────────────────────────────────────────────
+
+describe("the words of the Assign form (the desktop's dialog and the phone's screen read the same)", () => {
+  it("the switch and the checkbox together decide what is remembered — a row without a name teaches nothing", () => {
+    const named = { merchantKey: "bright pharmacy" };
+    expect(rememberFor(named, true, false)).toBe("rule");
+    // With the switch on, the checkbox under it does not count (it is not even shown).
+    expect(rememberFor(named, true, true)).toBe("rule");
+    expect(rememberFor(named, false, true)).toBe("ask");
+    expect(rememberFor(named, false, false)).toBe("once");
+    for (const [fromNowOn, alwaysAsk] of [[true, false], [false, true], [true, true]] as const) expect(rememberFor({ merchantKey: null }, fromNowOn, alwaysAsk)).toBe("once");
+  });
+
+  it("the card's sentence says what the choice will do", () => {
+    const say = (over: Partial<Parameters<typeof assignSentence>[0]>) => assignSentence({ name: "Bright Pharmacy", moneyIn: false, remember: "rule", target: "Health", income: false, ...over });
+    expect(say({})).toBe("Every payment to Bright Pharmacy goes to Health by itself. You are not asked again.");
+    expect(say({ moneyIn: true, name: "Side Gig Co", target: "Savings goal" })).toBe("Money from Side Gig Co goes to Savings goal by itself. You are not asked again.");
+    expect(say({ moneyIn: true, name: "Acme Payroll", target: "Income", income: true })).toBe("Money from Acme Payroll counts as a paycheck by itself: no Plan item, and the Plan sees that payday has come.");
+    // Nothing picked yet: that comes first.
+    expect(say({ target: null })).toBe("Pick a Plan item above.");
+    // The two other choices read the same whether or not something is picked.
+    for (const target of ["Health", null]) {
+      expect(say({ remember: "once", target })).toBe("Only this one. The next time Bright Pharmacy shows up, it waits here again.");
+      expect(say({ remember: "ask", target })).toBe("Bright Pharmacy is never assigned by itself. It waits here for you every time.");
+    }
+  });
+
+  it("the switch's name and the line under the heading", () => {
+    expect(fromNowOnLabel("Corner Market Fuel", "Gas")).toBe("From now on: Corner Market Fuel → Gas");
+    expect(fromNowOnLabel("Corner Market Fuel", null)).toBe("From now on: Corner Market Fuel → …");
+    expect(fromNowOnDescription("Corner Market Fuel", "Gas")).toBe("Corner Market Fuel → Gas");
+    expect(fromNowOnDescription("Corner Market Fuel", null)).toBe("Teach the app what Corner Market Fuel is, so you are asked only once.");
+    expect(INCOME_CHOICE_LABEL).toBe("Income (a paycheck)");
+  });
+
+  it("what a waiting row says where its category would stand, and what Keep / Delete report", () => {
+    expect(waitingLabel(waiting())).toBe("Needs a category");
+    // The bank dropped it after the user had edited it: no bank id any more.
+    expect(waitingLabel(waiting({ bankTransactionId: null, memo: "deposit for the trip" }))).toBe("Dropped by your bank");
+    expect(droppedSettledMessage("Night Owl Hotel", true)).toBe("Night Owl Hotel was kept.");
+    expect(droppedSettledMessage("Night Owl Hotel", false)).toBe("Night Owl Hotel was deleted.");
   });
 });

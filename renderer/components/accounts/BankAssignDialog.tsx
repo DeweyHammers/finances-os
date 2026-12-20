@@ -25,12 +25,14 @@
  * of the picker.
  *
  * Presentation and the form's own state only. What a choice WRITES is decided
- * by lib/bank-inbox.ts → planAssign; the inbox block (BankInbox.tsx) owns the
+ * by lib/bank-inbox.ts → planAssign, and what the card SAYS about a choice
+ * comes from there too (`assignSentence` and its neighbours), because the
+ * phone's Assign screen shows the same sentences; the inbox block (BankInbox.tsx) owns the
  * rows and the batch. The category picker is the transaction form's own
  * (CategoryMenuItems.tsx), so the items, their order and their Available
  * numbers are the same in both.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import {
   Box,
   Button,
@@ -54,7 +56,7 @@ import { categoryMenuItems, categoryMenuPaperSx } from "./CategoryMenuItems";
 import { formatMoney } from "../../lib/cents";
 import { formatDate } from "../../lib/date-utils";
 import type { CategoryPickerSection } from "../../lib/category-picker";
-import type { AssignChoice, InboxEntry, InboxRemember } from "../../lib/bank-inbox";
+import { INCOME_CHOICE_LABEL, NO_RULE_NOTE, assignSentence, fromNowOnDescription, fromNowOnLabel, rememberFor, type AssignChoice, type InboxEntry } from "../../lib/bank-inbox";
 
 /** The picker's value for "this is a paycheck" (never a Plan item's id). */
 const INCOME_VALUE = "__income";
@@ -117,16 +119,7 @@ export const BankAssignDialog = ({ entry, payeeDefault, grouped, availableByItem
   const canLearn = !!entry.merchantKey;
   const isIncome = picked === INCOME_VALUE;
   const target = isIncome ? "Income" : picked ? itemName(picked) : null;
-  const remember: InboxRemember = !canLearn ? "once" : fromNowOn ? "rule" : alwaysAsk ? "ask" : "once";
-
-  /** The sentence in the card's strip: what the choice will do, in words. */
-  const sentence = (): ReactNode => {
-    if (remember === "ask") return `${name} is never assigned by itself. It waits here for you every time.`;
-    if (remember === "once") return `Only this one. The next time ${name} shows up, it waits here again.`;
-    if (!target) return "Pick a Plan item above.";
-    if (isIncome) return `Money from ${name} counts as a paycheck by itself: no Plan item, and the Plan sees that payday has come.`;
-    return `${moneyIn ? `Money from ${name}` : `Every payment to ${name}`} goes to ${target} by itself. You are not asked again.`;
-  };
+  const remember = rememberFor(entry, fromNowOn, alwaysAsk);
 
   const canSave = !!picked && !saving && !creatingPayee;
   const save = () => {
@@ -138,7 +131,7 @@ export const BankAssignDialog = ({ entry, payeeDefault, grouped, availableByItem
     });
   };
 
-  const switchLabel = `From now on: ${name} → ${target ?? "…"}`;
+  const switchLabel = fromNowOnLabel(name, target);
 
   return (
     <Dialog
@@ -184,7 +177,7 @@ export const BankAssignDialog = ({ entry, payeeDefault, grouped, availableByItem
                 renderValue: (v) => {
                   const value = v as string;
                   if (!value) return <Box component="span" sx={{ color: "text.disabled" }}>Pick where it goes</Box>;
-                  if (value === INCOME_VALUE) return "Income (a paycheck)";
+                  if (value === INCOME_VALUE) return INCOME_CHOICE_LABEL;
                   return itemName(value) ?? "";
                 },
                 MenuProps: { slotProps: { paper: { sx: categoryMenuPaperSx } } },
@@ -194,7 +187,7 @@ export const BankAssignDialog = ({ entry, payeeDefault, grouped, availableByItem
             {/* Only money coming in can be a paycheck. */}
             {moneyIn && (
               <MenuItem value={INCOME_VALUE} sx={{ py: 1, px: 2, "&:hover": { bgcolor: "rgba(61, 188, 131, 0.08)" } }}>
-                <Typography sx={{ color: "#3DBC83", fontWeight: 700, fontSize: "0.9rem" }}>Income (a paycheck)</Typography>
+                <Typography sx={{ color: "#3DBC83", fontWeight: 700, fontSize: "0.9rem" }}>{INCOME_CHOICE_LABEL}</Typography>
               </MenuItem>
             )}
             {categoryMenuItems({ grouped, availableByItemId, resolveItemLabel })}
@@ -212,7 +205,7 @@ export const BankAssignDialog = ({ entry, payeeDefault, grouped, availableByItem
           {canLearn ? (
             <FormSection
               title="FROM NOW ON"
-              description={target ? `${name} → ${target}` : `Teach the app what ${name} is, so you are asked only once.`}
+              description={fromNowOnDescription(name, target)}
               action={
                 <Switch
                   checked={fromNowOn}
@@ -221,7 +214,7 @@ export const BankAssignDialog = ({ entry, payeeDefault, grouped, availableByItem
                   slotProps={{ input: { "aria-label": switchLabel, role: "switch" } }}
                 />
               }
-              footer={<FormSectionNote>{sentence()}</FormSectionNote>}
+              footer={<FormSectionNote>{assignSentence({ name, moneyIn, remember, target, income: isIncome })}</FormSectionNote>}
             >
               {/* The third kind of rule, only when the switch is off. */}
               {!fromNowOn ? (
@@ -241,8 +234,7 @@ export const BankAssignDialog = ({ entry, payeeDefault, grouped, availableByItem
             </FormSection>
           ) : (
             <Typography variant="body2" sx={{ color: "text.secondary", lineHeight: 1.5 }}>
-              The bank gave no name the app can recognise again, so this one cannot teach a rule. It is assigned just
-              this once.
+              {NO_RULE_NOTE}
             </Typography>
           )}
         </Box>

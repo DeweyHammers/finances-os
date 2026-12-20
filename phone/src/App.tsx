@@ -7,15 +7,22 @@
  *   - a tap on a tab REPLACES the current page instead of stacking a new one,
  *     so the back button never walks back through every tab that was visited;
  *   - a screen opened FROM a screen is stacked on top of it, with a back
- *     arrow: Settings (the gear), an account's ledger (Cash → an account) and
- *     the transaction form (the "+", or a ledger row);
- *   - the transaction form is full screen: no status line and no tabs under
- *     it, so the keyboard leaves room for the fields and its Save bar;
+ *     arrow: Settings (the gear), an account's ledger (Cash → an account),
+ *     the transaction form (the "+", or a ledger row) and the Assign screen
+ *     (a bank transaction that waits for its Plan item);
+ *   - the two forms (transaction, Assign) are full screen: no status line and
+ *     no tabs under them, so the keyboard leaves room for the fields and the
+ *     pinned button;
  *   - Android's back button: see use-android-back.ts.
  *
- * One thing happens here that no screen shows: while notifications are on,
- * the app hands its push address to the database again at every start
- * (data/use-push-device.ts) — the push service may change it at any time.
+ * Three things happen here that belong to no one screen:
+ *   - while notifications are on, the app hands its push address to the
+ *     database again at every start (data/use-push-device.ts) — the push
+ *     service may change it at any time;
+ *   - a tap on a bank notification opens the Cash tab, or the account the
+ *     notification is about (data/use-notification-taps.ts);
+ *   - the Cash tab carries the number of bank transactions that wait for a
+ *     Plan item, and a toast says what an answer did (components/Toast.tsx).
  *
  * Routes use the hash (`#/cash`): inside the APK the page is a local file, and
  * there is no server to answer a real path.
@@ -27,11 +34,15 @@ import { BottomTabs, TABS } from "./components/BottomTabs";
 import { ConnectionGate } from "./components/ConnectionGate";
 import { StatusLine } from "./components/StatusLine";
 import { TopBar } from "./components/TopBar";
+import { waitingCountLabel } from "../../renderer/lib/bank-inbox";
 import { useConnectionStatus } from "./data/ConnectionProvider";
 import { useAccounts } from "./data/cash";
+import { useWaitingCounts } from "./data/use-inbox";
+import { useNotificationTaps } from "./data/use-notification-taps";
 import { useKeepPushAddress } from "./data/use-push-device";
 import { SettingsScreen } from "./screens/SettingsScreen";
 import { AccountsScreen } from "./screens/cash/AccountsScreen";
+import { AssignScreen } from "./screens/cash/AssignScreen";
 import { LedgerScreen } from "./screens/cash/LedgerScreen";
 import { TransactionScreen } from "./screens/cash/TransactionScreen";
 import { OverviewScreen } from "./screens/overview/OverviewScreen";
@@ -43,6 +54,7 @@ const SETTINGS_PATH = "/settings";
 const CASH_PATH = "/cash";
 const LEDGER_PATH = "/cash/:accountId";
 const TRANSACTION_PATH = "/transaction/:transactionId";
+const ASSIGN_PATH = "/assign/:transactionId";
 
 export function App() {
   const location = useLocation();
@@ -52,24 +64,32 @@ export function App() {
   useAndroidBack();
   // Notifications: at every start, make sure the database still holds this install's push address.
   useKeepPushAddress();
+  // …and a tap on one opens the Cash tab or the account it is about.
+  useNotificationTaps();
+  // How many bank transactions wait for a Plan item: the count on the Cash tab.
+  const waiting = useWaitingCounts();
 
   // ── Where are we? ─────────────────────────────────────────────────────────
   const tab = TABS.find((t) => t.path === location.pathname) ?? null;
   const onSettings = location.pathname === SETTINGS_PATH;
   const ledgerAccountId = matchPath(LEDGER_PATH, location.pathname)?.params.accountId ?? null;
   const transactionId = matchPath(TRANSACTION_PATH, location.pathname)?.params.transactionId ?? null;
-  const onForm = transactionId !== null;
+  const onAssign = matchPath(ASSIGN_PATH, location.pathname) !== null;
+  // The two full-screen forms: nothing under them but their own pinned button.
+  const onForm = transactionId !== null || onAssign;
   const stacked = onSettings || ledgerAccountId !== null || onForm;
 
   const title = onSettings
     ? "Settings"
-    : onForm
-      ? transactionId === "new"
-        ? "New transaction"
-        : "Edit transaction"
-      : ledgerAccountId
-        ? (accounts.data?.find((a) => a.id === ledgerAccountId)?.name ?? "Account")
-        : (tab?.label ?? "Finances OS");
+    : onAssign
+      ? "Assign"
+      : onForm
+        ? transactionId === "new"
+          ? "New transaction"
+          : "Edit transaction"
+        : ledgerAccountId
+          ? (accounts.data?.find((a) => a.id === ledgerAccountId)?.name ?? "Account")
+          : (tab?.label ?? "Finances OS");
 
   const openSettings = () => navigate(SETTINGS_PATH);
   /**
@@ -105,6 +125,8 @@ export function App() {
             <Route path={LEDGER_PATH} element={gated(<LedgerScreen />)} />
             {/* Not gated: a half-typed form must survive a dropped connection (see TransactionScreen). */}
             <Route path={TRANSACTION_PATH} element={<TransactionScreen />} />
+            {/* Not gated either, for the same reason: a choice half made (see AssignScreen). */}
+            <Route path={ASSIGN_PATH} element={<AssignScreen />} />
             <Route path="/costs" element={gated(<CostsScreen />)} />
             <Route path={SETTINGS_PATH} element={<SettingsScreen />} />
             <Route path="*" element={<Navigate to="/" replace />} />
@@ -117,7 +139,13 @@ export function App() {
         <>
           <StatusLine onOpenSettings={openSettings} />
           {/* A ledger belongs to the Cash tab, which stays lit while it is open. */}
-          <BottomTabs current={tab?.path ?? (ledgerAccountId ? CASH_PATH : null)} onChange={(path) => navigate(path, { replace: true })} />
+          <BottomTabs
+            current={tab?.path ?? (ledgerAccountId ? CASH_PATH : null)}
+            onChange={(path) => navigate(path, { replace: true })}
+            // What waits in the bank inbox is answered on the Cash tab.
+            counts={{ [CASH_PATH]: waiting.total }}
+            countLabel={(_path, count) => waitingCountLabel(count)}
+          />
         </>
       )}
     </Box>

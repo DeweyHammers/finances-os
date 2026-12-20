@@ -34,7 +34,9 @@
  * their own way from then on. Nothing here knows about "specific" keys: the
  * row's `bankMerchant` already is the specific name (bank-matching.ts).
  *
- * The phone's inbox (plan step 5) is meant to call this same file.
+ * THE PHONE'S INBOX (phone/src/data/inbox.ts, plan step 5 part 2) calls this
+ * same file: the same rows wait, the same batch is written, and the sentences
+ * both apps show about a choice are the ones at the end of "Assigning" below.
  */
 import {
   INCOME_MEMO,
@@ -90,6 +92,15 @@ export function inboxCounts(transactions: readonly LedgerRow[]): Map<string, num
 /** "1 transaction needs a category" / "3 transactions need a category" — the badge's words for a screen reader and its tooltip. */
 export function waitingCountLabel(count: number): string {
   return count === 1 ? "1 transaction needs a category" : `${count} transactions need a category`;
+}
+
+/**
+ * What a waiting row says where its category would stand (the desktop table's
+ * Category cell, the phone ledger's second line): it needs one, or the bank
+ * took the purchase away and the user decides what becomes of the row.
+ */
+export function waitingLabel(row: LedgerRow): string {
+  return isDroppedByBank(row) ? "Dropped by your bank" : "Needs a category";
 }
 
 // ── The badges ──────────────────────────────────────────────────────────────
@@ -417,6 +428,48 @@ export function planAssign(input: {
   return { operations, message, learned, alsoAssigned };
 }
 
+// ── The words of the Assign form (the desktop's dialog and the phone's screen) ──
+
+/** The picker's first row for money coming in: "this is a paycheck". */
+export const INCOME_CHOICE_LABEL = "Income (a paycheck)";
+
+/**
+ * What the form's two controls mean together. The switch is "From now on";
+ * with it off, the checkbox is "Always ask about <name>". A row the import
+ * found no stable name for cannot teach anything: always "once".
+ */
+export function rememberFor(entry: Pick<InboxEntry, "merchantKey">, fromNowOn: boolean, alwaysAsk: boolean): InboxRemember {
+  if (!entry.merchantKey) return "once";
+  return fromNowOn ? "rule" : alwaysAsk ? "ask" : "once";
+}
+
+/** The switch's name for a screen reader, which is also what the toast says afterwards. */
+export function fromNowOnLabel(name: string, target: string | null): string {
+  return `From now on: ${name} → ${target ?? "…"}`;
+}
+
+/** The line under the "FROM NOW ON" heading: the rule in short, or what the card is for while nothing is picked. */
+export function fromNowOnDescription(name: string, target: string | null): string {
+  return target ? `${name} → ${target}` : `Teach the app what ${name} is, so you are asked only once.`;
+}
+
+/**
+ * The sentence in the card's strip: what the choice will do, in words.
+ * `target` is the picked Plan item's name ("Income" for a paycheck), null
+ * while nothing is picked.
+ */
+export function assignSentence(input: { name: string; moneyIn: boolean; remember: InboxRemember; target: string | null; income: boolean }): string {
+  const { name, moneyIn, remember, target, income } = input;
+  if (remember === "ask") return `${name} is never assigned by itself. It waits here for you every time.`;
+  if (remember === "once") return `Only this one. The next time ${name} shows up, it waits here again.`;
+  if (!target) return "Pick a Plan item above.";
+  if (income) return `Money from ${name} counts as a paycheck by itself: no Plan item, and the Plan sees that payday has come.`;
+  return `${moneyIn ? `Money from ${name}` : `Every payment to ${name}`} goes to ${target} by itself. You are not asked again.`;
+}
+
+/** Said in place of the "FROM NOW ON" card for a row that cannot teach a rule. */
+export const NO_RULE_NOTE = "The bank gave no name the app can recognise again, so this one cannot teach a rule. It is assigned just this once.";
+
 /**
  * The payee the Assign dialog starts with, so that assigning is "pick the
  * Plan item, save":
@@ -460,6 +513,17 @@ export function planAcceptSuggestion(input: {
  */
 export function keepDroppedOperations(row: Pick<LedgerRow, "id">): BatchOperation[] {
   return [{ op: "update", resource: "AccountTransaction", id: row.id, values: { needsReview: false, cleared: true } }];
+}
+
+/** Under a dropped row: why it is here and has nothing to assign. */
+export const DROPPED_NOTE = "Your bank dropped this purchase (a cancelled order or a released hold). You had edited it, so it was kept for you to decide.";
+
+/** The confirm before a dropped row is deleted. */
+export const DROPPED_DELETE_NOTE = "Your bank dropped this purchase, so it most likely did not happen. Deleting it cannot be undone.";
+
+/** The toast after Keep / Delete. */
+export function droppedSettledMessage(name: string, keep: boolean): string {
+  return keep ? `${name} was kept.` : `${name} was deleted.`;
 }
 
 /** "Delete it": the purchase did not happen. */

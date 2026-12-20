@@ -331,6 +331,8 @@ export interface SentPush {
   title: string;
   body: string;
   channel: string | null;
+  /** What a tap hands to the phone app (the message's `data`); null when the message carried none. */
+  data: Record<string, string> | null;
 }
 
 /**
@@ -407,7 +409,7 @@ export class FakePush {
       const message = JSON.parse(String(init?.body ?? "{}")).message ?? {};
       if (this.failWith) return reply(this.failWith.status, { error: { status: this.failWith.code, message: "made-up text" } });
       if (this.gone.has(message.token)) return reply(404, { error: { status: "NOT_FOUND", details: [{ errorCode: "UNREGISTERED" }] } });
-      this.sent.push({ address: String(message.token), title: String(message.notification?.title ?? ""), body: String(message.notification?.body ?? ""), channel: message.android?.notification?.channel_id ?? null });
+      this.sent.push({ address: String(message.token), title: String(message.notification?.title ?? ""), body: String(message.notification?.body ?? ""), channel: message.android?.notification?.channel_id ?? null, data: message.data ?? null });
       return reply(200, { name: "projects/made-up/messages/1" });
     }
     throw new Error(`unexpected request to ${url}`);

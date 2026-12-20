@@ -8,6 +8,16 @@ as the only navigation, desktop modals. This plan replaces Phase C and the
 phone half of Phase D. The desktop renderer is NOT touched by it (one small
 main-process change aside, see "Desktop change").
 
+**What the phone writes grew with the bank import (Dec 19 2026).** This
+plan's "read-only except transactions" was widened twice, each time on the
+user's word in `plans/bank-import.md`: the phone's own `PushDevice` row
+(its Notifications switch, 0.23.0), and — since 0.24.0 — the answer to a
+bank transaction that waits in the inbox: the transaction, the payee it
+names and the `BankRule` the answer teaches, written as one transaction.
+The inbox is a block on the Cash tab and in a ledger, and a full-screen
+Assign page (`/assign/<id>`); see that plan's "The phone's inbox". Still
+desktop only: bank connections, which account is which, and the rules list.
+
 **Revised 2026-11-09** against the desktop work of Nov 6 2026 (version
 0.5.0: `DataStore.batch` + `POST /api/batch`, Optimize running by itself
 after every input change, the sync timer standing down while writes land,

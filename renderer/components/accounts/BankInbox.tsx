@@ -45,9 +45,12 @@ import { formatMoney } from "../../lib/cents";
 import { formatDate } from "../../lib/date-utils";
 import { TOOLTIP_AMBER } from "../../lib/tooltip-styles";
 import {
+  DROPPED_DELETE_NOTE,
+  DROPPED_NOTE,
   defaultPayee,
   deleteDroppedOperations,
   describeInboxRow,
+  droppedSettledMessage,
   inboxRows,
   keepDroppedOperations,
   planAcceptSuggestion,
@@ -159,7 +162,7 @@ const BankInboxBlock = ({ waiting, onToast }: { waiting: readonly LedgerRow[]; o
     setBusyId(entry.row.id);
     try {
       await send(keep ? keepDroppedOperations(entry.row) : deleteDroppedOperations(entry.row));
-      onToast(keep ? `${entry.name} was kept.` : `${entry.name} was deleted.`);
+      onToast(droppedSettledMessage(entry.name, keep));
     } catch (e: any) {
       onToast(`Could not ${keep ? "keep" : "delete"} ${entry.name}: ${e?.message || e}`);
     } finally {
@@ -245,8 +248,7 @@ const BankInboxBlock = ({ waiting, onToast }: { waiting: readonly LedgerRow[]; o
                 </Typography>
                 {dropped && (
                   <Typography variant="caption" sx={{ display: "block", color: AMBER, lineHeight: 1.4 }}>
-                    Your bank dropped this purchase (a cancelled order or a released hold). You had edited it, so it was
-                    kept for you to decide.
+                    {DROPPED_NOTE}
                   </Typography>
                 )}
                 {!dropped && entry.ruleState === "ask" && (
@@ -322,7 +324,7 @@ const BankInboxBlock = ({ waiting, onToast }: { waiting: readonly LedgerRow[]; o
       <ConfirmDeleteDialog
         open={!!deleting}
         title={`Delete ${deleting?.name ?? "this transaction"}?`}
-        description="Your bank dropped this purchase, so it most likely did not happen. Deleting it cannot be undone."
+        description={DROPPED_DELETE_NOTE}
         onConfirm={() => {
           const entry = deleting;
           setDeleting(null);

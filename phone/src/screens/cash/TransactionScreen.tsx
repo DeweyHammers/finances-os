@@ -48,7 +48,7 @@ import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { ConnectionGate, ScreenMessage, SkeletonRows } from "../../components/ConnectionGate";
 import { useAccounts, useCategoryNames, usePayees, useTransactions } from "../../data/cash";
-import { UNREACHABLE_TEXT, explainFailure, isConnectionFailure } from "../../data/connection";
+import { failureText } from "../../data/failure-text";
 import { useWriter } from "../../data/queries";
 import {
   defaultAccountId,
@@ -70,15 +70,6 @@ import { useKeepFieldVisible } from "./use-keep-field-visible";
 const OUTFLOW = "#f43f5e";
 const INFLOW = "#3DBC83";
 const AMBER = "#fbbf24";
-
-/** A sentence for a failed write: the connection's own wording, or the data layer's message. */
-function failureText(error: unknown): string {
-  if (!isConnectionFailure(error)) return error instanceof Error ? error.message : String(error);
-  const text = explainFailure(error);
-  // The form only opens once the database has answered, so the URL is known
-  // to be right: a write that got no answer is the phone's connection.
-  return text === UNREACHABLE_TEXT ? "Can't reach the database. Check your connection and try again." : text;
-}
 
 export function TransactionScreen() {
   const { transactionId } = useParams();

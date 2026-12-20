@@ -25,6 +25,14 @@
  *
  * WHAT IS NEVER SAID: the word "pending". One purchase, one notification.
  *
+ * WHAT A TAP OPENS (step 5 part 2). The phone has an inbox since 0.24.0, so a
+ * notification that brings something to assign ends with "Tap to assign", and
+ * every notification carries, beside its text, where a tap should land: the
+ * phone's Cash tab — or, when all of its lines are about ONE of the user's
+ * accounts, that account (`NotificationTap`). The inbox sits at the top of
+ * both. That is an opaque id of the user's own account and nothing else: no
+ * name, no amount, no transaction.
+ *
  * THE TEXT IS PRIVATE. It names merchants and amounts (the user chose that
  * knowing it passes through the push service). It is built here, handed to
  * the push service and to nothing else: never logged, never stored.
@@ -173,6 +181,10 @@ export interface TransactionNote {
   tag?: NoteTag;
   /** Where a rule put it ("Groceries", "Income"), when one did. Absent = it waits in the inbox. */
   assignedTo?: string;
+  /** The row waits in the inbox for a Plan item (no rule assigned it, or its rule always asks). */
+  waits?: boolean;
+  /** The app's account the transaction is in — for where a tap lands, never for the text. */
+  accountId?: string;
 }
 
 /** An account whose balance is worth an alert. */
@@ -183,6 +195,8 @@ export interface BalanceNote {
   name: string;
   /** Signed cents. */
   cents: number;
+  /** The app's account — for where a tap lands. */
+  accountId?: string;
 }
 
 const NAME_MAX = 40;
@@ -202,11 +216,23 @@ function nameOf(decision: BankDecision, raw: ConnectorTransaction | undefined): 
  * marked to be announced. `transactions` is the connector's answer (added and
  * modified together) — only read for what kind of transaction it is and for
  * a name when the import found none. `itemNames` maps a Plan item's id to its
- * name, for "→ Groceries".
+ * name, for "→ Groceries". `accounts` are the app's accounts with the bank
+ * account each one mirrors: a note then says which of them it is about (for
+ * the tap, see `NotificationTap`).
  */
-export function transactionNotes(decisions: readonly BankDecision[], transactions: readonly ConnectorTransaction[], itemNames: ReadonlyMap<string, string> = new Map()): TransactionNote[] {
+export function transactionNotes(
+  decisions: readonly BankDecision[],
+  transactions: readonly ConnectorTransaction[],
+  itemNames: ReadonlyMap<string, string> = new Map(),
+  accounts: readonly { id: string; bankAccountId?: string | null }[] = [],
+): TransactionNote[] {
   const rawById = new Map<string, ConnectorTransaction>();
   for (const raw of transactions) if (raw && typeof raw.transaction_id === "string") rawById.set(raw.transaction_id, raw);
+  /** The app account a reported transaction belongs to, by the bank account the connector names. */
+  const accountOf = (raw: ConnectorTransaction | undefined): string | undefined => {
+    const bankAccountId = typeof raw?.account_id === "string" ? raw.account_id : "";
+    return bankAccountId ? accounts.find((account) => account.bankAccountId === bankAccountId)?.id : undefined;
+  };
 
   const notes: TransactionNote[] = [];
   for (const decision of decisions) {
@@ -214,14 +240,19 @@ export function transactionNotes(decisions: readonly BankDecision[], transaction
     const raw = rawById.get(decision.transactionId);
     const tag = tagOf(raw);
     const name = nameOf(decision, raw);
+    // Only set when known, so a note without an account is the same object as before.
+    const accountId = accountOf(raw);
+    const where = accountId ? { accountId } : {};
 
     if (decision.announce === "amount-changed") {
       if (!decision.amountChange) continue;
-      notes.push({ kind: "changed", name, amountCents: decision.amountChange.toCents, beforeCents: decision.amountChange.fromCents, tag });
+      notes.push({ kind: "changed", name, amountCents: decision.amountChange.toCents, beforeCents: decision.amountChange.fromCents, tag, ...where });
       continue;
     }
 
-    const note: TransactionNote = { kind: "new", name, amountCents: decision.direction === "IN" ? decision.amountCents : -decision.amountCents, tag };
+    const note: TransactionNote = { kind: "new", name, amountCents: decision.direction === "IN" ? decision.amountCents : -decision.amountCents, tag, ...where };
+    // The import put it in the inbox: there is something to do on the phone.
+    if (decision.create?.needsReview === true) note.waits = true;
     // Only what a RULE decided is said; a row that waits in the inbox names no envelope.
     if (decision.step === "rule" && decision.create && decision.create.needsReview === false) {
       const itemId = decision.create.categoryItemId;
@@ -279,6 +310,44 @@ export interface NotificationText {
    * asked to get quietly (plan → "The notification": "a second, quiet one").
    */
   quiet: boolean;
+  /** Where a tap on it lands in the phone app. */
+  tap: NotificationTap;
+}
+
+/**
+ * Where a tap on a notification lands: the phone's Cash tab, whose first
+ * thing is the inbox of every account — or, when everything the notification
+ * says is about one of the user's accounts, that account's ledger (its own
+ * inbox on top, the new rows right under it).
+ */
+export interface NotificationTap {
+  open: "cash";
+  /** The app's Account id, when all lines are about one account. */
+  account?: string;
+}
+
+/** The last line of a notification that brings something to assign. */
+export const TAP_TO_ASSIGN = "Tap to assign";
+
+/**
+ * A tap as the push message's `data`: the push service only carries text, so
+ * every value is a string and a missing account is simply left out.
+ */
+export function notificationTapData(tap: NotificationTap): Record<string, string> {
+  return tap.account ? { open: tap.open, account: tap.account } : { open: tap.open };
+}
+
+/**
+ * The tap out of what a notification brought with it — on the phone, where it
+ * arrives from outside: anything that is not exactly this app's is "no tap of
+ * ours" (null: the app just opens where it was), and an account that does not
+ * look like an id of the data layer is dropped.
+ */
+export function readNotificationTap(data: unknown): NotificationTap | null {
+  const raw = (data ?? {}) as Record<string, unknown>;
+  if (raw.open !== "cash") return null;
+  const account = typeof raw.account === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(raw.account) ? raw.account : undefined;
+  return account ? { open: "cash", account } : { open: "cash" };
 }
 
 /**
@@ -292,6 +361,10 @@ export interface NotificationText {
  *   Deposit: Acme Payroll +$700.00 → Income
  *   Corner Market $23.40 → Groceries
  *   and 2 more
+ *   Tap to assign
+ *
+ * The last line is there only when one of the transactions (shown or among
+ * the "more") waits in the inbox for a Plan item.
  */
 export function notificationText(transactions: readonly TransactionNote[], balances: readonly BalanceNote[], settings: PushSettings): NotificationText | null {
   const lines: string[] = [];
@@ -310,7 +383,12 @@ export function notificationText(transactions: readonly TransactionNote[], balan
   const shown = lines.slice(0, NOTIFICATION_MAX_LINES);
   if (lines.length > shown.length) shown.push(`and ${lines.length - shown.length} more`);
   const quiet = (!settings.balance || balances.length === 0) && wanted.length > 0 && wanted.every((note) => note.kind === "changed");
-  return { title: "Finances OS", body: shown.join("\n"), quiet };
+  if (wanted.some((note) => note.kind === "new" && note.waits)) shown.push(TAP_TO_ASSIGN);
+
+  // Where a tap lands: the one account every line is about, else the Cash tab.
+  const about = [...(settings.balance ? balances : []), ...wanted].map((note) => note.accountId);
+  const account = about.length > 0 && about.every((id) => !!id && id === about[0]) ? about[0] : undefined;
+  return { title: "Finances OS", body: shown.join("\n"), quiet, tap: account ? { open: "cash", account } : { open: "cash" } };
 }
 
 /**

@@ -108,6 +108,11 @@ Settings that it cannot receive notifications.
   ("Diner $24.00 (was $20.00)"). Nothing is said about a purchase you typed
   in yourself or a move between your own accounts. A checking account going
   under your limit, to zero or below is said once per crossing.
+- **A notification that brings something to assign ends with "Tap to
+  assign"**, and a tap opens the phone app where the answer is given: the
+  account the notification is about, or its Cash tab when it is about more
+  than one. For that the job sends, beside the text, the app's own id of
+  that account — an opaque id of your own account, nothing else.
 - **Nothing before the day you connected is imported**, so what you typed in
   earlier is not doubled. Pending purchases are taken when they first appear
   and become the same row when they post.
@@ -124,7 +129,8 @@ Settings that it cannot receive notifications.
 | Its log | The job's storage, for 30 days. **Counts, times and codes only** — never a merchant, an amount, an account number or a key, and never a word of a notification ("sent 1") |
 
 A notification's text names the merchant and the amount. It is handed to the
-push service, which delivers it to your phone, and is kept nowhere else.
+push service, which delivers it to your phone, and is kept nowhere else. The
+same goes for the note of where a tap should open the app (see above).
 
 Your bank login is typed only on the bank's own page. The job, the app and
 this repository never see it.

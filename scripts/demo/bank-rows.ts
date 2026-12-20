@@ -30,12 +30,17 @@
 // the amounts. The repo is public: never put a real merchant, bank, employer
 // or amount in this file.
 //
+// The story itself (the bank, the merchants, the answer) lives in
+// scripts/demo/bank-answer.ts, shared with the phone's mock
+// (scripts/phone-fill-mock.ts --inbox), so both show the same made-up rows.
+//
 // IT ONLY EVER WRITES TO THE DEMO DATABASE. Like the tour (tour.mjs →
 // assertDemoApi) it asks the API which database it serves before EVERY write
 // and stops unless that is prisma/demo/demo.db. The default port is 5859;
 // 5858 is the installed app's port (CLAUDE.md → "Run the tour on port 5859").
-import { bankRuleValues, dayKey, planBankSync, type ConnectorChanges, type ConnectorTransaction } from "../../renderer/lib/bank-matching";
+import { bankRuleValues, dayKey, planBankSync, type ConnectorChanges } from "../../renderer/lib/bank-matching";
 import { normalizeMerchantKey } from "../../renderer/lib/bank-merchant-key";
+import { BANK_ACCOUNTS, BANK_CHECKING, BANK_NAME, BANK_SAVINGS, CONNECTION_ID, HOTEL_MEMO, HOTEL_TXN_ID, MERCHANTS, TXN_PREFIX, day, madeUpAnswer } from "./bank-answer";
 
 // ── Arguments ───────────────────────────────────────────────────────────────
 
@@ -51,17 +56,10 @@ const API = `http://127.0.0.1:${port}/api`;
 
 // ── The made-up bank ────────────────────────────────────────────────────────
 
-/** Everything this script creates carries one of these marks, so `--clear` (and the next run) can find it again. */
-const CONNECTION_ID = "demo-bank-rows";
-const BANK_CHECKING = "demo-acct-checking";
-const BANK_SAVINGS = "demo-acct-savings";
-const TXN_PREFIX = "demo-txn-";
-/** The merchants of this file. Rules for them are this script's. */
-const MERCHANTS = ["Corner Market", "Corner Market Fuel", "City Diner", "Acme Payroll", "Bright Pharmacy", "Side Gig Co", "Night Owl Hotel"];
-// Compared in the one form a rule key has, so this can never miss a rule the app made.
+// The marks everything this script creates carries, and the merchants of the
+// story, come from bank-answer.ts. Rules for those merchants are this script's:
+// compared in the one form a rule key has, so this can never miss a rule the app made.
 const merchantKeys = new Set(MERCHANTS.map((name) => normalizeMerchantKey(name)));
-/** The bank's line of the one row that ends up WITHOUT a bank id (the dropped hold of --extras): how it is found again. */
-const HOTEL_LINE = "NIGHT OWL HOTEL 0417";
 
 // ── The API, guarded ────────────────────────────────────────────────────────
 
@@ -94,18 +92,6 @@ const patch = (resource: string, id: string, body: unknown) => api("PATCH", `${r
 const remove = (resource: string, id: string) => api("DELETE", `${resource}/${id}`);
 
 // ── Small helpers ───────────────────────────────────────────────────────────
-
-/** The local calendar day `daysAgo` days back, "YYYY-MM-DD". */
-function day(daysAgo: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - daysAgo);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-/** One transaction in the connector's shape. Positive amount = money OUT of the account. */
-function txn(id: string, account: string, amount: number, daysAgo: number, rest: Partial<ConnectorTransaction>): ConnectorTransaction {
-  return { transaction_id: TXN_PREFIX + id, account_id: account, amount, date: day(daysAgo), pending: false, ...rest };
-}
 
 /** Take out what an earlier run of this script left (rows, rules, the made-up bank). Payees and Plan items stay. */
 async function clear(unmapAccounts: boolean): Promise<void> {
@@ -169,12 +155,9 @@ async function ensure(resource: string, name: string, values: Record<string, unk
   const importFromDay = dayKey(day(7));
   await post("BankSync", {
     connectionId: CONNECTION_ID,
-    bankName: "Example Bank",
+    bankName: BANK_NAME,
     importFromDay,
-    accounts: JSON.stringify([
-      { id: BANK_CHECKING, name: "Everyday Checking", mask: "4821", subtype: "checking", skip: false },
-      { id: BANK_SAVINGS, name: "Rainy Day Savings", mask: "7730", subtype: "savings", skip: false },
-    ]),
+    accounts: JSON.stringify(BANK_ACCOUNTS),
     lastCheckedAt: nowIso,
     lastTransactionAt: nowIso,
     needsReconnect: false,
@@ -185,29 +168,8 @@ async function ensure(resource: string, name: string, values: Record<string, unk
   await post("BankRule", bankRuleValues({ merchantName: "City Diner", direction: "OUT", kind: "CATEGORY", payeeId: payee["City Diner"].id, categoryItemId: item["Dining Out"].id }));
   await post("BankRule", bankRuleValues({ merchantName: "Acme Payroll", direction: "IN", kind: "INCOME", payeeId: payee["Acme Payroll"].id }));
 
-  // 4. One answer of the connector ("what changed since the cursor").
-  const added: ConnectorTransaction[] = [
-    // Covered by rules.
-    txn("market-1", BANK_CHECKING, 23.4, 3, { merchant_name: "Corner Market", original_description: "CORNER MARKET #2409" }),
-    txn("diner-1", BANK_CHECKING, 18.75, 2, { merchant_name: "City Diner", original_description: "CITY DINER 0031" }),
-    txn("market-2", BANK_CHECKING, 7.1, 0, { pending: true, merchant_name: "Corner Market", original_description: "CORNER MARKET #2409" }),
-    // The paycheck: money IN (a negative amount), filed under income by the connector.
-    txn("pay-1", BANK_CHECKING, -700, 4, { merchant_name: "Acme Payroll", original_description: "ACME PAYROLL DIRECT DEP", personal_finance_category: { primary: "INCOME" } }),
-    // A move between the two connected accounts: both sides, one answer.
-    txn("xfer-out", BANK_CHECKING, 150, 1, { original_description: "ONLINE TRANSFER TO SAVINGS", personal_finance_category: { primary: "TRANSFER_OUT" } }),
-    txn("xfer-in", BANK_SAVINGS, -150, 1, { original_description: "ONLINE TRANSFER FROM CHECKING", personal_finance_category: { primary: "TRANSFER_IN" } }),
-    // No rule: the inbox, plain.
-    txn("pharmacy-1", BANK_CHECKING, 12.49, 1, { merchant_name: "Bright Pharmacy", original_description: "BRIGHT PHARMACY #114" }),
-    // The same merchant as the shop, a line that says more: the inbox, with the shop's rule as the suggestion.
-    txn("fuel-1", BANK_CHECKING, 41.8, 0, { merchant_name: "Corner Market", original_description: "CORNER MARKET FUEL2409" }),
-  ];
-  if (flag("--extras")) {
-    added.push(
-      txn("pharmacy-2", BANK_CHECKING, 8.15, 0, { pending: true, merchant_name: "Bright Pharmacy", original_description: "BRIGHT PHARMACY #114" }),
-      txn("gig-1", BANK_CHECKING, -120, 1, { merchant_name: "Side Gig Co", original_description: "SIDE GIG CO DIRECT DEP", personal_finance_category: { primary: "INCOME" } }),
-      txn("hotel-1", BANK_CHECKING, 90, 2, { pending: true, merchant_name: "Night Owl Hotel", original_description: HOTEL_LINE }),
-    );
-  }
+  // 4. One answer of the connector ("what changed since the cursor") — the story of bank-answer.ts.
+  const added = madeUpAnswer({ extras: flag("--extras") });
 
   /** Hand one answer to the real matching and post the batch it plans. */
   const importAnswer = async (answer: ConnectorChanges, label: string) => {
@@ -232,10 +194,10 @@ async function ensure(resource: string, name: string, values: Record<string, unk
   //    The import keeps such a row for the user to decide (it is flagged, not
   //    deleted): it reads as "dropped" in the inbox.
   if (flag("--extras")) {
-    const hold = (await list("AccountTransaction")).find((row) => row.bankTransactionId === `${TXN_PREFIX}hotel-1`);
+    const hold = (await list("AccountTransaction")).find((row) => row.bankTransactionId === HOTEL_TXN_ID);
     if (hold) {
-      await patch("AccountTransaction", hold.id, { memo: "deposit for the trip" });
-      await importAnswer({ removed: [{ transaction_id: `${TXN_PREFIX}hotel-1` }] }, "A second answer: the bank dropped the hotel hold:");
+      await patch("AccountTransaction", hold.id, { memo: HOTEL_MEMO });
+      await importAnswer({ removed: [{ transaction_id: HOTEL_TXN_ID }] }, "A second answer: the bank dropped the hotel hold:");
     }
   }
 

@@ -604,7 +604,7 @@ describe("the push project's key", () => {
     await h.phone(TABLET);
     h.push.gone.add(TABLET);
     expect((await h.app("push/test")).body).toEqual({ devices: 2, sent: 1, gone: 1, failed: null });
-    expect(h.push.sent).toEqual([{ address: PHONE, title: "Finances OS", body: "Test: your cloud job can reach this phone.", channel: PUSH_CHANNELS.alerts.id }]);
+    expect(h.push.sent).toEqual([{ address: PHONE, title: "Finances OS", body: "Test: your cloud job can reach this phone.", channel: PUSH_CHANNELS.alerts.id, data: null }]);
     // The address the service no longer knows is forgotten.
     expect(h.cloud.rows("PushDevice").map((row) => row.address)).toEqual([PHONE]);
   });
@@ -621,11 +621,12 @@ describe("telling the phone", () => {
   const bodies = (address = PHONE) => h.push.sent.filter((sent) => sent.address === address).map((sent) => sent.body);
 
   it("a purchase is announced once, when it is first seen — the same report twice says it once", async () => {
-    const { item, checking } = await listening();
+    const { item, checking, accountId } = await listening();
     const report = h.connector.feed(item.itemId, { added: [txn("m1", checking, 23.4, "2026-12-19", { pending: true })] });
     await h.report(report);
     await h.report(report);
-    expect(h.push.sent).toEqual([{ address: PHONE, title: "Finances OS", body: "Corner Market $23.40", channel: PUSH_CHANNELS.alerts.id }]);
+    // No rule knows the shop, so it waits in the inbox: the phone is asked to tap, and the tap lands on the account.
+    expect(h.push.sent).toEqual([{ address: PHONE, title: "Finances OS", body: "Corner Market $23.40\nTap to assign", channel: PUSH_CHANNELS.alerts.id, data: { open: "cash", account: accountId } }]);
     expect(h.kv.log().filter((entry) => entry.push)).toMatchObject([{ push: "sent 1" }]);
     expect(h.ledger()).toHaveLength(1);
   });
@@ -636,7 +637,38 @@ describe("telling the phone", () => {
     const report = { webhook_type: "TRANSACTIONS", webhook_code: "SYNC_UPDATES_AVAILABLE", item_id: item.itemId };
     await Promise.all([h.report(report), h.report(report)]);
     expect(h.ledger()).toHaveLength(1);
-    expect(bodies()).toEqual(["Corner Market $23.40"]);
+    expect(bodies()).toEqual(["Corner Market $23.40\nTap to assign"]);
+  });
+
+  it("says where a tap lands: the one account it is all about, else the Cash tab — an id and nothing more", async () => {
+    await h.setUp();
+    const item = await h.addBank();
+    const [checking, savings] = item.accounts.map((a) => a.id);
+    const everyday = await h.feeds(checking, "Checking");
+    const rainyDay = await h.feeds(savings, "Savings");
+    await h.pushKey();
+    await h.phone(PHONE);
+
+    // One account: its ledger (the inbox of that account is on top of it).
+    await h.report(h.connector.feed(item.itemId, { added: [txn("m1", checking, 23.4, "2026-12-19")] }));
+    expect(h.push.sent.at(-1)!.data).toEqual({ open: "cash", account: String(everyday.id) });
+    await h.report(h.connector.feed(item.itemId, { added: [txn("m2", savings, 5, "2026-12-19")] }));
+    expect(h.push.sent.at(-1)!.data).toEqual({ open: "cash", account: String(rainyDay.id) });
+
+    // Both accounts in one notification: the Cash tab, where every account's inbox is.
+    await h.report(h.connector.feed(item.itemId, { added: [txn("m3", checking, 1, "2026-12-19"), txn("m4", savings, 2, "2026-12-19")] }));
+    expect(h.push.sent.at(-1)!.data).toEqual({ open: "cash" });
+
+    // A balance alert is a line like any other: checking's alert with a checking purchase is still one account.
+    item.balances[checking] = 12;
+    await h.report(h.connector.feed(item.itemId, { added: [txn("m5", checking, 1, "2026-12-19")] }));
+    expect(h.push.sent.at(-1)).toMatchObject({ body: "Low balance: Checking $12.00\nCorner Market $1.00\nTap to assign", data: { open: "cash", account: String(everyday.id) } });
+
+    // What travels beside the text is where to open and nothing else: no name, no amount, no bank id.
+    for (const sent of h.push.sent) {
+      expect(Object.keys(sent.data ?? {}).every((key) => key === "open" || key === "account")).toBe(true);
+      expect(JSON.stringify(sent.data)).not.toMatch(/Corner|Checking|Savings|23\.4|bank/i);
+    }
   });
 
   it("says where a rule put it — and nothing of the kind while rules only suggest", async () => {
@@ -648,15 +680,16 @@ describe("telling the phone", () => {
 
     // Suggest-only (a fresh job): the rows wait in the inbox, so no envelope is named.
     await h.report(h.connector.feed(item.itemId, { added: [txn("m1", checking, 23.4, "2026-12-19"), paycheck("p1")] }));
-    expect(bodies().at(-1)).toBe("Deposit: Acme Payroll +$700.00\nCorner Market $23.40");
+    expect(bodies().at(-1)).toBe("Deposit: Acme Payroll +$700.00\nCorner Market $23.40\nTap to assign");
 
     await h.app("settings", { suggestOnly: false });
     await h.report(h.connector.feed(item.itemId, { added: [txn("m2", checking, 9.99, "2026-12-19"), paycheck("p2")] }));
+    // Rules assign: nothing waits, so nothing is asked.
     expect(bodies().at(-1)).toBe("Deposit: Acme Payroll +$700.00 → Income\nCorner Market $9.99 → Groceries");
   });
 
   it("a posting at the same amount is silent; at another amount it is said once more, quietly", async () => {
-    const { item, checking } = await listening();
+    const { item, checking, accountId } = await listening();
     await h.report(h.connector.feed(item.itemId, { added: [txn("a-pending", checking, 20, "2026-12-19", { pending: true, merchant_name: "Diner", original_description: "DINER" }), txn("b-pending", checking, 4.5, "2026-12-19", { pending: true })] }));
     expect(bodies()).toHaveLength(1);
 
@@ -665,7 +698,7 @@ describe("telling the phone", () => {
     expect(bodies()).toHaveLength(1);
 
     await h.report(h.connector.feed(item.itemId, { added: [txn("a-posted", checking, 24, "2026-12-21", { pending_transaction_id: "a-pending", merchant_name: "Diner", original_description: "DINER" })], removed: [{ transaction_id: "a-pending" }] }));
-    expect(h.push.sent.at(-1)).toEqual({ address: PHONE, title: "Finances OS", body: "Diner $24.00 (was $20.00)", channel: PUSH_CHANNELS.quiet.id });
+    expect(h.push.sent.at(-1)).toEqual({ address: PHONE, title: "Finances OS", body: "Diner $24.00 (was $20.00)", channel: PUSH_CHANNELS.quiet.id, data: { open: "cash", account: accountId } });
     expect(h.ledger()).toHaveLength(2);
   });
 
@@ -698,9 +731,10 @@ describe("telling the phone", () => {
     const shops = ["Corner Market", "Juice Bar", "Bright Pharmacy"].map((name, i) => txn(`s${i}`, checking, 5 + i, "2026-12-19", { merchant_name: name, original_description: name.toUpperCase() }));
     await h.report(h.connector.feed(item.itemId, { added: [...shops, fee] }));
     // The phone with purchases off hears only the fee.
-    expect(bodies(PHONE)).toEqual(["Bank fee: Monthly Service Fee $35.00"]);
+    // (No rule knows any of them, so each notification ends by asking for a tap.)
+    expect(bodies(PHONE)).toEqual(["Bank fee: Monthly Service Fee $35.00\nTap to assign"]);
     // The other one: the fee first, two purchases, and the rest counted.
-    expect(bodies(TABLET)).toEqual(["Bank fee: Monthly Service Fee $35.00\nCorner Market $5.00\nJuice Bar $6.00\nand 1 more"]);
+    expect(bodies(TABLET)).toEqual(["Bank fee: Monthly Service Fee $35.00\nCorner Market $5.00\nJuice Bar $6.00\nand 1 more\nTap to assign"]);
     expect(h.kv.log().at(-1).push).toBe("sent 2");
 
     // Everything off: nothing is sent to it at all.
@@ -770,7 +804,7 @@ describe("telling the phone", () => {
 
     h.push.failWith = null;
     await h.report(h.connector.feed(item.itemId, { added: [txn("m2", checking, 1, "2026-12-19")] }));
-    expect(bodies()).toEqual(["Low balance: Checking $10.00\nCorner Market $1.00"]);
+    expect(bodies()).toEqual(["Low balance: Checking $10.00\nCorner Market $1.00\nTap to assign"]);
   });
 
   it("a phone the push service no longer knows is forgotten; the others still hear", async () => {
@@ -815,7 +849,7 @@ describe("telling the phone", () => {
 
 describe("the log", () => {
   it("holds counts and codes — never a merchant, an amount, an account number or a key", async () => {
-    const { item, checking } = await h.connected();
+    const { item, checking, accountId } = await h.connected();
     await groceriesRule(h);
     // With a phone listening: the notification's words go to the push service and into no log line.
     await h.pushKey();
@@ -830,7 +864,8 @@ describe("the log", () => {
     expect(log.entries.length).toBeGreaterThanOrEqual(2);
     expect(log.entries.some((entry: any) => entry.push === "sent 1")).toBe(true);
     const text = JSON.stringify(log);
-    for (const secret of ["Corner", "CORNER", "Acme", "ACME", "23.4", "2340", "700", "4821", "7730", "12.34", "1234", "Checking", "Low balance", PHONE, h.key, h.connector.keys.secret, item.accessToken, "made-up-database-token"]) {
+    // (…nor where a tap lands: the app's account id travels with the notification, not into the log.)
+    for (const secret of ["Corner", "CORNER", "Acme", "ACME", "23.4", "2340", "700", "4821", "7730", "12.34", "1234", "Checking", "Low balance", "Tap to assign", accountId, PHONE, h.key, h.connector.keys.secret, item.accessToken, "made-up-database-token"]) {
       expect(text).not.toContain(secret);
     }
   });

@@ -27,10 +27,12 @@
 import type { ReactNode } from "react";
 import Fade from "@mui/material/Fade";
 import Typography from "@mui/material/Typography";
+import { WARNING_AMBER } from "./constants";
 
 /** Amber (matches the ⚠ WarningAmberIcon fill) — pass to
- *  `tooltipStyleProps` for warning-flavored tooltips. */
-export const TOOLTIP_AMBER = "#fbbf24";
+ *  `tooltipStyleProps` for warning-flavored tooltips. The value itself lives
+ *  in lib/constants.ts, where the phone reads it without loading this file. */
+export const TOOLTIP_AMBER = WARNING_AMBER;
 
 /** Converts a 6-char hex color (#RRGGBB) into `#RRGGBBAA` at the requested
  *  alpha. Used so callers can pass a solid section color and get a soft
