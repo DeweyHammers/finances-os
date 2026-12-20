@@ -96,7 +96,7 @@ async function harness() {
       expect((await h.report(report)).status).toBe(200);
       return item!;
     },
-    /** Settings → Bank, row 4: the push project's key file, handed to the job. */
+    /** Settings → Bank → Phone notifications: the push project's key file, handed to the job. */
     async pushKey() {
       expect((await h.app("push-key", await push.keyFile())).status).toBe(200);
     },
