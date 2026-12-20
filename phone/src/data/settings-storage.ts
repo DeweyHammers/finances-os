@@ -10,6 +10,7 @@
  * The token is never logged and never shown again after it was typed.
  */
 import { Preferences } from "@capacitor/preferences";
+import type { PushStorage } from "./bank-notifications";
 import type { SavedSettings, SettingsStorage } from "./connection";
 
 const URL_KEY = "database.url";
@@ -30,5 +31,26 @@ export const preferencesStorage: SettingsStorage = {
   async clear(): Promise<void> {
     await Preferences.remove({ key: URL_KEY });
     await Preferences.remove({ key: TOKEN_KEY });
+  },
+};
+
+// ── Notifications ───────────────────────────────────────────────────────────
+
+const PUSH_ADDRESS_KEY = "push.address";
+
+/**
+ * The push address this phone last handed to the database — which is also
+ * how it remembers that notifications are ON (bank-notifications.ts). Not a
+ * secret: it only says where the push service delivers for this install.
+ */
+export const pushStorage: PushStorage = {
+  async load(): Promise<string | null> {
+    return (await Preferences.get({ key: PUSH_ADDRESS_KEY })).value || null;
+  },
+  async save(address: string): Promise<void> {
+    await Preferences.set({ key: PUSH_ADDRESS_KEY, value: address });
+  },
+  async clear(): Promise<void> {
+    await Preferences.remove({ key: PUSH_ADDRESS_KEY });
   },
 };

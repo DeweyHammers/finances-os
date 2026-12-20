@@ -20,6 +20,9 @@
 //   GET /_test/buy       the "bank" shows a few new purchases (add ?n=2 for another set)
 //   GET /_test/post      the pending purchase of the first set posts
 //   GET /_test/relogin   the "bank" wants a new login
+//   GET /_test/pushkey   a made-up push project's key file (also written to the path given as ?file=)
+//   GET /_test/pushes    what the made-up push service was asked to deliver
+//   GET /_test/balance   the checking account's balance at the next read (?dollars=42.10)
 //   GET /_test/tick      the scheduled run, now
 //   GET /_test/log       the job's log
 //
@@ -29,19 +32,22 @@ import type { ConnectorTransaction } from "../../../renderer/lib/bank-matching";
 import { openTursoDatabase } from "../src/database";
 import { handleRequest, tick, type JobDeps } from "../src/job";
 import { serveJob } from "./serve";
-import { FakeConnector, MemoryKv } from "./stand-ins";
+import { FakeConnector, FakePush, MemoryKv, routedFetch } from "./stand-ins";
 
 const portArg = process.argv.indexOf("--port");
 const port = portArg > -1 ? Number(process.argv[portArg + 1]) : 18095;
 
 const kv = new MemoryKv();
 const connector = new FakeConnector();
+// The "push service": it keeps what it is asked to deliver instead of delivering it.
+const push = new FakePush();
 const deps: JobDeps = {
   kv,
   now: () => Date.now(),
   connectorUrl: connector.baseUrl,
-  // The job's own requests go to the stand-in connector; nothing else is reachable.
-  fetch: connector.fetch,
+  pushUrls: { token: push.tokenUrl, send: push.sendUrl },
+  // The job's own requests go to the stand-in connector and the stand-in push service; nothing else is reachable.
+  fetch: routedFetch(connector, push),
   openDatabase(url, token) {
     const host = new URL(url.replace(/^libsql:/i, "https:")).hostname;
     if (host !== "127.0.0.1" && host !== "localhost") throw new Error("serve-local only writes to a database on this machine");
@@ -123,6 +129,21 @@ async function report(origin: string, body: object): Promise<number> {
       bank.error = "ITEM_LOGIN_REQUIRED";
       return { status: await report(job.url, { webhook_type: "ITEM", webhook_code: "ERROR", item_id: bank.itemId, error: { error_code: "ITEM_LOGIN_REQUIRED" } }) };
     },
+    async pushkey(query) {
+      const file = await push.keyFile();
+      const target = query.get("file");
+      if (target) (await import("node:fs")).writeFileSync(target, JSON.stringify(file, null, 2));
+      return target ? { written: target } : file;
+    },
+    async pushes() {
+      return push.sent;
+    },
+    async balance(query) {
+      const bank = item();
+      if (!bank) return { error: "no bank is connected" };
+      bank.balances[bank.accounts[0].id] = Number(query.get("dollars") ?? 42.1);
+      return { checking: bank.balances[bank.accounts[0].id], note: "reported with the next purchase" };
+    },
     async tick() {
       await tick(deps);
       return { ok: true };
@@ -144,6 +165,6 @@ async function report(origin: string, body: object): Promise<number> {
     })
     .listen(port + 1, "127.0.0.1", () => {
       console.log(`The bank job (made-up connector) is at ${job.url}`);
-      console.log(`By hand: http://127.0.0.1:${port + 1}/_test/key  …/keys  …/login  …/buy  …/post  …/relogin  …/tick  …/log`);
+      console.log(`By hand: http://127.0.0.1:${port + 1}/_test/key  …/keys  …/login  …/buy  …/post  …/relogin  …/pushkey  …/pushes  …/balance  …/tick  …/log`);
     });
 })();

@@ -81,7 +81,7 @@ const TABS: { id: SettingsTab; label: string; blurb: string; icon: React.ReactNo
   { id: "budget", label: "Budget", blurb: "The numbers the plan is built around.", icon: <SavingsIcon /> },
   { id: "data", label: "Data", blurb: "Where your data lives, backups and the sandbox.", icon: <StorageIcon /> },
   { id: "sync", label: "Phone & sync", blurb: "Keep this PC and your other devices in step through a cloud database you own.", icon: <SyncIcon /> },
-  { id: "bank", label: "Bank", blurb: "The keys of the bank import: your cloud job and your bank connector. Typed once.", icon: <AssuredWorkloadIcon /> },
+  { id: "bank", label: "Bank", blurb: "The keys of the bank import: your cloud job, your bank connector and, for phone notifications, your push project. Entered once.", icon: <AssuredWorkloadIcon /> },
 ];
 
 // ── Layout helpers ──────────────────────────────────────────────────────────

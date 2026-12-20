@@ -102,7 +102,7 @@ beforeEach(async () => {
 describe("before set-up", () => {
   it("says nothing is set up, and carries no key", async () => {
     const res = await api().get("/api/bank").expect(200);
-    expect(res.body).toEqual({ configured: false, jobUrl: null, connectorKeysSavedAt: null, syncConfigured: false, databaseHandedOver: false, ready: false, standIn: true });
+    expect(res.body).toEqual({ configured: false, jobUrl: null, connectorKeysSavedAt: null, syncConfigured: false, databaseHandedOver: false, ready: false, pushKeySavedAt: null, standIn: true });
   });
 
   it("refuses everything that needs the job, and says where to go", async () => {
@@ -118,7 +118,7 @@ describe("Settings → Bank: the job's address and key", () => {
   it("saves them once the job answered as the job and accepted the key", async () => {
     const res = await api().post("/api/bank/setup").send({ url: `  ${JOB_URL}/some/path?x=1  `, key: ` ${JOB_KEY} ` }).expect(200);
     // The address is stored bare; the connector's keys are a second step.
-    expect(res.body).toEqual({ configured: true, jobUrl: JOB_URL, connectorKeysSavedAt: null, syncConfigured: false, databaseHandedOver: false, ready: false, standIn: true });
+    expect(res.body).toEqual({ configured: true, jobUrl: JOB_URL, connectorKeysSavedAt: null, syncConfigured: false, databaseHandedOver: false, ready: false, pushKeySavedAt: null, standIn: true });
     expect((await api().get("/api/bank").expect(200)).body).toEqual(res.body);
   });
 
@@ -370,6 +370,74 @@ describe("how the job imports (Settings → Bank)", () => {
     expect((await api().post("/api/bank/connections/check").send({}).expect(200)).body).toEqual({ open: 0 });
     await setUp();
     expect((await api().post("/api/bank/connections/check").send({}).expect(200)).body).toEqual({ open: 0 });
+  });
+});
+
+describe("phone notifications (Settings → Bank)", () => {
+  // What a push project's key file holds — every value made up. The key text
+  // is built from pieces: the repo's secret scan refuses a line that looks
+  // like a private key.
+  const MADE_UP_PEM = `-----BEGIN ${"PRIVATE"} KEY-----\nbWFkZS11cA==\n-----END ${"PRIVATE"} KEY-----\n`;
+  const keyFile = (over: Record<string, unknown> = {}) =>
+    JSON.stringify({ type: "service_account", project_id: "made-up-push-project", client_email: "push@made-up-push-project.example.com", private_key: MADE_UP_PEM, ...over });
+
+  it("the key file is handed to the job and kept nowhere on this PC", async () => {
+    await setUp();
+    expect((await api().get("/api/bank").expect(200)).body.pushKeySavedAt).toBeNull();
+    const sent: { door: BankJobDoor; body: Record<string, unknown> }[] = [];
+    bankJob.__setBankJobTransportForTests(() => async (door, body) => {
+      sent.push({ door, body });
+      return { ok: true };
+    });
+    const res = await api().post("/api/bank/push-key").send({ keyFile: keyFile() }).expect(200);
+    // Three values of the file go to the job, and nothing else of it.
+    expect(sent).toEqual([{ door: "push-key", body: { projectId: "made-up-push-project", clientEmail: "push@made-up-push-project.example.com", privateKey: MADE_UP_PEM.trim() } }]);
+    expect(res.body).toMatchObject({ ready: true, pushKeySavedAt: expect.any(String) });
+    // Only the date is remembered: not in the answer, not in the settings file.
+    const file = fs.readFileSync(settingsFile, "utf8");
+    for (const text of [JSON.stringify(res.body), file]) {
+      expect(text).not.toContain("bWFkZS11cA");
+      expect(text).not.toContain("made-up-push-project");
+    }
+  });
+
+  it("a file that is not a key file is said to be one — the phone app's config file by name", async () => {
+    await setUp();
+    expect((await api().post("/api/bank/push-key").send({ keyFile: "not json" }).expect(400)).body).toMatchObject({ code: "PUSH_KEY_INVALID" });
+    expect((await api().post("/api/bank/push-key").send({ keyFile: keyFile({ type: "authorized_user" }) }).expect(400)).body).toMatchObject({ code: "PUSH_KEY_INVALID" });
+    const wrongFile = await api().post("/api/bank/push-key").send({ keyFile: JSON.stringify({ project_info: { project_id: "x" }, client: [] }) }).expect(400);
+    expect(wrongFile.body.error).toContain("google-services.json");
+    expect((await api().get("/api/bank")).body.pushKeySavedAt).toBeNull();
+  });
+
+  it("a key the push service refuses is not marked as saved; its code is passed on", async () => {
+    await setUp();
+    const res = await api().post("/api/bank/push-key").send({ keyFile: keyFile({ project_id: "bad-project" }) }).expect(409);
+    expect(res.body).toMatchObject({ code: "PUSH_REFUSED", details: "INVALID_GRANT" });
+    expect((await api().get("/api/bank")).body.pushKeySavedAt).toBeNull();
+  });
+
+  it("a cloud job from before notifications says it has to be deployed again", async () => {
+    await setUp();
+    bankJob.__setBankJobTransportForTests(() => async () => {
+      throw new bankJob.BankJobError("FAILED", "No such door.");
+    });
+    const res = await api().post("/api/bank/push-key").send({ keyFile: keyFile() }).expect(409);
+    expect(res.body).toMatchObject({ code: "JOB_TOO_OLD" });
+    expect(res.body.error).toContain("bank-job:deploy");
+  });
+
+  it("'Send a test' needs the key and a phone that has notifications on", async () => {
+    await setUp();
+    expect((await api().post("/api/bank/push-test").send({}).expect(409)).body).toMatchObject({ code: "NO_PUSH_KEY" });
+    await api().post("/api/bank/push-key").send({ keyFile: keyFile() }).expect(200);
+    const none = await api().post("/api/bank/push-test").send({}).expect(409);
+    expect(none.body).toMatchObject({ code: "NO_PHONE" });
+    expect(none.body.error).toContain("phone app");
+    // The phone app's switch writes this row; the job reads where to send from it.
+    await api().post("/api/PushDevice").send({ address: "made-up-push-address-0001", platform: "android", name: "Made-up phone", settings: null }).expect(200);
+    expect((await api().post("/api/bank/push-test").send({}).expect(200)).body).toEqual({ devices: 1, sent: 1, gone: 0, failed: null });
+    expect((await api().get("/api/bank/job").expect(200)).body.pushKey).toBe(true);
   });
 });
 

@@ -18,10 +18,11 @@
  * the row appears after `STANDIN_LOGIN_DELAY_MS`, which lets the page's
  * "Waiting for your bank…" state be seen.
  *
- * Its three ways to say no, so the error paths can be tried by hand too:
+ * Its four ways to say no, so the error paths can be tried by hand too:
  *   an address containing "not-a-job" → NOT_THE_JOB
  *   the key "wrong-key"               → WRONG_KEY
  *   a connector client id "bad-…"     → CONNECTOR_REFUSED
+ *   a push project id "bad-…"         → PUSH_REFUSED
  *
  * EVERYTHING HERE IS INVENTED: the banks, the account names, the digits.
  */
@@ -59,6 +60,8 @@ const STANDIN_BANKS = [
 
 /** Whether the stand-in was handed connector keys in this run (it has no storage of its own). */
 let hasConnectorKeys = false;
+/** Whether it was handed a push key in this run. */
+let hasPushKey = false;
 /** Its settings, for the same run. It starts as a fresh job does: careful. */
 let settings = { askMinutes: 30, suggestOnly: true };
 
@@ -131,7 +134,7 @@ export function standInTransport(address: string, key: string): BankJobTransport
     switch (door) {
       case "verify":
         // It writes into this PC's own database, so it never needs one handed over.
-        return { jobVersion: "stand-in", connectorKeys: hasConnectorKeys, database: true, schemaVersion: null, settings };
+        return { jobVersion: "stand-in", connectorKeys: hasConnectorKeys, database: true, schemaVersion: null, pushKey: hasPushKey, settings };
 
       case "connector-keys": {
         const clientId = String(body.clientId ?? "");
@@ -150,6 +153,23 @@ export function standInTransport(address: string, key: string): BankJobTransport
           suggestOnly: typeof body.suggestOnly === "boolean" ? body.suggestOnly : settings.suggestOnly,
         };
         return { settings };
+
+      case "push-key": {
+        // A made-up push service: any key file is accepted, except a project called "bad-…".
+        if (!String(body.projectId ?? "") || !String(body.clientEmail ?? "") || !String(body.privateKey ?? "")) throw new BankJobError("FAILED", "That is not a push project's key.");
+        if (String(body.projectId).startsWith("bad-")) throw new BankJobError("PUSH_REFUSED", "The push service did not accept that key.", "INVALID_GRANT");
+        hasPushKey = true;
+        return { ok: true };
+      }
+
+      case "push/test": {
+        if (!hasPushKey) throw new BankJobError("NO_PUSH_KEY", "The job has no push key yet.");
+        // Nothing is sent anywhere: it counts the phones a real job would have reached.
+        const model = getStore().resolveResource("PushDevice");
+        const devices = model ? await getStore().count(model) : 0;
+        if (devices === 0) throw new BankJobError("NO_PHONE", "No phone has notifications switched on.");
+        return { devices, sent: devices, gone: 0, failed: null };
+      }
 
       case "connections/check":
         // Its made-up logins finish by themselves.
@@ -180,6 +200,7 @@ export function standInTransport(address: string, key: string): BankJobTransport
 /** Tests: forget what the stand-in was told in this run. */
 export function __resetStandInForTests(): void {
   hasConnectorKeys = false;
+  hasPushKey = false;
   settings = { askMinutes: 30, suggestOnly: true };
   loginDelayMs = STANDIN_LOGIN_DELAY_MS;
 }

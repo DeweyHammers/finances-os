@@ -232,9 +232,12 @@ background, and swiped away. From then on every run that finds something new
 at the bank sends the counts line, and `worker-report` shows how many
 notifications were sent.
 
-The "Bank notifications" section exists only in an APK built on a PC that
-has `cloud/spike/.secrets/worker.json` (the job's address is built in from
-there); the browser check shows it switched off.
+The "Bank notifications" section existed only in an APK built on a PC that
+had `cloud/spike/.secrets/worker.json` (the job's address was built in from
+there). **It is gone since phone app 0.23.0**, which has the real
+Notifications part instead (the real job in `cloud/job` sends them, and the
+phone tells it where through the database — no code to type). The pairing
+steps above only work with a phone build up to 0.22.x.
 
 To take the job down again:
 

@@ -74,7 +74,7 @@ import { __resetBankStatusForTests } from "../../lib/use-bank-status";
 
 // ── Made-up rows ────────────────────────────────────────────────────────────
 
-const NOT_SET_UP = { configured: false, jobUrl: null, connectorKeysSavedAt: null, ready: false, standIn: false };
+const NOT_SET_UP = { configured: false, jobUrl: null, connectorKeysSavedAt: null, ready: false, pushKeySavedAt: null, standIn: false };
 const HALF_WAY = { configured: true, jobUrl: "https://bank-job.example.com", connectorKeysSavedAt: null, ready: false, standIn: false };
 const READY = { ...HALF_WAY, connectorKeysSavedAt: "2026-12-16T18:00:00.000Z", ready: true };
 

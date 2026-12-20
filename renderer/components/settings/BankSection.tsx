@@ -22,6 +22,14 @@
  *                          only suggests (a fresh job only suggests), and how
  *                          often the job asks for the bank to be read. Kept
  *                          BY the job; read from it when this tab is open.
+ *   4. PHONE NOTIFICATIONS the key file of the user's own push project (a
+ *                          Firebase "service account" file). It is PICKED,
+ *                          not typed — it is a file of a few thousand
+ *                          characters — handed to the job, which keeps it,
+ *                          and NOT kept on this PC. With it the job can tell
+ *                          the phone about a new transaction; the phone
+ *                          itself is switched on in the phone app. "Send a
+ *                          test" proves the whole path.
  *
  * THE CLOUD DATABASE is not typed here: the job writes what it imports into
  * the database this PC already syncs with, and the app hands that database's
@@ -35,7 +43,7 @@
  * The state is shared with the Bank page (lib/use-bank-status.ts), which is
  * usually open right behind this popup: saving here changes it at once.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, IconButton, InputAdornment, Switch, TextField, ToggleButton, ToggleButtonGroup } from "@mui/material";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
@@ -43,7 +51,9 @@ import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import LinkIcon from "@mui/icons-material/Link";
 import LinkOffIcon from "@mui/icons-material/LinkOff";
 import VpnKeyIcon from "@mui/icons-material/VpnKey";
-import { BANK_ASK_CHOICES, fetchBankJobFacts, forgetBankJob, handDatabaseToJob, saveBankJobSettings, saveConnectorKeys, setUpBankJob, type BankJobFacts, type BankJobSettings } from "../../lib/bank-api";
+import NotificationsActiveIcon from "@mui/icons-material/NotificationsActive";
+import UploadFileIcon from "@mui/icons-material/UploadFile";
+import { BANK_ASK_CHOICES, describePushTest, fetchBankJobFacts, forgetBankJob, handDatabaseToJob, saveBankJobSettings, saveConnectorKeys, savePushKey, sendTestPush, setUpBankJob, type BankJobFacts, type BankJobSettings } from "../../lib/bank-api";
 import { useBankStatus } from "../../lib/use-bank-status";
 import { CancelButton } from "../shared/CancelButton";
 import { Row } from "./SettingsRows";
@@ -113,7 +123,7 @@ export const BankSection = ({ docsUrl, toast, onOpenBankPage }: BankSectionProps
   const configured = !!status?.configured;
   const ready = !!status?.ready;
 
-  const [busy, setBusy] = useState<null | "job" | "keys" | "forget" | "database" | "settings">(null);
+  const [busy, setBusy] = useState<null | "job" | "keys" | "forget" | "database" | "settings" | "push" | "pushTest">(null);
 
   // ── 1. The cloud job ──
   const [url, setUrl] = useState("");
@@ -207,6 +217,40 @@ export const BankSection = ({ docsUrl, toast, onOpenBankPage }: BankSectionProps
     }
   };
 
+  // ── 4. Phone notifications (the push project's key file) ──
+  const pushFileInput = useRef<HTMLInputElement | null>(null);
+  const [pushError, setPushError] = useState<string | null>(null);
+  const pickPushKey = async (file: File | undefined) => {
+    if (!file || busy) return;
+    setBusy("push");
+    setPushError(null);
+    try {
+      // A key file is a few thousand characters; anything much larger is some other file.
+      if (file.size > 50_000) throw new Error("That file is too large to be a push project's key file.");
+      apply(await savePushKey(await file.text()));
+      setFacts((current) => (current ? { ...current, pushKey: true } : current));
+      toast("Your cloud job can send notifications now. Switch them on in the phone app: Settings → Notifications.");
+    } catch (e: any) {
+      setPushError(e?.message || String(e));
+    } finally {
+      setBusy(null);
+      // The same file can be picked again after an error.
+      if (pushFileInput.current) pushFileInput.current.value = "";
+    }
+  };
+  const testPush = async () => {
+    if (busy) return;
+    setBusy("pushTest");
+    setPushError(null);
+    try {
+      toast(describePushTest(await sendTestPush()));
+    } catch (e: any) {
+      setPushError(e?.message || String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   // ── Forget ──
   const [confirmForget, setConfirmForget] = useState(false);
   const forget = async () => {
@@ -233,9 +277,11 @@ export const BankSection = ({ docsUrl, toast, onOpenBankPage }: BankSectionProps
       </a>
     </>
   );
-  const keysSavedOn = status?.connectorKeysSavedAt
-    ? new Date(status.connectorKeysSavedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
-    : null;
+  const dateWords = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : null);
+  const keysSavedOn = dateWords(status?.connectorKeysSavedAt);
+  const pushSavedOn = dateWords(status?.pushKeySavedAt);
+  /** The job answered, and it is one from before it could send notifications. */
+  const jobTooOld = !!facts && facts.pushKey === null;
 
   return (
     <>
@@ -462,6 +508,64 @@ export const BankSection = ({ docsUrl, toast, onOpenBankPage }: BankSectionProps
           {facts && facts.schemaVersion !== null && !facts.database && (
             <Alert severity="warning" sx={{ my: 1.5, borderRadius: 2 }}>
               Your cloud job says it has no cloud database. Use "Hand it over" above, or set the job up again.
+            </Alert>
+          )}
+
+          {/* ── 4. Phone notifications ── */}
+          <Row
+            label="4 · Phone notifications"
+            description={
+              pushSavedOn ? (
+                <>
+                  Your push project's key was handed to your cloud job on {pushSavedOn}. It is kept by the job, not on this
+                  PC. Each phone is switched on in the phone app (Settings → Notifications), where you also choose what it
+                  tells you.
+                </>
+              ) : (
+                <>
+                  Optional. Your cloud job can tell your phone the moment your bank shows a new transaction. It sends
+                  through a push project that belongs to you (Firebase, free): in it, open Project settings → Service
+                  accounts → Generate new private key, then pick the file it downloads. The file is handed to your cloud
+                  job, which keeps it; this PC does not store it.
+                  {guide}
+                </>
+              )
+            }
+          >
+            {/* Picked, not typed: the key is a file. Hidden, and opened by the button beside it. */}
+            <input
+              ref={pushFileInput}
+              type="file"
+              accept=".json,application/json"
+              hidden
+              data-testid="bank-push-key-file"
+              onChange={(e) => void pickPushKey(e.target.files?.[0])}
+            />
+            {pushSavedOn && (
+              <Button {...button} variant="contained" disableElevation startIcon={<NotificationsActiveIcon />} onClick={testPush} disabled={busy !== null || jobTooOld}>
+                {busy === "pushTest" ? "Sending…" : "Send a test"}
+              </Button>
+            )}
+            <Button
+              {...button}
+              variant={pushSavedOn ? "outlined" : "contained"}
+              disableElevation
+              startIcon={<UploadFileIcon />}
+              onClick={() => pushFileInput.current?.click()}
+              disabled={busy !== null || jobTooOld}
+            >
+              {busy === "push" ? "Checking…" : pushSavedOn ? "Replace the key file" : "Choose the key file"}
+            </Button>
+          </Row>
+          {jobTooOld && (
+            <Alert severity="warning" sx={{ my: 1.5, borderRadius: 2 }} data-testid="bank-job-too-old">
+              Your cloud job is from before it could send notifications. Deploy it again (npm run bank-job:deploy); it
+              keeps its key, its settings and your banks.
+            </Alert>
+          )}
+          {pushError && (
+            <Alert severity="error" sx={{ my: 1.5, borderRadius: 2 }} onClose={() => setPushError(null)}>
+              {pushError}
             </Alert>
           )}
         </>

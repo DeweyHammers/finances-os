@@ -13,6 +13,10 @@
  *     it, so the keyboard leaves room for the fields and its Save bar;
  *   - Android's back button: see use-android-back.ts.
  *
+ * One thing happens here that no screen shows: while notifications are on,
+ * the app hands its push address to the database again at every start
+ * (data/use-push-device.ts) — the push service may change it at any time.
+ *
  * Routes use the hash (`#/cash`): inside the APK the page is a local file, and
  * there is no server to answer a real path.
  */
@@ -25,6 +29,7 @@ import { StatusLine } from "./components/StatusLine";
 import { TopBar } from "./components/TopBar";
 import { useConnectionStatus } from "./data/ConnectionProvider";
 import { useAccounts } from "./data/cash";
+import { useKeepPushAddress } from "./data/use-push-device";
 import { SettingsScreen } from "./screens/SettingsScreen";
 import { AccountsScreen } from "./screens/cash/AccountsScreen";
 import { LedgerScreen } from "./screens/cash/LedgerScreen";
@@ -45,6 +50,8 @@ export function App() {
   const { state } = useConnectionStatus();
   const accounts = useAccounts();
   useAndroidBack();
+  // Notifications: at every start, make sure the database still holds this install's push address.
+  useKeepPushAddress();
 
   // ── Where are we? ─────────────────────────────────────────────────────────
   const tab = TABS.find((t) => t.path === location.pathname) ?? null;

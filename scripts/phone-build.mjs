@@ -313,22 +313,21 @@ if (fs.existsSync(APK_PATH)) {
   );
 }
 
-// Bank notifications (the spike's check 3, plans/bank-import.md). The
-// "Bank notifications" section is built into the app exactly when the cloud
-// job's address is known (phone/vite.config.ts reads the same file). Its
-// button asks Firebase for this phone's push address, and without the Firebase
-// config in the Android project that call takes the whole app down. So such a
-// build needs the file, and the file has to be for THIS app.
-const BANK_SPIKE_WORKER = path.join(ROOT, "cloud", "spike", ".secrets", "worker.json");
+// Notifications (plans/bank-import.md, point 16). The app can receive them
+// only when it is built with a push project's config file — the user's own,
+// gitignored. With the file the Notifications switch in Settings works;
+// without it the build still succeeds and the switch says "this build has no
+// push project" (phone/vite.config.ts tells the page; asking the push service
+// without the file would take the whole app down). A file that IS there has
+// to be for THIS app, or the build would only look as if it could notify.
 const GOOGLE_SERVICES = path.join(ANDROID_DIR, "app", "google-services.json");
-if (fs.existsSync(BANK_SPIKE_WORKER)) {
-  if (!fs.existsSync(GOOGLE_SERVICES)) {
-    fail(
-      "phone/android/app/google-services.json is missing. This build includes the bank-notification test,\n" +
-        "  which needs it: download it from your Firebase project (Project settings → Your apps → the Android app)\n" +
-        "  and save it there. It is gitignored. Steps: cloud/spike/README.md → Check 3.",
-    );
-  }
+if (!fs.existsSync(GOOGLE_SERVICES)) {
+  log(
+    "\nNote: phone/android/app/google-services.json is not there, so this build cannot receive notifications.\n" +
+      "  For notifications, download it from your push project (Firebase: Project settings → Your apps → the Android app),\n" +
+      "  save it there (it is gitignored) and build again.",
+  );
+} else {
   let packages = [];
   try {
     const services = JSON.parse(fs.readFileSync(GOOGLE_SERVICES, "utf8"));

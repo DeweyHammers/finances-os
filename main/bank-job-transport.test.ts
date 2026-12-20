@@ -34,7 +34,7 @@ import type { Server } from "http";
 import type { AddressInfo } from "net";
 import type { JobDeps } from "../cloud/job/src/job";
 import { serveJob, type ServedJob } from "../cloud/job/test/serve";
-import { FakeConnector, MemoryKv, SqliteCloud } from "../cloud/job/test/stand-ins";
+import { FakeConnector, FakePush, MemoryKv, SqliteCloud, routedFetch } from "../cloud/job/test/stand-ins";
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "finances-os-bank-transport-"));
 const tmpDb = path.join(tmpDir, "test.db");
@@ -75,6 +75,7 @@ afterAll(async () => {
 let kv: MemoryKv;
 let cloud: SqliteCloud;
 let connector: FakeConnector;
+let push: FakePush;
 let job: ServedJob;
 let key: string;
 /** What the job was asked to open, in order: the address and token it was handed. */
@@ -84,10 +85,12 @@ beforeEach(async () => {
   kv = new MemoryKv();
   cloud = await SqliteCloud.withSchema();
   connector = new FakeConnector();
+  push = new FakePush();
   opened = [];
   const deps: JobDeps = {
     kv,
-    fetch: connector.fetch,
+    fetch: routedFetch(connector, push),
+    pushUrls: { token: push.tokenUrl, send: push.sendUrl },
     now: () => Date.now(),
     openDatabase: (url, token) => {
       opened.push({ url, token });
@@ -112,7 +115,7 @@ const everythingSent = () => JSON.stringify(job.seen);
 describe("the transport, straight to the job", () => {
   it("proves the address is the job, then asks — and the key itself is never sent", async () => {
     const facts = await createBankJob(httpsTransport(job.url, key)).verify();
-    expect(facts).toEqual({ jobVersion: "1", connectorKeys: false, database: false, schemaVersion: expect.any(Number), settings: { askMinutes: 30, suggestOnly: true } });
+    expect(facts).toEqual({ jobVersion: "2", connectorKeys: false, database: false, schemaVersion: expect.any(Number), pushKey: false, settings: { askMinutes: 30, suggestOnly: true } });
     expect(job.seen.map((r) => `${r.method} ${r.path.split("?")[0]}`)).toEqual(["GET /whoami", "POST /app/verify"]);
     expect(everythingSent()).not.toContain(key);
   });
@@ -256,6 +259,33 @@ describe("the app's routes against the real job", () => {
     expect(item!.removed).toBe(true);
     expect(cloud.rows("BankSync")[0].removedAt).not.toBeNull();
     expect((await api().post("/api/bank/connections/remove").send({ connectionId: item!.itemId }).expect(404)).body.code).toBe("UNKNOWN_CONNECTION");
+    expect(everythingSent()).not.toContain(key);
+  });
+
+  it("phone notifications: the key file goes to the job, and 'Send a test' reaches the phone the database names", async () => {
+    syncOn();
+    await api().post("/api/bank/setup").send({ url: job.url, key }).expect(200);
+    await api().post("/api/bank/connector-keys").send(connector.keys).expect(200);
+    expect((await api().get("/api/bank/job").expect(200)).body.pushKey).toBe(false);
+
+    // The file the user picks: a (made-up) push project's key file, as text.
+    const file = await push.keyFile();
+    const saved = await api().post("/api/bank/push-key").send({ keyFile: JSON.stringify(file) }).expect(200);
+    expect(saved.body.pushKeySavedAt).toEqual(expect.any(String));
+    // The job signed in to the push service with it before keeping it.
+    expect(push.tokens).toBe(1);
+    expect(kv.json("push")).toMatchObject({ projectId: file.project_id, clientEmail: file.client_email });
+    expect((await api().get("/api/bank/job").expect(200)).body.pushKey).toBe(true);
+    // On this PC: the date, and nothing of the key — not in an answer, not in the settings file.
+    const secret = file.private_key.split("\n")[1];
+    for (const text of [JSON.stringify(saved.body), fs.readFileSync(settingsFile, "utf8")]) expect(text).not.toContain(secret);
+
+    // No phone has notifications on yet.
+    expect((await api().post("/api/bank/push-test").send({}).expect(409)).body.code).toBe("NO_PHONE");
+    // The phone app's switch writes its address into the cloud database; the job reads it there.
+    cloud.run('INSERT INTO "PushDevice" ("id", "address", "platform", "name", "settings", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)', ["dev-1", "made-up-push-address-0001", "android", "Made-up phone", null, Date.now()]);
+    expect((await api().post("/api/bank/push-test").send({}).expect(200)).body).toEqual({ devices: 1, sent: 1, gone: 0, failed: null });
+    expect(push.sent).toMatchObject([{ address: "made-up-push-address-0001", title: "Finances OS" }]);
     expect(everythingSent()).not.toContain(key);
   });
 });

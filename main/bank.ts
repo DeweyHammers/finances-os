@@ -12,16 +12,19 @@
  *   checkBankConnections() Bank page, while it waits: "job, look now"
  *   getBankJobFacts() / saveBankJobSettings()   Settings → Bank: how the job imports
  *   handDatabaseToJob()    give the job the cloud database it writes to
+ *   savePushKey()          Settings → Bank: hand the push project's key to the job
+ *   sendTestPush()         Settings → Bank: one test notification to the phone
  *
  * It ties two things together and holds no logic of its own beyond that:
  * the saved set-up (main/bank-settings.ts — the job's address, its key
  * encrypted, when the connector's keys were handed over) and the job itself
  * (main/bank-job.ts — the one module that knows how the job is reached).
  *
- * WHAT NEVER LEAVES THIS FILE: the job's key and the connector's keys. The
- * status carries the address and a few yes / no facts; the key is read from
- * the settings file only to make a call, and the connector's keys pass
- * through once, on their way to the job, and are kept nowhere on this PC.
+ * WHAT NEVER LEAVES THIS FILE: the job's key, the connector's keys and the
+ * push project's key. The status carries the address and a few yes / no
+ * facts; the job's key is read from the settings file only to make a call,
+ * and the other two pass through once, on their way to the job, and are kept
+ * nowhere on this PC.
  *
  * THE CLOUD DATABASE. The job writes what it imports into the user's cloud
  * database, so it needs that database's address and token — which this PC
@@ -39,7 +42,7 @@
  * sync-settings): runs in the app, the demo server and the tests alike.
  */
 import { createHash } from "crypto";
-import { BankJobError, bankJobAt, isBankStandInEnabled, type BankJob, type BankJobSettings } from "./bank-job";
+import { BankJobError, bankJobAt, isBankStandInEnabled, type BankJob, type BankJobFacts, type BankJobSettings, type BankPushTest } from "./bank-job";
 import { clearBankSettings, loadBankSettings, saveBankSettings, type BankSettings } from "./bank-settings";
 import { isSandboxActive } from "./sandbox";
 import { loadSyncSettings, type SyncSettings } from "./sync-settings";
@@ -72,6 +75,8 @@ export interface BankStatus {
   databaseHandedOver: boolean;
   /** Everything is in place: "Add a bank" may be offered. */
   ready: boolean;
+  /** When the push project's key was handed to the job (ISO), or null: the job cannot notify a phone yet. */
+  pushKeySavedAt: string | null;
   /** The made-up stand-in answers instead of a real job (demo server, tests). */
   standIn: boolean;
 }
@@ -101,6 +106,7 @@ export function getBankStatus(): BankStatus {
     databaseHandedOver,
     // The stand-in writes into this PC's own database: it needs none handed over.
     ready: !!settings?.connectorKeysSavedAt && (standIn || databaseHandedOver),
+    pushKeySavedAt: settings?.pushKeySavedAt ?? null,
     standIn,
   };
 }
@@ -137,6 +143,17 @@ function wordJobError(error: unknown): BankError {
         );
       case "UNKNOWN_CONNECTION":
         return new BankError("The cloud job no longer knows that bank connection.", 404, error.code);
+      case "PUSH_REFUSED":
+        return new BankError(
+          `The push service did not accept that key file${error.detail ? ` (${error.detail})` : ""}. Download a new key from your push project and pick that one.`,
+          409,
+          error.code,
+          error.detail,
+        );
+      case "NO_PUSH_KEY":
+        return new BankError("The cloud job has no push key yet. Pick your push project's key file first.", 409, error.code);
+      case "NO_PHONE":
+        return new BankError("No phone has notifications switched on yet. Turn them on in the phone app: Settings → Notifications.", 409, error.code);
       case "NOT_AVAILABLE":
         return new BankError(error.message, 501, error.code);
       default:
@@ -201,6 +218,8 @@ export async function setUpBankJob(input: { url?: unknown; key?: unknown }): Pro
       // reinstall of this one) does not need them typed again.
       connectorKeysSavedAt: facts.connectorKeys ? new Date().toISOString() : null,
       databaseFingerprint: null,
+      // Likewise a job that can already notify.
+      pushKeySavedAt: facts.pushKey ? new Date().toISOString() : null,
     });
   } catch (error) {
     throw wordJobError(error);
@@ -250,7 +269,7 @@ export async function refreshBankJobDatabase(): Promise<void> {
 }
 
 /** Settings → Bank: what the job says about itself, asked now. */
-export async function getBankJobFacts(): Promise<{ jobVersion: string; schemaVersion: number | null; connectorKeys: boolean; database: boolean; settings: BankJobSettings }> {
+export async function getBankJobFacts(): Promise<BankJobFacts> {
   const settings = requireSettings();
   try {
     return await (await jobOf(settings)).verify();
@@ -291,6 +310,59 @@ export async function saveConnectorKeys(input: { clientId?: unknown; secret?: un
   }
   saveBankSettings({ ...settings, connectorKeysSavedAt: new Date().toISOString() });
   return getBankStatus();
+}
+
+// ── Phone notifications ─────────────────────────────────────────────────────
+
+const PUSH_KEY_HELP = "In your push project: Project settings → Service accounts → Generate new private key. Pick the file it downloads.";
+
+/**
+ * Hand the push project's key to the job, so it can notify the phone. What
+ * arrives is the CONTENT of the key file the user picked (a Firebase service
+ * account, JSON): three of its values go to the job, which keeps them only
+ * once the push service accepted them. Nothing of it is kept on this PC.
+ */
+export async function savePushKey(input: { keyFile?: unknown }): Promise<BankStatus> {
+  const settings = requireSettings();
+  let file: Record<string, unknown> | null = null;
+  try {
+    const parsed = typeof input.keyFile === "string" ? JSON.parse(input.keyFile) : input.keyFile;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) file = parsed as Record<string, unknown>;
+  } catch {
+    // not JSON: said below
+  }
+  if (!file) throw new BankError(`That file is not a push project's key file. ${PUSH_KEY_HELP}`, 400, "PUSH_KEY_INVALID");
+  // The file a phone build needs has a similar name and is the more likely one to be picked by mistake.
+  if (file.project_info || file.client) {
+    throw new BankError(`That is the phone app's config file (google-services.json), not the key file. ${PUSH_KEY_HELP}`, 400, "PUSH_KEY_INVALID");
+  }
+  const projectId = typeof file.project_id === "string" ? file.project_id.trim() : "";
+  const clientEmail = typeof file.client_email === "string" ? file.client_email.trim() : "";
+  const privateKey = typeof file.private_key === "string" ? file.private_key.trim() : "";
+  if (file.type !== "service_account" || !projectId || !clientEmail || !privateKey.startsWith("-----BEGIN")) {
+    throw new BankError(`That file is not a push project's key file. ${PUSH_KEY_HELP}`, 400, "PUSH_KEY_INVALID");
+  }
+  try {
+    await (await jobOf(settings)).setPushKey({ projectId, clientEmail, privateKey });
+  } catch (error) {
+    // A job from before notifications has no such door.
+    if (error instanceof BankJobError && error.code === "FAILED" && /no such door/i.test(error.message)) {
+      throw new BankError("Your cloud job is from before it could send notifications. Deploy it again (npm run bank-job:deploy), then pick the file again.", 409, "JOB_TOO_OLD");
+    }
+    throw wordJobError(error);
+  }
+  saveBankSettings({ ...settings, pushKeySavedAt: new Date().toISOString() });
+  return getBankStatus();
+}
+
+/** One test notification to every phone that has notifications switched on. */
+export async function sendTestPush(): Promise<BankPushTest> {
+  const settings = requireSettings();
+  try {
+    return await (await jobOf(settings)).sendTestPush();
+  } catch (error) {
+    throw wordJobError(error);
+  }
 }
 
 /**

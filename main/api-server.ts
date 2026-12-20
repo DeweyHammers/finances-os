@@ -40,6 +40,8 @@ import {
   removeBank,
   saveBankJobSettings,
   saveConnectorKeys,
+  savePushKey,
+  sendTestPush,
   setUpBankJob,
   startBankConnection,
 } from "./bank";
@@ -415,6 +417,24 @@ app.post("/api/bank/job/settings", async (req: Request, res: Response) => {
 app.post("/api/bank/database", async (req: Request, res: Response) => {
   try {
     res.json(await handDatabaseToJob());
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+// Settings → Bank: phone notifications. The key file's content travels in the
+// body, is handed to the job and kept nowhere on this PC.
+app.post("/api/bank/push-key", async (req: Request, res: Response) => {
+  try {
+    res.json(await savePushKey({ keyFile: req.body?.keyFile }));
+  } catch (error: any) {
+    bankFailed(req, res, error);
+  }
+});
+
+app.post("/api/bank/push-test", async (req: Request, res: Response) => {
+  try {
+    res.json(await sendTestPush());
   } catch (error: any) {
     bankFailed(req, res, error);
   }
