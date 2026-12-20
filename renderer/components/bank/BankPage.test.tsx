@@ -120,6 +120,12 @@ const RULES = [
   { id: "r4", merchantKey: "megamart", direction: "OUT", kind: "ASK", merchantName: "Megamart", categoryItemId: null },
 ];
 
+/** The page with a status, for a test that renders it more than once. */
+const BankPageWith = ({ status }: { status: object }) => {
+  fetchBankStatusMock.mockResolvedValue(status);
+  return <BankPage />;
+};
+
 /** Render the page and wait for the status to arrive. */
 async function show(status: object) {
   fetchBankStatusMock.mockResolvedValue(status);
@@ -205,6 +211,46 @@ describe("once the connection is set up", () => {
     expect(within(union).getByText("LOG IN AGAIN")).toBeTruthy();
     expect(within(union).getByText("Not imported")).toBeTruthy();
     expect(within(union).getByRole("button", { name: "Log in again" })).toBeTruthy();
+  });
+
+  it("a bank where nothing was checked for a day says so on its card — worked out from the row's time, no job needed", async () => {
+    const twoDaysAgo = new Date(Date.now() - 48 * 3_600_000).toISOString();
+    rows.BankSync = [{ ...EXAMPLE_BANK, lastCheckedAt: twoDaysAgo }];
+    await show(READY);
+    const card = screen.getByTestId("bank-card");
+    expect(within(card).getByText("NOT CHECKED")).toBeTruthy();
+    expect(within(card).getByText(/Nothing has been checked for over a day\..*Settings → Bank/)).toBeTruthy();
+    // It is not a login problem: no button for one.
+    expect(within(card).queryByRole("button", { name: "Log in again" })).toBeNull();
+    expect(within(card).queryByText("WORKING")).toBeNull();
+  });
+
+  it("the balance check on a tile: in step with the bank, or by how much the two differ", async () => {
+    // The import noted the bank's balance on the checking account: $835.80 posted, $812.40 available.
+    const noted = JSON.stringify([
+      { id: "ba-check", name: "Everyday Checking", mask: "4821", subtype: "checking", skip: false, currentCents: 83580, availableCents: 81240, balanceAt: new Date().toISOString() },
+      { id: "ba-save", name: "Rainy Day Savings", mask: "7730", subtype: "savings", skip: false },
+    ]);
+    rows.BankSync = [{ ...EXAMPLE_BANK, accounts: noted }];
+    // "Everyday" holds the same: $1,000.00 in, $164.20 posted, $23.40 pending. Another account's rows do not count.
+    rows.AccountTransaction = [
+      { id: "t1", accountId: "a-every", inflowCents: 100000, outflowCents: 0, cleared: true },
+      { id: "t2", accountId: "a-every", inflowCents: 0, outflowCents: 16420, cleared: true },
+      { id: "t3", accountId: "a-every", inflowCents: 0, outflowCents: 2340, cleared: false },
+      { id: "w1", accountId: "a-wallet", inflowCents: 5000, outflowCents: 0, cleared: true },
+    ];
+    const first = render(<BankPageWith status={READY} />);
+    await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull());
+    expect(screen.getAllByTestId("tile-balance").map((el) => el.textContent)).toEqual(["✓ Balance matches your bank"]);
+    first.unmount();
+
+    // A purchase of $12.50 that the bank has and this ledger lost.
+    rows.BankSync = [{ ...EXAMPLE_BANK, accounts: noted.replace("83580", "82330").replace("81240", "79990") }];
+    __resetBankStatusForTests();
+    await show(READY);
+    expect(screen.getByTestId("tile-balance").textContent).toBe("⚠ $12.50 more here than at your bank");
+    // A tile that feeds nothing (the savings account, undecided) says nothing about a balance.
+    expect(screen.getAllByTestId("tile-balance")).toHaveLength(1);
   });
 
   it("the rules: merchant, which way the money goes, and what happens", async () => {

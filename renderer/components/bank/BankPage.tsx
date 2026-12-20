@@ -115,6 +115,9 @@ export const BankPage = () => {
   const { query: banksQuery } = useList({ resource: "BankSync", ...quietList });
   const { query: accountsQuery } = useList({ resource: "Account", sorters: [{ field: "sortOrder", order: "asc" }], ...quietList });
   const { query: rulesQuery } = useList({ resource: "BankRule", ...quietList });
+  // For the balance check on the account tiles: every transaction (the sider
+  // and the category picker read the same list, so it is usually cached).
+  const { query: transactionsQuery } = useList({ resource: "AccountTransaction", ...quietList });
   // For the rules: the Plan's items with the names the Plan shows.
   const { query: groupsQuery } = useList({ resource: "BudgetCategoryGroup", sorters: [{ field: "sortOrder", order: "asc" }], ...quietList });
   const { query: itemsQuery } = useList({ resource: "BudgetCategoryItem", sorters: [{ field: "sortOrder", order: "asc" }], ...quietList });
@@ -416,6 +419,7 @@ export const BankPage = () => {
                       key={bank.id}
                       connection={bank}
                       appAccounts={appAccounts}
+                      transactions={transactionsQuery.data?.data as any[] | undefined}
                       actionsDisabled={actionsOff || !ready}
                       onPickAccount={(tile) => {
                         setPickError(null);

@@ -80,7 +80,8 @@ first deploy also creates the job's storage and notes its id in
    phone asks Android for permission, gets its push address and writes it
    into your cloud database, where the job reads it. Under the switch: one
    switch per kind of alert (purchases, deposits, bank fees, returned items,
-   low balance) and the limit of the balance alert. Each phone has its own.
+   low balance, and the bank connection itself) and the limit of the balance
+   alert. Each phone has its own.
 7. Back in Settings → Bank: **Send a test.** A notification should show on
    the phone within a few seconds.
 
@@ -113,6 +114,20 @@ Settings that it cannot receive notifications.
   account the notification is about, or its Cash tab when it is about more
   than one. For that the job sends, beside the text, the app's own id of
   that account — an opaque id of your own account, nothing else.
+- **When the import itself is in trouble, the phone is told once**: your
+  bank wants you to log in again (or will soon), or nothing could be checked
+  for a day — the connector keeps refusing, the app was updated and the job
+  was not deployed again, or an account lost its answer. It is said one time
+  and not again until the connection has worked in between. A job that is
+  not running at all can say nothing, so the apps say that part themselves:
+  the bank's card on the Bank page and its line in the phone's Settings turn
+  to **Not checked** when a day has gone by since the last check.
+- **The bank's balance is noted with each import**, on the account it belongs
+  to, in the same request as the transactions. The app holds its own balance
+  of that account against it: the tile on the Bank page says "Balance matches
+  your bank" or by how much the two differ, and the account's ledger shows a
+  note while they do. (A transaction you typed in that your bank has not
+  shown yet counts as a difference until it does.)
 - **Nothing before the day you connected is imported**, so what you typed in
   earlier is not doubled. Pending purchases are taken when they first appear
   and become the same row when they post.
@@ -125,7 +140,7 @@ Settings that it cannot receive notifications.
 | What | Where |
 |---|---|
 | Its key, the connector's keys, the push project's key, the cloud database's address and token, the read-only bank tokens | The job's storage (Workers KV) in your Cloudflare account |
-| Imported transactions, rules, connections, the import's place (cursor), each phone's push address and what it wants to hear | Your cloud database |
+| Imported transactions, rules, connections, the import's place (cursor), each bank account's balance as the bank last gave it, each phone's push address and what it wants to hear | Your cloud database |
 | Its log | The job's storage, for 30 days. **Counts, times and codes only** — never a merchant, an amount, an account number or a key, and never a word of a notification ("sent 1") |
 
 A notification's text names the merchant and the amount. It is handed to the
@@ -190,7 +205,11 @@ database as it does locally). What the spike proved on a real connection:
 reading the bank on request, the change feed, and pending → posted.
 
 *(All of the above ran on the real thing on Dec 19 2026, except "log in
-again" and removing a bank.)* The notifications' sending code is the spike's,
+again" and removing a bank.)* Added on Dec 20 2026 and tested against the
+stand-ins only: the notice for a bank that wants a new login, the notice for
+a day without a check, and the balances noted with an import (whether your
+bank's two numbers line up with the app's the way the stand-in's do is the
+part only a real import can show). The notifications' sending code is the spike's,
 which delivered to a real phone for two weeks; what has NOT yet run for real
 is this job's use of it: the key handed over through Settings, the phone's
 own switch writing its address, the two notification channels, and a bank fee

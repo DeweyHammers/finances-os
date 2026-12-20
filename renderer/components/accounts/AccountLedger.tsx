@@ -50,6 +50,7 @@ import { formatDate } from "../../lib/date-utils";
 import { AddTransactionModal } from "./AddTransactionModal";
 import { EditTransactionModal } from "./EditTransactionModal";
 import { BankInbox } from "./BankInbox";
+import { BankBalanceNote } from "./BankBalanceNote";
 import { BankBadges } from "./BankBadges";
 import { BankRuleQuestion } from "./BankRuleQuestion";
 import { LedgerSourceFilters } from "./LedgerSourceFilters";
@@ -488,6 +489,10 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
           Add Transaction
         </Button>
       </Box>
+
+      {/* The balance check: there only while this account's balance is not the
+          one its bank reported with the last import (BankBalanceNote). */}
+      <BankBalanceNote account={account} transactions={transactions} />
 
       {/* The bank inbox: there only while imported transactions wait. */}
       <BankInbox accountId={accountId} transactions={transactions} onToast={toast} />

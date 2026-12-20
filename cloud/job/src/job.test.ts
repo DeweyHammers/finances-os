@@ -847,6 +847,216 @@ describe("telling the phone", () => {
 
 // ── What is written down ────────────────────────────────────────────────────
 
+// ── The bank's balance, noted for the balance check ─────────────────────────
+
+describe("the bank's balance", () => {
+  const listed = (connectionId: string) => JSON.parse(h.bank(connectionId).accounts) as any[];
+
+  it("is noted on its account with the rows it came with — both of the bank's numbers, in the same write", async () => {
+    const { item, checking, savings } = await h.connected();
+    item.balances[checking] = 812.4; // what is left once the pending purchase is through
+    item.posted = { [checking]: 835.8 }; // what has posted
+    h.clock.now = Date.parse("2026-12-19T18:31:00.000Z");
+    const requests = h.cloud.batches.length;
+    await h.report(h.connector.feed(item.itemId, { added: [txn("m1", checking, 23.4, "2026-12-19", { pending: true })] }));
+
+    const [first, second] = listed(item.itemId);
+    expect(first).toMatchObject({ id: checking, skip: false, availableCents: 81240, currentCents: 83580, balanceAt: "2026-12-19T18:31:00.000Z" });
+    // An account nothing happened in is not in the answer: nothing is noted, and the user's "don't import" stands.
+    expect(second).toEqual({ id: savings, name: "Rainy Day Savings", mask: "7730", subtype: "savings", skip: true });
+    // Still three requests for an import: state, rows, one write.
+    expect(h.cloud.batches.length - requests).toBe(3);
+    expect(h.ledger()).toHaveLength(1);
+  });
+
+  it("a list the desktop changed meanwhile is not overwritten: that run writes nothing, the next one everything", async () => {
+    const { item, checking, savings } = await h.connected();
+    // Stale by one edit: the user un-skips the savings account between this run's read and its write.
+    const row = h.bank(item.itemId);
+    const answer = { bankRowId: String(row.id), expectCursor: null, expectAccounts: String(row.accounts), bank: { cursor: "c1", accounts: "[]" }, operations: [] };
+    await h.store.update(model("BankSync"), row.id, { accounts: JSON.stringify(listed(item.itemId).map((a) => ({ ...a, skip: false }))) });
+    const db = h.cloud.open();
+    expect(await writeImport(db, answer)).toBe("raced");
+    db.close();
+    expect(h.bank(item.itemId).cursor).toBe(null);
+    expect(listed(item.itemId).map((a) => a.skip)).toEqual([false, false]);
+
+    // The real thing afterwards: savings now waits for an answer, so nothing is imported …
+    await h.report(h.connector.feed(item.itemId, { added: [txn("m1", checking, 23.4, "2026-12-19")] }));
+    expect(h.ledger()).toHaveLength(0);
+    // … until it has one; then rows and balance arrive together.
+    await h.skip(item.itemId, savings);
+    await h.report({ webhook_type: "TRANSACTIONS", webhook_code: "SYNC_UPDATES_AVAILABLE", item_id: item.itemId });
+    expect(h.ledger()).toHaveLength(1);
+    expect(listed(item.itemId)[0]).toMatchObject({ availableCents: 250000, currentCents: 250000 });
+    expect(listed(item.itemId)[1].skip).toBe(true);
+  });
+
+  it("survives the list being rewritten by a new login", async () => {
+    const { item, checking } = await h.connected();
+    item.balances[checking] = 640;
+    await h.report(h.connector.feed(item.itemId, { added: [txn("m1", checking, 23.4, "2026-12-19")] }));
+    await h.report({ webhook_type: "ITEM", webhook_code: "LOGIN_REPAIRED", item_id: item.itemId });
+    expect(listed(item.itemId)[0]).toMatchObject({ id: checking, availableCents: 64000, currentCents: 64000 });
+    expect(listed(item.itemId)[1].skip).toBe(true);
+  });
+});
+
+// ── The import itself in trouble: the phone is told, once ───────────────────
+
+describe("when the import is in trouble", () => {
+  const LOGIN_TEXT = "Example Bank wants you to log in again.\nNothing is imported from it until you do. On your PC: Bank → Log in again.";
+  const SOON_TEXT = "Example Bank will want a new login soon.\nOn your PC: Bank → Log in again, before the import stops.";
+  const STALE_TEXT = "Nothing could be checked at Example Bank for a day.\nThe import is not running. On your PC: look at the Bank page and Settings → Bank.";
+  const bodies = () => h.push.sent.map((sent) => sent.body);
+  const said = (connectionId: string) => h.kv.json("connections")[connectionId].said;
+
+  /** A bank that has imported once (so it is "started"), the push key at the job, one phone listening. */
+  async function running(settings: Partial<PushSettings> = {}) {
+    const bank = await h.connected();
+    await h.app("connections/check");
+    await h.pushKey();
+    await h.phone(PHONE, settings);
+    return bank;
+  }
+
+  it("a bank that wants a new login is said once, however often the job meets the refusal", async () => {
+    const { item } = await running();
+    item.error = "ITEM_LOGIN_REQUIRED";
+    await h.report({ webhook_type: "TRANSACTIONS", webhook_code: "SYNC_UPDATES_AVAILABLE", item_id: item.itemId });
+    // No `data`: a tap just opens the app (the fix is on the desktop).
+    expect(h.push.sent).toEqual([{ address: PHONE, title: "Finances OS", body: LOGIN_TEXT, channel: PUSH_CHANNELS.alerts.id, data: null }]);
+    expect(h.kv.log().at(-1)).toMatchObject({ error: "ITEM_LOGIN_REQUIRED", push: "sent 1" });
+    expect(said(item.itemId)).toEqual({ login: "now" });
+
+    // The connector's own report of it, and three more runs: nothing more is said.
+    await h.report({ webhook_type: "ITEM", webhook_code: "ERROR", item_id: item.itemId, error: { error_code: "ITEM_LOGIN_REQUIRED", error_message: "made-up text" } });
+    for (const time of ["19:00", "20:00", "21:00"]) {
+      h.clock.now = Date.parse(`2026-12-19T${time}:00.000Z`);
+      await tick(h.deps);
+    }
+    expect(h.push.sent).toHaveLength(1);
+  });
+
+  it("once it works again that is forgotten, so the next time is news", async () => {
+    const { item } = await running();
+    await h.report({ webhook_type: "ITEM", webhook_code: "ERROR", item_id: item.itemId, error: { error_code: "ITEM_LOGIN_REQUIRED" } });
+    expect(bodies()).toEqual([LOGIN_TEXT]);
+    // The user logs in again on the desktop.
+    item.error = "ITEM_LOGIN_REQUIRED";
+    const started = await h.app("connections/reconnect", { connectionId: item.itemId });
+    h.connector.finishLogin(String(started.body.url).split("/").pop()!);
+    await h.app("connections/check");
+    expect(said(item.itemId)).toBeUndefined();
+    // Months later the bank asks once more.
+    await h.report({ webhook_type: "ITEM", webhook_code: "ERROR", item_id: item.itemId, error: { error_code: "ITEM_LOGIN_REQUIRED" } });
+    expect(bodies()).toEqual([LOGIN_TEXT, LOGIN_TEXT]);
+  });
+
+  it("'will lapse soon' is said once and stands while the import goes on; the lapse itself is said after it", async () => {
+    const { item, checking } = await running({ purchases: false });
+    await h.report({ webhook_type: "ITEM", webhook_code: "PENDING_EXPIRATION", item_id: item.itemId });
+    await h.report({ webhook_type: "ITEM", webhook_code: "PENDING_EXPIRATION", item_id: item.itemId });
+    expect(bodies()).toEqual([SOON_TEXT]);
+    // Still importing — and an import that works does not take the warning back.
+    await h.report(h.connector.feed(item.itemId, { added: [txn("m1", checking, 23.4, "2026-12-19")] }));
+    expect(h.ledger()).toHaveLength(1);
+    expect(said(item.itemId)).toEqual({ login: "soon" });
+    await h.report({ webhook_type: "ITEM", webhook_code: "PENDING_EXPIRATION", item_id: item.itemId });
+    expect(bodies()).toEqual([SOON_TEXT]);
+    // Then it lapses.
+    item.error = "ITEM_LOGIN_REQUIRED";
+    await h.report({ webhook_type: "TRANSACTIONS", webhook_code: "SYNC_UPDATES_AVAILABLE", item_id: item.itemId });
+    expect(bodies()).toEqual([SOON_TEXT, LOGIN_TEXT]);
+  });
+
+  it("each phone decides: 'Bank connection' off hears none of it, and that is not tried again", async () => {
+    const { item } = await running({ connection: false });
+    await h.phone(TABLET);
+    item.error = "ITEM_LOGIN_REQUIRED";
+    await h.report({ webhook_type: "TRANSACTIONS", webhook_code: "SYNC_UPDATES_AVAILABLE", item_id: item.itemId });
+    expect(h.push.sent.map((sent) => sent.address)).toEqual([TABLET]);
+  });
+
+  it("with no phone yet it stays unsaid, and a phone switched on later still hears of it", async () => {
+    const { item } = await h.connected();
+    await h.app("connections/check");
+    await h.pushKey();
+    item.error = "ITEM_LOGIN_REQUIRED";
+    await h.report({ webhook_type: "TRANSACTIONS", webhook_code: "SYNC_UPDATES_AVAILABLE", item_id: item.itemId });
+    expect(h.kv.log().at(-1)).toMatchObject({ error: "ITEM_LOGIN_REQUIRED", push: "no phone" });
+    expect(said(item.itemId)).toBeUndefined();
+    await h.phone(PHONE);
+    h.clock.now = Date.parse("2026-12-19T19:00:00.000Z");
+    await tick(h.deps);
+    expect(bodies()).toEqual([LOGIN_TEXT]);
+    expect(said(item.itemId)).toEqual({ login: "now" });
+  });
+
+  it("nothing checked for a day — the connector refusing for another reason — is said once, and forgotten when a check works", async () => {
+    const { item } = await running();
+    await h.app("settings", { askMinutes: 0 });
+    item.error = "INSTITUTION_DOWN";
+    // Twenty-three hours of failed hourly runs: tried again by itself, nothing said.
+    h.clock.now = Date.parse("2026-12-20T17:00:00.000Z");
+    await tick(h.deps);
+    expect(h.push.sent).toEqual([]);
+    expect(h.kv.log().at(-1)).toMatchObject({ error: "INSTITUTION_DOWN" });
+    // A day and more.
+    h.clock.now = Date.parse("2026-12-20T19:00:00.000Z");
+    await tick(h.deps);
+    h.clock.now = Date.parse("2026-12-20T20:00:00.000Z");
+    await tick(h.deps);
+    expect(h.push.sent).toEqual([{ address: PHONE, title: "Finances OS", body: STALE_TEXT, channel: PUSH_CHANNELS.alerts.id, data: null }]);
+    expect(said(item.itemId)).toEqual({ stale: true });
+    // The bank is back: forgotten, and "last checked" moves again.
+    item.error = null;
+    h.clock.now = Date.parse("2026-12-20T21:00:00.000Z");
+    await tick(h.deps);
+    expect(said(item.itemId)).toBeUndefined();
+    expect(h.bank(item.itemId).lastCheckedAt).toBe(Date.parse("2026-12-20T21:00:00.000Z"));
+    // Down for a day once more is news once more.
+    item.error = "INSTITUTION_DOWN";
+    h.clock.now = Date.parse("2026-12-21T22:00:00.000Z");
+    await tick(h.deps);
+    expect(bodies()).toEqual([STALE_TEXT, STALE_TEXT]);
+  });
+
+  it("a database the job can no longer write to (the app was updated, the job was not) is said after a day too", async () => {
+    const { item } = await running();
+    await h.app("settings", { askMinutes: 0 });
+    h.cloud.run('UPDATE "SchemaVersion" SET "version" = ?', [SCHEMA_VERSION + 1]);
+    h.clock.now = Date.parse("2026-12-19T19:00:00.000Z");
+    await tick(h.deps);
+    expect(h.push.sent).toEqual([]);
+    h.clock.now = Date.parse("2026-12-20T19:00:00.000Z");
+    await tick(h.deps);
+    expect(bodies()).toEqual([STALE_TEXT]);
+    expect(h.kv.log().at(-1)).toMatchObject({ db: `database ${SCHEMA_VERSION + 1}, job ${SCHEMA_VERSION}`, push: "sent 1" });
+    expect(said(item.itemId)).toEqual({ stale: true });
+  });
+
+  it("a bank that was only just added, and still waits for its accounts' answers, is not nagged about", async () => {
+    await h.setUp();
+    await h.addBank();
+    await h.pushKey();
+    await h.phone(PHONE);
+    h.clock.now = Date.parse("2026-12-21T19:00:00.000Z");
+    await tick(h.deps);
+    expect(h.kv.log().at(-1)).toMatchObject({ waiting: 2 });
+    expect(h.push.sent).toEqual([]);
+  });
+
+  it("the notice's words go to the push service and into no log line", async () => {
+    const { item } = await running();
+    item.error = "ITEM_LOGIN_REQUIRED";
+    await h.report({ webhook_type: "TRANSACTIONS", webhook_code: "SYNC_UPDATES_AVAILABLE", item_id: item.itemId });
+    expect(bodies()).toEqual([LOGIN_TEXT]);
+    const text = JSON.stringify((await h.app("log")).body);
+    for (const word of ["Example Bank", "log in again", "Log in again", "On your PC", PHONE]) expect(text).not.toContain(word);
+  });
+});
+
 describe("the log", () => {
   it("holds counts and codes — never a merchant, an amount, an account number or a key", async () => {
     const { item, checking, accountId } = await h.connected();

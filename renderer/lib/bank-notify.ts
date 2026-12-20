@@ -22,6 +22,9 @@
  *     purchase: a deposit, a bank fee, an overdraft fee, a returned item.
  *   - An account's balance going low, to nothing, or below it — once per
  *     crossing, not at every check.
+ *   - The import itself being in trouble (`connectionNoticeText`): the bank
+ *     wants a new login, or nothing could be checked for a day. Once per
+ *     trouble, and nothing more until it is over.
  *
  * WHAT IS NEVER SAID: the word "pending". One purchase, one notification.
  *
@@ -59,6 +62,8 @@ export interface PushSettings {
   returned: boolean;
   /** A checking account at or under `lowBalanceCents`, at nothing, or below it. */
   balance: boolean;
+  /** The import itself: the bank wants a new login, or nothing was checked for a day. */
+  connection: boolean;
   /** The balance alert's limit, in cents. */
   lowBalanceCents: number;
 }
@@ -70,6 +75,7 @@ export const DEFAULT_PUSH_SETTINGS: PushSettings = {
   fees: true,
   returned: true,
   balance: true,
+  connection: true,
   lowBalanceCents: 100_00,
 };
 
@@ -83,6 +89,7 @@ export const PUSH_SWITCHES: readonly { key: Exclude<keyof PushSettings, "lowBala
   { key: "fees", label: "Bank fees", hint: "A fee your bank charged, overdraft fees among them." },
   { key: "returned", label: "Returned items", hint: "A deposit your bank sent back." },
   { key: "balance", label: "Low balance", hint: "Your checking account at or under the limit, at zero, or overdrawn." },
+  { key: "connection", label: "Bank connection", hint: "Your bank wants a new login, or nothing could be checked for a day." },
 ];
 
 /**
@@ -106,6 +113,7 @@ export function parsePushSettings(value: unknown): PushSettings {
     fees: flag("fees"),
     returned: flag("returned"),
     balance: flag("balance"),
+    connection: flag("connection"),
     lowBalanceCents: Number.isInteger(limit) && limit >= 0 && limit <= MAX_LOW_BALANCE_CENTS ? limit : DEFAULT_PUSH_SETTINGS.lowBalanceCents,
   };
 }
@@ -389,6 +397,48 @@ export function notificationText(transactions: readonly TransactionNote[], balan
   const about = [...(settings.balance ? balances : []), ...wanted].map((note) => note.accountId);
   const account = about.length > 0 && about.every((id) => !!id && id === about[0]) ? about[0] : undefined;
   return { title: "Finances OS", body: shown.join("\n"), quiet, tap: account ? { open: "cash", account } : { open: "cash" } };
+}
+
+// ── The import itself being in trouble ──────────────────────────────────────
+
+/**
+ * How long a connected bank may go without a successful check before that is
+ * said: a day. The job refreshes "last checked" every hour, so a day without
+ * it is not a slow evening — something has stopped. Shared by the cloud job
+ * (which sends the notification) and by the two apps (which say it on the
+ * Bank page and in the phone's Settings by themselves, from the time alone —
+ * the one notice that still appears when the job is not running at all).
+ */
+export const NOTHING_CHECKED_AFTER_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * What can be wrong with a bank's connection:
+ *   login       the bank wants the user to log in again; nothing is imported
+ *               until they do
+ *   login-soon  the connector says the login will lapse soon; still importing
+ *   stale       nothing could be checked for a day, for any other reason
+ */
+export type ConnectionTrouble = "login" | "login-soon" | "stale";
+
+/**
+ * What ONE phone is told about a connection in trouble, or null when its
+ * "Bank connection" switch is off. Both lines say what to do and where: the
+ * fix is on the desktop (the phone only shows the connections), so a tap just
+ * opens the app — this notification carries no place to land.
+ *
+ * The bank's name is the user's own and is in the text; like every
+ * notification's text it goes to the push service and nowhere else.
+ */
+export function connectionNoticeText(trouble: ConnectionTrouble, bankName: string, settings: PushSettings): { title: string; body: string } | null {
+  if (!settings.connection) return null;
+  const bank = tidy(bankName).slice(0, NAME_MAX) || "Your bank";
+  const body =
+    trouble === "login"
+      ? `${bank} wants you to log in again.\nNothing is imported from it until you do. On your PC: Bank → Log in again.`
+      : trouble === "login-soon"
+        ? `${bank} will want a new login soon.\nOn your PC: Bank → Log in again, before the import stops.`
+        : `Nothing could be checked at ${bank} for a day.\nThe import is not running. On your PC: look at the Bank page and Settings → Bank.`;
+  return { title: "Finances OS", body };
 }
 
 /**
