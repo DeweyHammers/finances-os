@@ -64,6 +64,10 @@ export async function launch({ width = 1440, height = 900 } = {}) {
   // hot-reload EventSource, websockets) never finish, so they're excluded —
   // otherwise every settle() would sit out its full timeout.
   const inflightIds = new Set();
+  // Handlers for DevTools events, by method name (`page.on`). Only the clip
+  // recorder (record.mjs) uses them, for the screencast's frames; the tour's
+  // stills need none.
+  const listeners = new Map();
   // `hot-update`: the first time `next dev` compiles a route (every route, in
   // a fresh checkout or worktree) the page asks for
   // /_next/static/webpack/webpack.<hash>.hot-update.js and Chrome never
@@ -110,6 +114,7 @@ export async function launch({ width = 1440, height = 900 } = {}) {
         }
         break;
     }
+    for (const handler of listeners.get(msg.method) ?? []) handler(p);
   };
 
   const send = (method, params = {}) => new Promise((resolve, reject) => {
@@ -172,6 +177,12 @@ export async function launch({ width = 1440, height = 900 } = {}) {
 
   const page = {
     send, evaluate, settle, problems,
+    /** Listen to a DevTools event ("Page.screencastFrame" …). Returns the function that stops listening. */
+    on(method, handler) {
+      if (!listeners.has(method)) listeners.set(method, new Set());
+      listeners.get(method).add(handler);
+      return () => listeners.get(method)?.delete(handler);
+    },
     /**
      * Freeze the app's notion of "today" (from the next navigation on).
      * The story is told on fixed dates so pay weeks, locking and
