@@ -247,7 +247,9 @@ describe("the banks, read only", () => {
     render(<NotificationsSection availability={READY} storage={storageWith(null).storage} />);
     const line = (await screen.findByText("Example Bank")).closest("div")!.parentElement!;
     expect(within(line).getByText("WORKING")).toBeTruthy();
-    expect(within(line).getByText("Last checked 2:10 pm · last new transaction 1:52 pm")).toBeTruthy();
+    // The desktop's one line as two, one under the other: beside the state's chip there is no room for it whole.
+    expect(within(line).getByText("Last checked 2:10 pm")).toBeTruthy();
+    expect(within(line).getByText("Last new transaction 1:52 pm")).toBeTruthy();
     // Nothing to tap on a connection.
     expect(within(line).queryByRole("button")).toBeNull();
   });

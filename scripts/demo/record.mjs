@@ -19,10 +19,10 @@
 //               (`Input.dispatchMouseEvent`), so hover states, focus rings and
 //               MUI's ripple are in the clip; typing goes in one character at
 //               a time, at a person's pace.
-//   THE FILE    Animated WebP, written with `sharp` (a root devDependency for
-//               this; there is no ffmpeg on the dev PC, so no video file). The
-//               frames are resampled to a steady rate, and frames that repeat
-//               become one long frame.
+//   THE FILE    Animated WebP, lossless, written with `sharp` (a root
+//               devDependency for this; there is no ffmpeg on the dev PC, so
+//               no video file). The frames are resampled to a steady rate,
+//               and frames that repeat become one long frame.
 //
 // The tour's frozen clock does not freeze animations: it only replaces `Date`
 // (cdp.mjs → setClock), while transitions run on the browser's own timer.
@@ -253,11 +253,10 @@ export async function startRecording(page) {
  *            ticks becomes ONE frame shown for that long.
  *   width    the clip's width in pixels (the height follows).
  *   holdMs   how long the last picture stays before the clip starts over.
- *   quality  WebP quality, 1–100.
  *
  * Returns what was written: the number of frames, the clip's length and size.
  */
-export async function writeClip(frames, file, { fps = 12, width = 1280, holdMs = 2200, quality = 78 } = {}) {
+export async function writeClip(frames, file, { fps = 12, width = 1280, holdMs = 2200 } = {}) {
   if (frames.length === 0) throw new Error("record: no frames were captured");
   const tick = 1 / fps;
   const start = frames[0].at;
@@ -284,6 +283,34 @@ export async function writeClip(frames, file, { fps = 12, width = 1280, holdMs =
     picked.map((p) => sharp(frames[p.index].data).resize(width, height, { fit: "fill" }).png().toBuffer()),
   );
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  // TOUR_CLIP_FRAMES=<folder>: also keep the clip's frames as they were
+  // recorded (PNG, with their delays), in <folder>/<clip>/. The file's
+  // settings can then be tried on them with `encodeClip`, without the eight
+  // minutes of a new recording run.
+  if (process.env.TOUR_CLIP_FRAMES) {
+    const kept = path.join(process.env.TOUR_CLIP_FRAMES, path.basename(file, path.extname(file)));
+    fs.mkdirSync(kept, { recursive: true });
+    images.forEach((png, i) => fs.writeFileSync(path.join(kept, `${String(i).padStart(3, "0")}.png`), png));
+    fs.writeFileSync(path.join(kept, "delay.json"), JSON.stringify(delay));
+  }
+  await encodeClip(images, delay, file);
+  return { frames: images.length, captured: frames.length, seconds: delay.reduce((a, b) => a + b, 0) / 1000, bytes: fs.statSync(file).size };
+}
+
+/**
+ * Frames of one size (PNG bytes) and how long each stays (ms) → an animated
+ * WebP that loops.
+ *
+ * LOSSLESS on purpose. The clips were first written lossy (quality 78), and
+ * the app's dark, nearly flat surfaces came out with darker blotches and
+ * streaks across rows and cards, different in every frame (user report, Dec
+ * 23 2026: "odd background shadows striking that shows up in the moving
+ * clips"). A screen recording of this app is flat colour and sharp text,
+ * which lossless WebP packs well: tried on the same frames, the files grew
+ * by about a third to two thirds (87 → 142 KiB for the payday clip) and
+ * every pixel is the one Chrome drew.
+ */
+export async function encodeClip(images, delay, file) {
   // `sequentialRead: false`: read the frames with random access. With the
   // default (reading each PNG once, top to bottom) the join failed once in the
   // first full recording run — "pngload_buffer: out of order read at line 720"
@@ -291,12 +318,11 @@ export async function writeClip(frames, file, { fps = 12, width = 1280, holdMs =
   // in 24 tries afterwards. A clip is recorded in the middle of a tour run, so
   // a failure here costs the whole run: it is also tried a second time.
   const write = () =>
-    sharp(images, { join: { animated: true }, sequentialRead: false }).webp({ quality, effort: 5, delay, loop: 0 }).toFile(file);
+    sharp(images, { join: { animated: true }, sequentialRead: false }).webp({ lossless: true, effort: 5, delay, loop: 0 }).toFile(file);
   try {
     await write();
   } catch (error) {
     console.warn(`  (writing ${file} failed once: ${error.message}; trying again)`);
     await write();
   }
-  return { frames: images.length, captured: frames.length, seconds: delay.reduce((a, b) => a + b, 0) / 1000, bytes: fs.statSync(file).size };
 }

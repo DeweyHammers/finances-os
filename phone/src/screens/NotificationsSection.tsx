@@ -22,7 +22,7 @@
  */
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Alert, Box, InputAdornment, Switch, TextField, Typography } from "@mui/material";
-import { CONNECTION_STATE_LABEL, connectionLine, connectionState, connectionTroubleNote, type BankConnectionRow } from "../../../renderer/lib/bank-connections";
+import { CONNECTION_STATE_LABEL, connectionLineParts, connectionState, connectionTroubleNote, type BankConnectionRow } from "../../../renderer/lib/bank-connections";
 import { PUSH_SWITCHES, limitDollarsText, parseLimitDollars, parsePushSettings, pushSettingsJson, type PushSettings } from "../../../renderer/lib/bank-notify";
 import { Card, SectionTitle } from "../components/SettingsParts";
 import { TURN_ON_WORDS, deviceName, turnOff, turnOn, type PushDeviceRow, type PushStorage } from "../data/bank-notifications";
@@ -92,17 +92,49 @@ function BankLine({ bank, now }: { bank: BankConnectionRow; now: Date }) {
   // has stopped and can send no notification about itself.
   const state = connectionState(bank, now);
   const trouble = connectionTroubleNote(state, "phone");
+  const stateColor = trouble ? AMBER : GREEN;
   return (
     <Box sx={{ py: 1.25 }}>
-      <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 1.5 }}>
-        <Typography sx={{ fontSize: "0.95rem", fontWeight: 600, minWidth: 0, overflowWrap: "anywhere" }}>{bank.bankName || "Your bank"}</Typography>
-        <Typography sx={{ fontSize: "0.72rem", fontWeight: 800, letterSpacing: "0.06em", whiteSpace: "nowrap", color: trouble ? AMBER : GREEN }}>
+      {/* The name with its "Last checked …" line on the left, the state as a
+          chip at the right, centred on the two lines together. The state used
+          to be bare small caps on the name's own line with the second line
+          running under both, which looked like a label that had slipped (user
+          report, Dec 23 2026). */}
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography sx={{ fontSize: "0.95rem", fontWeight: 600, overflowWrap: "anywhere" }}>{bank.bankName || "Your bank"}</Typography>
+          {/* A stale bank keeps its "Last checked …" line: when it stopped is the useful part. */}
+          {/* Its two halves one under the other: joined they are longer than the room beside the chip, and broke in the middle of a time. */}
+          {state !== "login" &&
+            connectionLineParts(bank, now).map((part) => (
+              <Typography key={part} sx={{ fontSize: "0.8rem", color: "text.secondary" }}>
+                {part.charAt(0).toUpperCase() + part.slice(1)}
+              </Typography>
+            ))}
+        </Box>
+        <Typography
+          component="span"
+          data-testid="bank-state"
+          sx={{
+            flexShrink: 0,
+            px: 1,
+            py: 0.35,
+            borderRadius: 1,
+            fontSize: "0.68rem",
+            fontWeight: 800,
+            letterSpacing: "0.06em",
+            lineHeight: 1.4,
+            whiteSpace: "nowrap",
+            color: stateColor,
+            bgcolor: `${stateColor}1f`,
+            border: `1px solid ${stateColor}47`,
+          }}
+        >
           {CONNECTION_STATE_LABEL[state]}
         </Typography>
       </Box>
-      {/* A stale bank keeps its "Last checked …" line: when it stopped is the useful part. */}
-      {state !== "login" && <Typography sx={{ fontSize: "0.8rem", color: "text.secondary" }}>{connectionLine(bank, now)}</Typography>}
-      {trouble && <Typography sx={{ fontSize: "0.8rem", color: AMBER }}>{trouble}</Typography>}
+      {/* What is wrong, in a sentence, across the whole card. */}
+      {trouble && <Typography sx={{ fontSize: "0.8rem", color: AMBER, mt: 0.5 }}>{trouble}</Typography>}
     </Box>
   );
 }
@@ -182,40 +214,44 @@ export function NotificationsSection({ availability = pushAvailability(), storag
   const now = new Date();
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-      <Box>
-        <SectionTitle>NOTIFICATIONS</SectionTitle>
-        <Card>
-          <SwitchRow
-            label="Notify me about new bank transactions"
-            hint={busy && !on ? "Switching on…" : on ? "Sent by your cloud job, as soon as your bank shows them." : undefined}
-            checked={on}
-            disabled={mainDisabled}
-            onChange={(next) => void toggle(next)}
-          />
-          {on &&
-            own &&
-            PUSH_SWITCHES.map((item) => (
-              <Fragment key={item.key}>
-                <SwitchRow label={item.label} hint={item.hint} checked={settings[item.key]} disabled={busy || !connected} onChange={(next) => void change({ [item.key]: next })} />
-                {/* The limit belongs to the balance alert: it sits right under that switch, not at the end of the list. */}
-                {item.key === "balance" && settings.balance && <LimitRow cents={settings.lowBalanceCents} disabled={busy || !connected} onSave={(cents) => void change({ lowBalanceCents: cents })} />}
-              </Fragment>
-            ))}
-        </Card>
-      </Box>
+    // The two parts sit as far apart as every other part of Settings (the
+    // screen's own gap); what belongs to the switch stays close under its card.
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+        <Box>
+          <SectionTitle>NOTIFICATIONS</SectionTitle>
+          <Card>
+            <SwitchRow
+              label="Notify me about new bank transactions"
+              hint={busy && !on ? "Switching on…" : on ? "Sent by your cloud job, as soon as your bank shows them." : undefined}
+              checked={on}
+              disabled={mainDisabled}
+              onChange={(next) => void toggle(next)}
+            />
+            {on &&
+              own &&
+              PUSH_SWITCHES.map((item) => (
+                <Fragment key={item.key}>
+                  <SwitchRow label={item.label} hint={item.hint} checked={settings[item.key]} disabled={busy || !connected} onChange={(next) => void change({ [item.key]: next })} />
+                  {/* The limit belongs to the balance alert: it sits right under that switch, not at the end of the list. */}
+                  {item.key === "balance" && settings.balance && <LimitRow cents={settings.lowBalanceCents} disabled={busy || !connected} onSave={(cents) => void change({ lowBalanceCents: cents })} />}
+                </Fragment>
+              ))}
+          </Card>
+        </Box>
 
-      {unavailable && !on && <Typography sx={{ color: "text.secondary", fontSize: "0.85rem" }}>{unavailable}</Typography>}
-      {on && !own && devices.data !== undefined && connected && (
-        <Typography sx={{ color: "text.secondary", fontSize: "0.85rem" }}>
-          This phone is not in your database right now. It is put back the next time the app starts; or switch notifications off and on again.
-        </Typography>
-      )}
-      {error && (
-        <Alert severity="error" variant="outlined" onClose={() => setError(null)}>
-          {error}
-        </Alert>
-      )}
+        {unavailable && !on && <Typography sx={{ color: "text.secondary", fontSize: "0.85rem" }}>{unavailable}</Typography>}
+        {on && !own && devices.data !== undefined && connected && (
+          <Typography sx={{ color: "text.secondary", fontSize: "0.85rem" }}>
+            This phone is not in your database right now. It is put back the next time the app starts; or switch notifications off and on again.
+          </Typography>
+        )}
+        {error && (
+          <Alert severity="error" variant="outlined" onClose={() => setError(null)}>
+            {error}
+          </Alert>
+        )}
+      </Box>
 
       <Box>
         <SectionTitle>YOUR BANKS</SectionTitle>

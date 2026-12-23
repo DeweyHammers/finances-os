@@ -332,8 +332,13 @@ export const BankPage = () => {
   return (
     <Box sx={pagePanelOuterSx()}>
       <Box sx={pagePanelSx}>
-        {/* Scroll region, as on the Income page: the panel itself clips. */}
-        <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", pr: 0.5 }}>
+        {/* Scroll region, as on the Income page: the panel itself clips.
+            It is a column in which everything keeps its height except the
+            Rules card at the bottom: that one gives way when the window is too
+            short, and scrolls its own list under its title (BankRulesSection).
+            Only when even its smallest height does not fit does this region
+            scroll as a whole. */}
+        <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", pr: 0.5, display: "flex", flexDirection: "column", "& > :not([data-testid='bank-rules'])": { flexShrink: 0 } }}>
           <Box sx={{ ...pageHeaderRowSx, mb: 1.5 }}>
             <Typography variant="h4" sx={pageTitleSx}>
               Bank
@@ -437,9 +442,8 @@ export const BankPage = () => {
           {/* The rules belong to the app, not to one bank: shown whenever there
               is a connection to speak of, or rules left from an earlier one. */}
           {!statusLoading && (ready || rules.length > 0 || banks.length > 0) && (
-            <Box sx={{ mt: 4 }}>
-              <BankRulesSection rules={rules} planSections={planSections} itemName={itemName} onChange={changeRule} onDelete={removeRule} />
-            </Box>
+            // No wrapper: the card itself is this column's item, so it can shrink.
+            <BankRulesSection rules={rules} planSections={planSections} itemName={itemName} onChange={changeRule} onDelete={removeRule} />
           )}
         </Box>
       </Box>

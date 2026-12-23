@@ -22,7 +22,23 @@ export function Card({ children }: { children: ReactNode }) {
   );
 }
 
-export function Fact({ label, value, valueColor }: { label: string; value: string; valueColor?: string }) {
+/**
+ * A "label … value" row. `stacked` is for a value that can be longer than the
+ * row (the database's host name): the label goes above it and the value runs
+ * left-aligned across the whole card. Beside its label such a value was
+ * squeezed into the right half, right-aligned, and broke wherever it ran out
+ * of room, in the middle of a word, which read as off-centre (user report,
+ * Dec 23 2026).
+ */
+export function Fact({ label, value, valueColor, stacked }: { label: string; value: string; valueColor?: string; stacked?: boolean }) {
+  if (stacked) {
+    return (
+      <Box sx={{ py: 1.25 }}>
+        <Typography sx={{ color: "text.secondary", fontSize: "0.9rem" }}>{label}</Typography>
+        <Typography sx={{ fontSize: "0.9rem", fontWeight: 600, mt: 0.25, overflowWrap: "anywhere", color: valueColor }}>{value}</Typography>
+      </Box>
+    );
+  }
   return (
     <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 2, minHeight: 48, py: 0.75 }}>
       <Typography sx={{ color: "text.secondary", fontSize: "0.9rem", whiteSpace: "nowrap" }}>

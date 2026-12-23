@@ -45,6 +45,7 @@ import { ScreenMessage, SkeletonRows } from "../../components/ConnectionGate";
 import { useAccounts, useCategoryNames, usePayees, useTransactions } from "../../data/cash";
 import { rowKind, type RowKind, type TransactionRow } from "../../data/transaction-form";
 import { useBackHandler } from "../../use-android-back";
+import { useLastShown } from "../../use-last-shown";
 import { balanceColor } from "./AccountsScreen";
 import { InboxBlock } from "./InboxBlock";
 
@@ -76,6 +77,10 @@ export function LedgerScreen() {
   const [notEditable, setNotEditable] = useState<RowKind | null>(null);
   // Android's back button closes the explanation before it leaves the ledger.
   useBackHandler(notEditable !== null, () => setNotEditable(null));
+  // Which of the two explanations the dialog shows. While it fades out the
+  // state is already null, and the words must not jump to the other
+  // explanation on the way (use-last-shown.ts).
+  const explained = useLastShown(notEditable);
 
   const account = accounts.data?.find((a) => a.id === accountId) ?? null;
 
@@ -193,10 +198,10 @@ export function LedgerScreen() {
       )}
 
       <Dialog open={notEditable !== null} onClose={() => setNotEditable(null)} fullWidth maxWidth="xs">
-        <DialogTitle sx={{ fontWeight: 800 }}>{notEditable === "transfer" ? "A transfer" : "A balance adjustment"}</DialogTitle>
+        <DialogTitle sx={{ fontWeight: 800 }}>{explained === "transfer" ? "A transfer" : "A balance adjustment"}</DialogTitle>
         <DialogContent>
           <Typography sx={{ color: "text.secondary", fontSize: "0.95rem" }}>
-            {notEditable === "transfer"
+            {explained === "transfer"
               ? "This is one side of a transfer between two accounts. Change or delete it in the desktop app, where both sides can be kept in step."
               : "This row was made when the account's balance was set in the desktop app. It can be changed there."}
           </Typography>

@@ -121,7 +121,8 @@ function ConnectionCard() {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
       <Card>
-        <Fact label="Database" value={status.host ?? ""} />
+        {/* A host name is long: it gets the card's whole width, under its label. */}
+        <Fact label="Database" value={status.host ?? ""} stacked />
         <Fact label="Status" value={label} valueColor={color} />
       </Card>
       <Typography sx={{ color: "text.secondary", fontSize: "0.85rem" }}>

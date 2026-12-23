@@ -59,6 +59,7 @@ import { acceptInboxSuggestion, settleDroppedRow } from "../../data/inbox";
 import { useWriter } from "../../data/queries";
 import { useInbox } from "../../data/use-inbox";
 import { useBackHandler } from "../../use-android-back";
+import { useLastShown } from "../../use-last-shown";
 
 const AMBER = WARNING_AMBER;
 const OUTFLOW = "#f43f5e";
@@ -85,6 +86,8 @@ export function InboxBlock({ accountId }: InboxBlockProps) {
   const [deleting, setDeleting] = useState<InboxEntry | null>(null);
   // Android's back button closes the confirm before it leaves the screen.
   useBackHandler(deleting !== null, () => setDeleting(null));
+  // The confirm names the row; while it fades out it keeps naming it (use-last-shown.ts).
+  const deletingShown = useLastShown(deleting);
 
   // Nothing waits (or what waits cannot be described yet): no block at all.
   if (!inbox.ready || inbox.entries.length === 0) return null;
@@ -230,7 +233,7 @@ export function InboxBlock({ accountId }: InboxBlockProps) {
       )}
 
       <Dialog open={deleting !== null} onClose={() => setDeleting(null)} fullWidth maxWidth="xs">
-        <DialogTitle sx={{ fontWeight: 800, overflowWrap: "anywhere" }}>Delete {deleting?.name ?? "this transaction"}?</DialogTitle>
+        <DialogTitle sx={{ fontWeight: 800, overflowWrap: "anywhere" }}>Delete {deletingShown?.name ?? "this transaction"}?</DialogTitle>
         <DialogContent>
           <Typography sx={{ color: "text.secondary", fontSize: "0.95rem" }}>{DROPPED_DELETE_NOTE}</Typography>
         </DialogContent>

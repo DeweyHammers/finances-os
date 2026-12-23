@@ -13,6 +13,7 @@ import {
   bankAccountLabel,
   bankAccountTiles,
   connectionLine,
+  connectionLineParts,
   connectionState,
   connectionTroubleNote,
   describeMoment,
@@ -145,6 +146,14 @@ describe("a bank's card", () => {
     expect(connectionLine(bank({ lastCheckedAt: at(14, 10), lastTransactionAt: at(13, 52) }), NOW)).toBe("Last checked 2:10 pm · last new transaction 1:52 pm");
     expect(connectionLine(bank({ lastCheckedAt: at(14, 10), lastTransactionAt: null }), NOW)).toBe("Last checked 2:10 pm · no new transactions yet");
     expect(connectionLine(bank({ lastCheckedAt: null, lastTransactionAt: null }), NOW)).toBe("Not checked yet");
+  });
+
+  // The phone's Settings shows the same words as two short lines (its row has
+  // no room for both beside the state chip), so they exist as parts too.
+  it("the same words in parts, for a narrow row", () => {
+    expect(connectionLineParts(bank({ lastCheckedAt: at(14, 10), lastTransactionAt: at(13, 52) }), NOW)).toEqual(["Last checked 2:10 pm", "last new transaction 1:52 pm"]);
+    expect(connectionLineParts(bank({ lastCheckedAt: at(14, 10), lastTransactionAt: null }), NOW)).toEqual(["Last checked 2:10 pm", "no new transactions yet"]);
+    expect(connectionLineParts(bank({ lastCheckedAt: null, lastTransactionAt: null }), NOW)).toEqual(["Not checked yet"]);
   });
 
   it("a moment is said the way a person would", () => {
