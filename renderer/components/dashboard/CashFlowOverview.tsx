@@ -27,6 +27,13 @@ import {
   tooltipStyleProps,
 } from "../../lib/tooltip-styles";
 
+// Layout of the pay week row, in pixels. A pay week card needs about 150px
+// for its heading, its dates on one line and INCOME beside EXPENSES; the
+// surplus card beside them is 200px; the gap is the theme's spacing 3.
+const MIN_PAY_WEEK_CARD_WIDTH = 150;
+const SURPLUS_CARD_WIDTH = 200;
+const CARD_GAP = 24;
+
 interface CashFlowOverviewProps {
   settings: any;
   bills: any[];
@@ -377,12 +384,26 @@ export const CashFlowOverview: FC<CashFlowOverviewProps> = ({
     );
   };
 
+  // The widest this section may be and still be too narrow for every pay week
+  // card to sit BESIDE the 200px surplus card. Up to that width the surplus
+  // card takes a row of its own and the pay weeks share the first row.
+  //
+  // The lg breakpoint alone was not enough (user report, Dec 23 2026: the
+  // tour's sandbox clip, recorded in a 1280px window): what counts is the room
+  // this section has, not the window, and how many pay weeks the month has. A
+  // month with five paydays in a 1280px window left each card 106px — the
+  // "PAY WEEK 1" heading cut off, INCOME and EXPENSES printed over each other.
+  // So it is a container query on the section's own width.
+  const besideSurplusMinWidth =
+    periodData.length * MIN_PAY_WEEK_CARD_WIDTH + SURPLUS_CARD_WIDTH + periodData.length * CARD_GAP;
+  const tooNarrowForOneRow = `@container (max-width: ${besideSurplusMinWidth - 1}px)`;
+
   return (
-    <Box sx={{ width: "100%" }}>
+    <Box sx={{ width: "100%", containerType: "inline-size" }}>
       {/* Pay week cards share one wrapping row: each card is at least 170px
           wide, so on a narrow window they flow onto two or three rows instead
           of squeezing five cards (plus the surplus card) into one line. */}
-      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 3, alignItems: "stretch" }}>
+      <Box sx={{ display: "flex", flexWrap: "wrap", gap: `${CARD_GAP}px`, alignItems: "stretch" }}>
         {/* Pay week cards */}
         {periodData.map((data) => (
           // lg and up: plain `flex: 1` as before, so five cards + the
@@ -410,9 +431,12 @@ export const CashFlowOverview: FC<CashFlowOverviewProps> = ({
             p: 3,
             borderRadius: 4,
             // Fixed 200px beside the cards on a wide window; once the row
-            // wraps it takes a full line of its own (the lg breakpoint is
-            // where five cards + this card first fit side by side).
-            flex: { xs: "1 1 100%", lg: "0 0 200px" },
+            // wraps it takes a full line of its own.
+            flex: { xs: "1 1 100%", lg: `0 0 ${SURPLUS_CARD_WIDTH}px` },
+            // A wide window whose section is still too narrow for this
+            // month's pay weeks: the same full line. "&&" so it wins over
+            // the lg rule above whatever order the two are written out in.
+            [tooNarrowForOneRow]: { "&&": { flex: "1 1 100%" } },
             display: "flex",
             flexDirection: "column",
             justifyContent: "space-between",

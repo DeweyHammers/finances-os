@@ -183,12 +183,23 @@ export function describeMoment(iso: string | null | undefined, now: Date = new D
   return date.getFullYear() === now.getFullYear() ? day : `${day}, ${date.getFullYear()}`;
 }
 
+/**
+ * The two halves of the line under a bank's name, each on its own: "Last
+ * checked 2:10 pm" and "last new transaction 1:52 pm" (one entry only while
+ * nothing was checked yet). The desktop joins them into one line
+ * (`connectionLine`); the phone's Settings is too narrow for that beside the
+ * bank's state and draws one under the other.
+ */
+export function connectionLineParts(row: BankConnectionRow, now: Date = new Date()): string[] {
+  const checked = describeMoment(row.lastCheckedAt, now);
+  if (!checked) return ["Not checked yet"];
+  const latest = describeMoment(row.lastTransactionAt, now);
+  return [`Last checked ${checked}`, latest ? `last new transaction ${latest}` : "no new transactions yet"];
+}
+
 /** The line under a bank's name: "Last checked 2:10 pm · last new transaction 1:52 pm". */
 export function connectionLine(row: BankConnectionRow, now: Date = new Date()): string {
-  const checked = describeMoment(row.lastCheckedAt, now);
-  if (!checked) return "Not checked yet";
-  const latest = describeMoment(row.lastTransactionAt, now);
-  return `Last checked ${checked} · ${latest ? `last new transaction ${latest}` : "no new transactions yet"}`;
+  return connectionLineParts(row, now).join(" · ");
 }
 
 // ── Account tiles ───────────────────────────────────────────────────────────

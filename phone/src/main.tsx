@@ -1,8 +1,9 @@
 /**
  * main.tsx — the phone app's entry point: the providers, then App.tsx.
  *
- *   ThemeProvider        the SAME theme object as the desktop
- *                        (renderer/app/theme.ts): one palette for both apps
+ *   ThemeProvider        the desktop's theme (renderer/app/theme.ts: one
+ *                        palette for both apps) with the phone's few own
+ *                        sizes laid over it (theme.ts)
  *   QueryClientProvider  TanStack Query: caching and refetching of what the
  *                        screens read
  *   ConnectionProvider   the one connection to the cloud database + its status
@@ -14,10 +15,10 @@ import { createRoot } from "react-dom/client";
 import { CssBaseline, ThemeProvider } from "@mui/material";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HashRouter } from "react-router";
-import { theme } from "../../renderer/app/theme";
 import { App } from "./App";
 import { ToastProvider } from "./components/Toast";
 import { ConnectionProvider } from "./data/ConnectionProvider";
+import { theme } from "./theme";
 
 const queryClient = new QueryClient({
   defaultOptions: {

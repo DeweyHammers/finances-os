@@ -9,6 +9,15 @@ page" → Built) were never put to him as a list and stand as built. What is
 left is watching it on the real bank (see the end of "Order of work") and
 taking the spike's job down.**
 
+**Status, 2026-12-23: the spike is down.** After a few days of use (the real
+job's notifications arrived on the phone for a purchase and for a paycheck,
+and both were answered there) the user ran the two take-down commands: the
+spike's bank connection is removed at the connector and its cloud job is
+deleted. `cloud/spike/` stays in the repo as the record. The same day's
+fixes are 0.25.1. One thing this file had left "not verified" is now known,
+see "The free plan counts connections" below: a removed connection does NOT
+give its place back.
+
 How to read this file now. It began as a draft for discussion and grew into
 the record of the build. The status notes below this line are in the order
 things happened, oldest first. "Decided" is what the user agreed to. The
@@ -915,7 +924,9 @@ of the job's own work (no name or amount was looked at):
 Still unseen on the real connection: a purchase the import itself creates
 (and with it the inbox on real data), a posting, log in again, remove, and
 CPU time per run. The connector now counts two connections for this bank —
-the spike's and this one — until the spike is taken down.
+the spike's and this one — until the spike is taken down. *(2026-12-23: the
+spike is down and the connector still counts two of ten. Its count is of
+connections created, not of those that exist.)*
 
 ### Connections in Settings (decided: point 14; the design is proposed)
 
@@ -970,6 +981,16 @@ and its state — working, or "the bank wants you to log in again".
   Whether a removed one gives its place back is not verified — to read in
   the connector's terms before the button exists, and the section shows
   how many are used.
+  **Read on 2026-12-23: it does not.** The connector's billing docs and its
+  help article on the Trial plan both say that removing a connection made
+  on that plan does not allow another to be made; the ten are connections
+  ever created. Seen on the real account the same day: the spike's
+  connection was removed and the dashboard stayed at two of ten. So each
+  "Add a bank" uses a place for good, and Remove followed by Add uses a
+  second one. Neither built nor decided: a warning on the Remove button,
+  and showing how many places are used (the job cannot read that number
+  from the connector; it could only count what it has made itself). Not
+  checked on the real account: that "Log in again" leaves the count alone.
 
 ### The notification
 
@@ -1016,7 +1037,10 @@ this has run for real. **Deployed and live since the night of 2026-12-19**
 the push project's key), the installed desktop app at 0.23.0, the new phone
 build installed and one phone switched on. **Not seen yet: a real purchase
 announced by the real job**; until it has been, the spike's job stays up
-(and a purchase is announced twice, once by each).
+(and a purchase is announced twice, once by each). *(Seen since: the user
+reported on 2026-12-23 that notifications for a purchase and for a paycheck
+had arrived and been answered on the phone, and took the spike down that
+day.)*
 
 *As it was built:* tried on this PC only — the job with a made-up
 connector and a made-up push service, the demo desktop app, and the phone's

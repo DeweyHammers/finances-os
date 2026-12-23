@@ -265,6 +265,16 @@ describe("once the connection is set up", () => {
       "Garden CentreMoney out→Its Plan item was deleted",
       "MegamartMoney out→Always ask",
     ]);
+
+    // One card: the heading (with how many there are) and the description
+    // stay put, and only the list under them holds the rules — it is the part
+    // that scrolls once there are more than fit.
+    const card = screen.getByTestId("bank-rules");
+    const list = within(card).getByTestId("bank-rules-list");
+    expect(within(card).getByTestId("bank-rules-count").textContent).toBe("5");
+    expect(within(list).getAllByTestId("bank-rule")).toHaveLength(5);
+    expect(list.contains(within(card).getByText("Rules"))).toBe(false);
+    expect(list.contains(within(card).getByTestId("bank-rules-count"))).toBe(false);
   });
 
   it("a rule's Plan item can be changed, and a rule deleted behind a confirm", async () => {

@@ -4,6 +4,13 @@ Throwaway code for the three go / no-go checks of `plans/bank-import.md`.
 Nothing here is part of the app, and nothing here writes to the app's
 database.
 
+**Taken down on 2026-12-23.** The spike's bank connection was removed at the
+connector (`bank-check.mjs disconnect`) and its cloud job deleted (the
+`wrangler delete` line further down). The real import is `cloud/job/`. This
+folder stays as the record of how each check was made. One thing learned at
+the take-down: the connector's free plan counts connections ever created,
+so the removed one did not give its place back.
+
 | File | What it is |
 |---|---|
 | `bank-check.mjs` | The PC's side of every check. `node cloud/spike/bank-check.mjs` lists its commands. |
