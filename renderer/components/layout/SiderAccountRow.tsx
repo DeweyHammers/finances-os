@@ -13,7 +13,8 @@
  * and the balance. It is gone when nothing waits.
  */
 
-import { Box, IconButton, Tooltip, Typography } from "@mui/material";
+import { Box, IconButton, Tooltip } from "@mui/material";
+import { UI } from "../../lib/ui";
 import EditIcon from "@mui/icons-material/Edit";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { formatMoney } from "../../lib/cents";
@@ -54,27 +55,30 @@ export const SiderAccountRow = ({
       onKeyDown={(e) => {
         if (e.key === "Enter") router.push(target);
       }}
+      aria-current={active ? "page" : undefined}
       sx={{
         position: "relative",
         display: "flex",
         alignItems: "center",
-        justifyContent: "space-between",
-        pl: 4,
-        pr: 2,
-        py: 1,
-        mx: 1.5,
-        my: 0.25,
+        // Tight on purpose: name, waiting count and balance share 212px, and
+        // "Checking" must not be cut to "Checki…" when a count is shown.
+        gap: 0.75,
+        height: 34,
+        pl: "30px",
+        pr: 1,
         borderRadius: "8px",
         cursor: "pointer",
-        bgcolor: active ? "rgba(129, 140, 248, 0.15)" : "transparent",
+        fontSize: "0.8125rem",
+        fontWeight: active ? 600 : 500,
+        bgcolor: active ? UI.hover : "transparent",
+        color: active ? UI.text : UI.textSecondary,
         "&:hover": {
-          bgcolor: active
-            ? "rgba(129, 140, 248, 0.20)"
-            : "rgba(129, 140, 248, 0.08)",
+          bgcolor: UI.hover,
+          color: UI.text,
           "& .sider-account-pencil": { opacity: 1 },
         },
         "&:focus-visible": {
-          outline: "2px solid rgba(129, 140, 248, 0.5)",
+          outline: `2px solid ${UI.textMuted}`,
           outlineOffset: -2,
         },
       }}
@@ -98,7 +102,7 @@ export const SiderAccountRow = ({
           transform: "translateY(-50%)",
           opacity: 0,
           transition: "opacity 120ms",
-          color: "primary.light",
+          color: UI.textMuted,
           width: 24,
           height: 24,
           // Touch screens have no hover to reveal it: always visible there,
@@ -108,19 +112,9 @@ export const SiderAccountRow = ({
       >
         <EditIcon sx={{ fontSize: 14 }} />
       </IconButton>
-      <Typography
-        sx={{
-          fontSize: "0.95rem",
-          fontWeight: 600,
-          color: active ? "primary.light" : "white",
-          flex: 1,
-          overflow: "hidden",
-          textOverflow: "ellipsis",
-          whiteSpace: "nowrap",
-        }}
-      >
+      <Box component="span" sx={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
         {name}
-      </Typography>
+      </Box>
       {/* The bank inbox's count: only while something waits. */}
       {waitingCount > 0 && (
         <Tooltip {...tooltipStyleProps(TOOLTIP_AMBER)} placement="top" arrow title={<TooltipBody>{waitingCountLabel(waitingCount)}</TooltipBody>}>
@@ -130,16 +124,15 @@ export const SiderAccountRow = ({
             aria-label={waitingCountLabel(waitingCount)}
             data-testid="sider-inbox-count"
             sx={{
-              ml: 0.75,
-              px: 0.75,
-              minWidth: 18,
+              px: "7px",
+              minWidth: 20,
               textAlign: "center",
               borderRadius: 999,
-              bgcolor: `${TOOLTIP_AMBER}2e`,
-              color: TOOLTIP_AMBER,
-              fontSize: "0.7rem",
-              fontWeight: 900,
-              lineHeight: 1.6,
+              bgcolor: UI.warningSoft,
+              color: UI.warning,
+              fontSize: "0.75rem",
+              fontWeight: 600,
+              lineHeight: "20px",
               fontVariantNumeric: "tabular-nums",
               flexShrink: 0,
             }}
@@ -148,17 +141,9 @@ export const SiderAccountRow = ({
           </Box>
         </Tooltip>
       )}
-      <Typography
-        sx={{
-          fontSize: "0.9rem",
-          fontWeight: 700,
-          color: active ? "primary.light" : "white",
-          fontVariantNumeric: "tabular-nums",
-          ml: 1,
-        }}
-      >
+      <Box component="span" sx={{ ml: "auto", flexShrink: 0 }}>
         {formatMoney(balanceCents)}
-      </Typography>
+      </Box>
     </Box>
   );
 };

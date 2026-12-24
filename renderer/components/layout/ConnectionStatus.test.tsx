@@ -25,9 +25,9 @@ import {
 } from "../../lib/use-connection-status";
 import { ConnectionStatus } from "./ConnectionStatus";
 
-// jsdom reports the computed border colour as rgba(r, g, b, a).
-const AMBER = "rgba(251, 191, 36";
-const GREEN = "rgba(61, 188, 131";
+// The state colours of the row (renderer/lib/ui.ts: mint and amber).
+const AMBER = "#f5c451";
+const GREEN = "#3ddc97";
 
 const synced = {
   configured: true,
@@ -65,8 +65,12 @@ async function mountRow() {
   return view;
 }
 
-/** The sider card's border carries the state's colour (`${color}55`). */
-const cardColor = () => getComputedStyle(screen.getByTestId("sync-status")).borderColor;
+/**
+ * The state's colour. Since the graphite redesign (Dec 2026) the row is a
+ * plain line — a dot or the spinning arrows in that colour, no bordered card —
+ * and carries the colour as an attribute.
+ */
+const cardColor = () => screen.getByTestId("sync-status").getAttribute("data-state-color") ?? "";
 
 describe("ConnectionStatus while a sync runs", () => {
   it("turns the whole row amber 'Syncing…' after a save, then back to green 'Synced'", async () => {

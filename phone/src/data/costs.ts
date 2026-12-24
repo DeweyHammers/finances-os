@@ -4,7 +4,7 @@
  *
  * Three lists, each with its total:
  *   Bills          name · amount · "Due 15th" (+ the amber temporary-amount line)
- *   Personal       name · amount · cadence ("Every Week", "Week 2", "Due 5th")
+ *   Personal       name · amount · cadence ("Every week", "Week 2", "Due 5th")
  *   Yearly costs   name · amount · "Mar 15"
  *
  * NO WORDING AND NO ARITHMETIC OF ITS OWN:
@@ -14,7 +14,7 @@
  *     (renderer/lib/overview-model.ts), asked for THIS calendar month — so the
  *     Bills total counts each bill at what it costs this month (a temporary
  *     amount instead of the regular one), and the Personal total counts an
- *     "Every Week" item once per pay week this month has.
+ *     "Every week" item once per pay week this month has.
  * This file only reads the rows, orders them as the desktop's lists do and
  * turns dollars into cents for the screen.
  *
@@ -67,7 +67,7 @@ export interface PersonalCost {
   id: string;
   name: string;
   amountCents: number;
-  /** "Every Week", "Split Monthly", "Week 2" or "Due 5th". */
+  /** "Every week", "Split monthly", "Week 2" or "Due 5th". */
   cadence: string;
   /** True for the pay-week cadences (drawn as a chip), false for a plain day of the month. */
   cadenceIsChip: boolean;

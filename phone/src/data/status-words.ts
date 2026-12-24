@@ -9,12 +9,14 @@
  *
  * Pure, so the wording is pinned by a test.
  */
+import { UI } from "../../../renderer/lib/ui";
 import type { ConnectionStatus } from "./connection";
 
-export const STATUS_GREEN = "#3DBC83";
-export const STATUS_AMBER = "#fbbf24";
-export const STATUS_RED = "#f43f5e";
-export const STATUS_GREY = "#64748b";
+// The shared tokens (renderer/lib/ui.ts), under the names the states use.
+export const STATUS_GREEN = UI.positive;
+export const STATUS_AMBER = UI.warning;
+export const STATUS_RED = UI.negative;
+export const STATUS_GREY = UI.textMuted;
 
 export interface StatusWords {
   color: string;

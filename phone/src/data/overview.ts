@@ -1,192 +1,35 @@
 /**
- * overview.ts — everything the Overview tab shows for one month, as plain
- * data, plus the hook that reads it (plans/phone-app.md → "Screens" 1).
+ * overview.ts — the hook that reads everything the Overview tab shows for one
+ * month (plans/phone-app.md → "Screens" 1).
  *
  * NO ARITHMETIC LIVES HERE. Every number and every word comes from
- * renderer/lib/overview-model.ts — the desktop Overview's own calculations,
- * which its three sections (Cash Flow, Bills, Personal) call too. This file
- * only does the plumbing the desktop's OverviewPage does: read the rows, pick
- * the primary income, hand everything to those functions, and group the
- * answers by pay week (the phone draws one card per pay week; the desktop
- * draws one section per kind of thing).
+ * renderer/lib/overview-model.ts, and `buildOverview` — which runs those
+ * calculations for one month and hands back one object per pay week — is
+ * renderer/lib/overview-build.ts, the function the desktop's Overview calls
+ * too (it was written here first and moved there with the graphite redesign).
+ * This file reads the rows, decides which month to open on, and passes the
+ * builder's names on so the phone's screens have one place to import from.
  *
- * The plumbing is where a phone-only mistake could hide, so it is pinned by
- * overview.parity.test.tsx against the desktop's rendered sections:
- *   - BillSplit rows must keep `occurrenceCoord` (dropping it folds a bill's
- *     second firing into its first — CLAUDE.md → "Plan-page mapping invariant");
+ * What the reading must get right (pinned by overview.parity.test.tsx):
  *   - the helpers read the viewed month's BillSplit rows AND the month
  *     before's (what it saved ahead for this month's first pay week), so both
  *     are fetched — but not all 36 planned months, as the desktop does: the
  *     phone reads over the network;
- *   - IncomeOverride and BillOverride rows must be passed to every call (a
- *     short week, a temporary bill amount).
+ *   - IncomeOverride and BillOverride rows must reach the builder (a short
+ *     week, a temporary bill amount).
  *
  * Read-only: nothing here writes.
  */
 import { useEffect, useMemo, useState } from "react";
-import {
-  billsMonthlyTotal,
-  computeCashFlow,
-  computePersonalWeeks,
-  describeAllocatedBill,
-  effectiveOverviewSettings,
-  personalMonthlyTotal,
-  resolveOverviewView,
-  resolvePeriodBills,
-  viewPayWeekCount,
-  yearlyCostsTotal,
-  type AllocatedBill,
-  type BillCardText,
-  type CashFlowWeek,
-  type OverviewBill,
-  type OverviewPersonal,
-  type OverviewView,
-  type PersonalWeek,
-} from "../../../renderer/lib/overview-model";
-import { monthKeyOf, type BillSplitRecord, type PayPeriod } from "../../../renderer/lib/pay-period-utils";
+import { buildOverview, primaryIncomeOf, type MonthRef, type OverviewModel } from "../../../renderer/lib/overview-build";
+import { effectiveOverviewSettings, resolveOverviewView } from "../../../renderer/lib/overview-model";
+import { monthKeyOf } from "../../../renderer/lib/pay-period-utils";
 import { useList } from "./queries";
+
+export * from "../../../renderer/lib/overview-build";
 
 /** A row as the data layer returns it (through JSON, like the desktop's API). */
 type Row = Record<string, unknown>;
-
-/** A calendar month. `month` is 0-based (January = 0), as everywhere in renderer/lib. */
-export interface MonthRef {
-  year: number;
-  month: number;
-}
-
-/** The rows the Overview is computed from — what the desktop's OverviewPage reads. */
-export interface OverviewRows {
-  /** The AppSettings "global" row, or `{}` before the first save (the surplus target then defaults). */
-  settings: Row;
-  incomes: Row[];
-  incomeOverrides: Row[];
-  bills: Row[];
-  billOverrides: Row[];
-  personals: Row[];
-  yearlyCosts: Row[];
-  /** BillSplit rows of the viewed month and the month before it. More months are harmless. */
-  splitRows: Row[];
-}
-
-/** One bill card: the allocation and its wording. */
-export interface OverviewBillCard {
-  row: AllocatedBill<OverviewBill>;
-  text: BillCardText;
-}
-
-/** One pay week: its money, its bill cards and its personal cards. */
-export interface OverviewWeek {
-  period: PayPeriod;
-  /** Income, expenses and surplus (DOLLARS, as the desktop's cash-flow cards have them). */
-  cash: CashFlowWeek;
-  bills: OverviewBillCard[];
-  /** Sum of the bill cards, in cents (the desktop's "TOTAL:" of the Bills section). */
-  billsSubtotalCents: number;
-  personal: PersonalWeek<OverviewPersonal>;
-}
-
-export interface OverviewModel {
-  view: OverviewView;
-  /** Every pay week of the month, in calendar order. */
-  weeks: OverviewWeek[];
-  /** The pay week that covers today, when the viewed month has it. */
-  currentWeek: OverviewWeek | null;
-  /** The month's surplus: the sum of the weeks' (dollars). */
-  monthSurplus: number;
-  /** The three summary numbers (dollars): bills and personal per MONTH, yearly costs per YEAR. */
-  totals: { billsMonthly: number; personalMonthly: number; yearly: number };
-}
-
-/** The primary income: its payday and cycle define the pay weeks. */
-export const primaryIncomeOf = (incomes: Row[]): Row | undefined => incomes.find((income) => income.isPrimary);
-
-/**
- * BillSplit rows in the strict shape the shared helpers take — the same
- * mapping as the desktop's OverviewPage. `occurrenceCoord` MUST survive it.
- */
-export function toSplitRecords(rows: Row[]): BillSplitRecord[] {
-  return rows.map((r) => ({
-    billId: String(r.billId),
-    monthKey: String(r.monthKey),
-    weekIndex: Number(r.weekIndex),
-    amountCents: Number(r.amountCents),
-    occurrenceCoord: Number(r.occurrenceCoord ?? 0),
-  }));
-}
-
-/**
- * The Overview of one month. `null` when there is no primary income: without
- * a payday there are no pay weeks to show (the desktop shows "No Income Added
- * Yet" then).
- */
-export function buildOverview(rows: OverviewRows, viewed: MonthRef, today: Date): OverviewModel | null {
-  const primaryIncome = primaryIncomeOf(rows.incomes);
-  if (!primaryIncome) return null;
-
-  // The primary income's cadence, merged into the settings as the desktop does.
-  const settings = effectiveOverviewSettings(rows.settings, primaryIncome);
-  const splits = toSplitRecords(rows.splitRows);
-  const bills = rows.bills as unknown as OverviewBill[];
-  const personals = rows.personals as unknown as OverviewPersonal[];
-  const { year, month } = viewed;
-
-  const view = resolveOverviewView(settings, year, month, today);
-
-  // The desktop's three sections, each asked exactly as its component asks.
-  const cashFlow = computeCashFlow({
-    settings,
-    bills,
-    personalBills: personals,
-    incomes: rows.incomes,
-    incomeOverrides: rows.incomeOverrides,
-    billOverrides: rows.billOverrides,
-    viewYear: year,
-    viewMonth: month,
-    splits,
-    today,
-  });
-  const personal = computePersonalWeeks<OverviewPersonal>({
-    personalBills: personals,
-    bills,
-    incomes: rows.incomes,
-    incomeOverrides: rows.incomeOverrides,
-    billOverrides: rows.billOverrides,
-    settings,
-    viewYear: year,
-    viewMonth: month,
-    splits,
-    today,
-  });
-
-  // …regrouped by pay week. All three are built from the same `periods`, so
-  // index i is the same pay week in each.
-  const weeks = view.periods.map((period, i): OverviewWeek => {
-    const billCards = resolvePeriodBills(bills, period, view, splits, rows.billOverrides).map((row) => ({
-      row,
-      text: describeAllocatedBill(row, view),
-    }));
-    return {
-      period,
-      cash: cashFlow.periodData[i],
-      bills: billCards,
-      billsSubtotalCents: billCards.reduce((sum, card) => sum + card.row.amountCents, 0),
-      personal: personal.weeks[i],
-    };
-  });
-
-  return {
-    view,
-    weeks,
-    currentWeek: weeks.find((week) => week.period.isCurrent) ?? null,
-    monthSurplus: cashFlow.totalAllowance,
-    totals: {
-      billsMonthly: billsMonthlyTotal(rows.bills, rows.billOverrides, year, month),
-      personalMonthly: personalMonthlyTotal(rows.personals, viewPayWeekCount(primaryIncome, year, month, today)),
-      yearly: yearlyCostsTotal(rows.yearlyCosts),
-    },
-  };
-}
 
 /** The month before / after a month. */
 export function shiftMonth({ year, month }: MonthRef, by: number): MonthRef {

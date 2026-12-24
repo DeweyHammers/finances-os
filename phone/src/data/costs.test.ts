@@ -105,9 +105,9 @@ describe("buildCosts — personal", () => {
   it("lists the expenses in the database's order with their cadence", () => {
     const { rows } = buildCosts(ROWS, FIXTURE_TODAY).personal;
     expect(rows.map((p) => [p.name, p.amountCents, p.cadence, p.cadenceIsChip])).toEqual([
-      ["Gas", 4000, "Every Week", true],
+      ["Gas", 4000, "Every week", true],
       ["Haircut", 3000, "Week 2", true],
-      ["Fun money", 12000, "Split Monthly", true],
+      ["Fun money", 12000, "Split monthly", true],
     ]);
   });
 
@@ -117,7 +117,7 @@ describe("buildCosts — personal", () => {
     expect([row.cadence, row.cadenceIsChip]).toEqual(["Due 22nd", false]);
   });
 
-  it("counts an Every Week amount once per pay week of this month", () => {
+  it("counts an every-week amount once per pay week of this month", () => {
     // November 2026 has four Wednesdays: 40 × 4 + 30 + 120.
     const november = buildCosts(ROWS, FIXTURE_TODAY).personal;
     expect([november.payWeekCount, november.totalCents, november.hasWeekly]).toEqual([4, 31000, true]);

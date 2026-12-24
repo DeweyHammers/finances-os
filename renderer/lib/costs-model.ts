@@ -17,6 +17,7 @@
  * No React, no MUI — only strings and comparisons. Pinned by costs-model.test.ts.
  */
 import { getOrdinal } from "./date-utils";
+import { formatDollars } from "./cents";
 import { SHORT_MONTHS } from "./constants";
 import { formatBillOverrideRange, groupBillOverrideRanges } from "./bill-overrides";
 import type { BillOverrideLike } from "./pay-period-utils";
@@ -41,7 +42,7 @@ export function billTemporaryAmountLine(
   const ranges = groupBillOverrideRanges(overrides, billId, thisMonth);
   if (ranges.length === 0) return null;
   const more = ranges.length > 1 ? ` +${ranges.length - 1} more` : "";
-  return `$${ranges[0].amount.toFixed(2)} · ${formatBillOverrideRange(ranges[0])}${more}`;
+  return `${formatDollars(ranges[0].amount)} · ${formatBillOverrideRange(ranges[0])}${more}`;
 }
 
 /** The fields of a Personal row that decide when it comes out. */
@@ -54,7 +55,7 @@ export interface PersonalScheduleFields {
 
 /** How a personal expense's cadence is shown. */
 export interface PersonalSchedule {
-  /** "Split Monthly", "Every Week", "Week 2" or "Due 5th". */
+  /** "Split monthly", "Every week", "Week 2" or "Due 5th". */
   text: string;
   /**
    * True for the three pay-week cadences, which the lists draw as an indigo
@@ -69,8 +70,8 @@ export interface PersonalSchedule {
  * order decides: split > weekly > pay week N > day of the month.
  */
 export function personalSchedule(row: PersonalScheduleFields): PersonalSchedule {
-  if (row.splitAcrossWeeks) return { text: "Split Monthly", chip: true };
-  if (row.repeatWeekly) return { text: "Every Week", chip: true };
+  if (row.splitAcrossWeeks) return { text: "Split monthly", chip: true };
+  if (row.repeatWeekly) return { text: "Every week", chip: true };
   if (row.weekOfMonth != null) return { text: `Week ${row.weekOfMonth}`, chip: true };
   return { text: `Due ${dayWithOrdinal(row.dueDate)}`, chip: false };
 }

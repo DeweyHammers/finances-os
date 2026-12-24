@@ -9,9 +9,9 @@
  */
 
 import { Button } from "@mui/material";
-import ScienceIcon from "@mui/icons-material/Science";
+import ScienceIcon from "@mui/icons-material/ScienceOutlined";
+import { UI } from "../../lib/ui";
 import { useSandbox } from "./SandboxContext";
-import { SANDBOX_AMBER } from "./SandboxBanner";
 
 export const SandboxButton = () => {
   const { status, busy, run } = useSandbox();
@@ -22,24 +22,13 @@ export const SandboxButton = () => {
   return (
     <Button
       variant="outlined"
-      size="small"
-      disableElevation
-      startIcon={<ScienceIcon sx={{ fontSize: 14 }} />}
+      // A quiet row button like its neighbours in Settings → Data; only the
+      // flask is amber, the colour of the strip that entering puts above
+      // every page.
+      startIcon={<ScienceIcon sx={{ fontSize: "18px !important", color: UI.warning }} />}
       disabled={busy}
       onClick={() => run("enter")}
-      // Same shell as the Optimize button beside it, in amber so it reads as
-      // "experiment" rather than "plan".
-      sx={{
-        fontWeight: 800,
-        borderRadius: 2,
-        fontSize: "0.75rem",
-        borderColor: "rgba(251, 191, 36, 0.35)",
-        color: SANDBOX_AMBER,
-        "&:hover": {
-          borderColor: SANDBOX_AMBER,
-          bgcolor: "rgba(251, 191, 36, 0.08)",
-        },
-      }}
+      sx={{ minHeight: 36 }}
     >
       Try a sandbox
     </Button>

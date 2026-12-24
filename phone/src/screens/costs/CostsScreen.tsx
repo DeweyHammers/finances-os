@@ -2,12 +2,12 @@
  * CostsScreen — the Costs tab (plans/phone-app.md → "Screens" 4): the
  * desktop's Bills, Personal and Yearly Costs pages on one screen, read-only.
  *
- * One card per list, each with its total in the head:
+ * One card per list, each with its count and its total in the head:
  *   Bills          per month — name, amount, "Due 15th"; a bill with a
  *                  temporary amount carries the desktop's amber line under
  *                  its regular amount ("$40.00 · Dec 2026 – Feb 2027");
  *   Personal       per month — name, amount and when it comes out ("Every
- *                  Week", "Week 2", "Split Monthly", "Due 5th");
+ *                  Week", "Week 2", "Split monthly", "Due 5th");
  *   Yearly costs   per YEAR — name, amount, "Mar 15".
  * A card's head opens and closes it (three long lists on one phone screen),
  * all three start open.
@@ -15,7 +15,7 @@
  * The totals are the Overview's three summary numbers for this calendar
  * month, so two things need a sentence when they apply: the Bills total
  * counts a temporary amount ("Usually $1,165.00 …"), and the Personal total
- * counts an "Every Week" amount once per pay week of this month.
+ * counts an "Every week" amount once per pay week of this month.
  *
  * Deliberately NOT here: adding, editing, deleting. Costs are managed in the
  * desktop app (plans/phone-app.md → "Decisions"), and an empty list says so
@@ -27,28 +27,20 @@
  */
 import { useState, type ReactNode } from "react";
 import { Box, ButtonBase, Collapse, Typography } from "@mui/material";
-import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
-import CloudOffIcon from "@mui/icons-material/CloudOff";
-import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
-import PersonIcon from "@mui/icons-material/Person";
-import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
+import CloudOffIcon from "@mui/icons-material/CloudOffOutlined";
+import ArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
+import ArrowRightIcon from "@mui/icons-material/KeyboardArrowRight";
 import { formatMoney } from "../../../../renderer/lib/cents";
 import { COSTS_EMPTY_WORDS, type CostsEmptyWords } from "../../../../renderer/lib/costs-model";
+import { HAIRLINE_BORDER, UI, moneySx, pillSx } from "../../../../renderer/lib/ui";
 import { ScreenMessage, SkeletonRows } from "../../components/ConnectionGate";
 import { useCosts, type CostsModel } from "../../data/costs";
 import { useToday } from "../../data/overview";
-
-/** The three lists' colours — the desktop's (its summary tiles and empty states). */
-const ROSE = "#f43f5e";
-const INDIGO = "#818cf8";
-const GREEN = "#3DBC83";
-/** The desktop's warning colour (TOOLTIP_AMBER) — the temporary-amount line. */
-const AMBER = "#fbbf24";
-const HAIRLINE = "1px solid rgba(148, 163, 184, 0.14)";
+import { SCREEN_GAP, amountSx, chevronSx, footNoteSx, nameSx, phoneCardSx, phoneHeadSx, subSx } from "../../ui";
 
 type SectionKey = "bills" | "personal" | "yearly";
 
-/** "6 bills" / "1 bill" — how many rows a list has, in the head of its card. */
+/** "6 bills" / "1 bill" — how many rows a list has, for a screen reader (the head shows the number alone). */
 const countOf = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 // ── A row ────────────────────────────────────────────────────────────────────
@@ -59,10 +51,10 @@ const countOf = (n: number, one: string, many: string) => `${n} ${n === 1 ? one 
  */
 function CostRow({ id, name, amountCents, detail, under }: { id: string; name: string; amountCents: number; detail: ReactNode; under?: ReactNode }) {
   return (
-    <Box data-testid="cost-row" data-id={id} sx={{ display: "flex", alignItems: "flex-start", gap: 1.5, py: 1.1, minHeight: 48 }}>
+    <Box data-testid="cost-row" data-id={id} sx={{ display: "flex", alignItems: "center", gap: 1.5, px: 2, py: 1.375, minHeight: 52, borderTop: HAIRLINE_BORDER }}>
       <Box sx={{ flex: 1, minWidth: 0 }}>
         {/* A long name wraps: an ellipsis would hide which bill it is. */}
-        <Typography data-testid="cost-name" sx={{ fontSize: "0.95rem", fontWeight: 600, lineHeight: 1.3, overflowWrap: "anywhere" }}>
+        <Typography data-testid="cost-name" sx={{ ...nameSx, overflowWrap: "anywhere" }}>
           {name}
         </Typography>
         <Box data-testid="cost-detail" sx={{ mt: 0.25 }}>
@@ -70,7 +62,7 @@ function CostRow({ id, name, amountCents, detail, under }: { id: string; name: s
         </Box>
       </Box>
       <Box sx={{ flexShrink: 0, maxWidth: "62%", textAlign: "right" }}>
-        <Typography data-testid="cost-amount" sx={{ fontSize: "0.95rem", fontWeight: 700, color: "primary.light", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
+        <Typography data-testid="cost-amount" sx={amountSx}>
           {formatMoney(amountCents)}
         </Typography>
         {under}
@@ -81,26 +73,13 @@ function CostRow({ id, name, amountCents, detail, under }: { id: string; name: s
 
 /** The grey line under a name: "Due 15th", "Mar 15". */
 function PlainDetail({ text }: { text: string }) {
-  return <Typography sx={{ fontSize: "0.78rem", color: "text.secondary" }}>{text}</Typography>;
+  return <Typography sx={{ ...subSx, mt: 0 }}>{text}</Typography>;
 }
 
-/** A pay-week cadence as the desktop's indigo chip: "Every Week", "Week 2", "Split Monthly". */
+/** A pay-week cadence as a violet pill (violet = personal): "Every week", "Week 2", "Split monthly". */
 function CadenceChip({ text }: { text: string }) {
   return (
-    <Box
-      component="span"
-      sx={{
-        display: "inline-block",
-        px: 0.9,
-        py: 0.15,
-        borderRadius: "999px",
-        bgcolor: "rgba(129, 140, 248, 0.15)",
-        color: INDIGO,
-        fontSize: "0.7rem",
-        fontWeight: 800,
-        letterSpacing: "0.02em",
-      }}
-    >
+    <Box component="span" sx={{ ...pillSx("personal"), height: 20, px: 1, fontSize: "0.6875rem", mt: 0.25 }}>
       {text}
     </Box>
   );
@@ -108,10 +87,10 @@ function CadenceChip({ text }: { text: string }) {
 
 // ── A list ───────────────────────────────────────────────────────────────────
 
-/** A sentence above a list's rows that explains its total. */
-function SectionNote({ color, children }: { color?: string; children: ReactNode }) {
+/** A sentence above a list's rows that explains its total. Amber when it is about a temporary amount. */
+function SectionNote({ warning, children }: { warning?: boolean; children: ReactNode }) {
   return (
-    <Typography data-testid="section-note" sx={{ fontSize: "0.78rem", color: color ?? "text.secondary", py: 1, borderBottom: HAIRLINE }}>
+    <Typography data-testid="section-note" sx={{ ...subSx, mt: 0, lineHeight: 1.45, color: warning ? UI.warning : UI.textSecondary, px: 2, py: 1.25, borderTop: HAIRLINE_BORDER }}>
       {children}
     </Typography>
   );
@@ -120,9 +99,9 @@ function SectionNote({ color, children }: { color?: string; children: ReactNode 
 /** What a list says while it has no rows: the desktop's headline and explanation. */
 function SectionEmpty({ words }: { words: CostsEmptyWords }) {
   return (
-    <Box data-testid="section-empty" sx={{ py: 1.75 }}>
-      <Typography sx={{ fontSize: "0.92rem", fontWeight: 700 }}>{words.title}</Typography>
-      <Typography sx={{ fontSize: "0.82rem", color: "text.secondary", mt: 0.5 }}>{words.description}</Typography>
+    <Box data-testid="section-empty" sx={{ px: 2, py: 2, borderTop: HAIRLINE_BORDER }}>
+      <Typography sx={nameSx}>{words.title}</Typography>
+      <Typography sx={{ ...subSx, lineHeight: 1.45, mt: 0.5 }}>{words.description}</Typography>
     </Box>
   );
 }
@@ -130,10 +109,10 @@ function SectionEmpty({ words }: { words: CostsEmptyWords }) {
 interface SectionCardProps {
   section: SectionKey;
   title: string;
-  icon: ReactNode;
-  accent: string;
-  /** "6 bills" */
-  count: string;
+  /** How many rows the list has. */
+  count: number;
+  /** The same in words, for a screen reader: "6 bills". */
+  countWords: string;
   totalCents: number;
   /** "per month" / "per year" */
   per: string;
@@ -143,54 +122,37 @@ interface SectionCardProps {
 }
 
 /** A list as a card. Its head — name, how many, total — opens and closes it. */
-function SectionCard({ section, title, icon, accent, count, totalCents, per, open, onToggle, children }: SectionCardProps) {
+function SectionCard({ section, title, count, countWords, totalCents, per, open, onToggle, children }: SectionCardProps) {
+  const Arrow = open ? ArrowDownIcon : ArrowRightIcon;
   return (
-    <Box
-      data-testid="costs-section"
-      data-section={section}
-      data-expanded={open ? "true" : "false"}
-      sx={{ borderRadius: 2, bgcolor: "background.paper", border: HAIRLINE, overflow: "hidden" }}
-    >
-      <ButtonBase
-        aria-expanded={open}
-        onClick={onToggle}
-        sx={{ width: "100%", minHeight: 60, pl: 2, pr: 1, py: 1, display: "flex", alignItems: "center", gap: 1.25, textAlign: "left" }}
-      >
-        <Box sx={{ display: "flex", flexShrink: 0, color: accent, "& svg": { fontSize: 22 } }}>{icon}</Box>
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography sx={{ fontSize: "1rem", fontWeight: 800, lineHeight: 1.25 }}>{title}</Typography>
-          <Typography data-testid="section-count" sx={{ fontSize: "0.74rem", color: "text.secondary" }}>
+    <Box data-testid="costs-section" data-section={section} data-expanded={open ? "true" : "false"} sx={phoneCardSx}>
+      <ButtonBase aria-expanded={open} onClick={onToggle} sx={{ ...phoneHeadSx, justifyContent: "flex-start", width: "100%", minHeight: 60, gap: 1, textAlign: "left" }}>
+        <Arrow sx={chevronSx} />
+        <Typography component="span" sx={{ fontSize: "1rem", fontWeight: 600 }}>
+          {title}
+          {/* "Bills · 8": the dot is drawn, the number is the text. */}
+          <Box
+            component="span"
+            data-testid="section-count"
+            aria-label={countWords}
+            sx={{ fontSize: "0.8125rem", fontWeight: 400, color: UI.textMuted, "&::before": { content: '" · "' } }}
+          >
             {count}
-          </Typography>
-        </Box>
-        <Box sx={{ flexShrink: 0, textAlign: "right" }}>
-          <Typography data-testid="section-total" sx={{ fontSize: "1rem", fontWeight: 800, lineHeight: 1.25, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
+          </Box>
+        </Typography>
+        <Box sx={{ ml: "auto", flexShrink: 0, textAlign: "right" }}>
+          <Typography data-testid="section-total" sx={{ ...moneySx, fontSize: "1rem", lineHeight: 1.25, whiteSpace: "nowrap" }}>
             {formatMoney(totalCents)}
           </Typography>
-          <Typography sx={{ fontSize: "0.74rem", color: "text.secondary" }}>{per}</Typography>
+          {/* The three totals are not the same kind of number: two are a month's, one a year's. */}
+          <Typography sx={{ fontSize: "0.75rem", fontWeight: 400, color: UI.textMuted }}>{per}</Typography>
         </Box>
-        <ExpandMoreIcon sx={{ color: "text.secondary", flexShrink: 0, transition: "transform 150ms", transform: open ? "rotate(180deg)" : "none" }} />
       </ButtonBase>
 
       <Collapse in={open} unmountOnExit>
-        <Box data-testid="section-rows" sx={{ px: 2, pb: 0.5, borderTop: HAIRLINE }}>
-          {children}
-        </Box>
+        <Box data-testid="section-rows">{children}</Box>
       </Collapse>
     </Box>
-  );
-}
-
-/** Rows with a hairline between them. */
-function Rows({ children }: { children: ReactNode[] }) {
-  return (
-    <>
-      {children.map((row, index) => (
-        <Box key={index} sx={{ borderTop: index === 0 ? "none" : HAIRLINE }}>
-          {row}
-        </Box>
-      ))}
-    </>
   );
 }
 
@@ -202,9 +164,8 @@ function BillsCard({ model, open, onToggle }: { model: CostsModel; open: boolean
     <SectionCard
       section="bills"
       title="Bills"
-      icon={<ReceiptLongIcon />}
-      accent={ROSE}
-      count={countOf(rows.length, "bill", "bills")}
+      count={rows.length}
+      countWords={countOf(rows.length, "bill", "bills")}
       totalCents={totalCents}
       per="per month"
       open={open}
@@ -213,11 +174,10 @@ function BillsCard({ model, open, onToggle }: { model: CostsModel; open: boolean
       {rows.length === 0 && <SectionEmpty words={COSTS_EMPTY_WORDS.bills} />}
       {/* The total is this month's: say so when a temporary amount makes it differ from the usual one. */}
       {totalCents !== regularTotalCents && (
-        <SectionNote color={AMBER}>
+        <SectionNote warning>
           Usually {formatMoney(regularTotalCents)} — a temporary amount counts in {model.monthLabel}.
         </SectionNote>
       )}
-      <Rows>
         {rows.map((bill) => (
           <CostRow
             key={bill.id}
@@ -227,14 +187,13 @@ function BillsCard({ model, open, onToggle }: { model: CostsModel; open: boolean
             detail={<PlainDetail text={bill.due} />}
             under={
               bill.temporary && (
-                <Typography data-testid="cost-temporary" sx={{ fontSize: "0.74rem", fontWeight: 700, color: AMBER, mt: 0.25 }}>
+                <Typography data-testid="cost-temporary" sx={{ ...subSx, color: UI.warning }}>
                   {bill.temporary}
                 </Typography>
               )
             }
           />
         ))}
-      </Rows>
     </SectionCard>
   );
 }
@@ -245,9 +204,8 @@ function PersonalCard({ model, open, onToggle }: { model: CostsModel; open: bool
     <SectionCard
       section="personal"
       title="Personal"
-      icon={<PersonIcon />}
-      accent={INDIGO}
-      count={countOf(rows.length, "expense", "expenses")}
+      count={rows.length}
+      countWords={countOf(rows.length, "expense", "expenses")}
       totalCents={totalCents}
       per="per month"
       open={open}
@@ -257,10 +215,9 @@ function PersonalCard({ model, open, onToggle }: { model: CostsModel; open: bool
       {/* Why the total is more than the rows add up to. */}
       {hasWeekly && (
         <SectionNote>
-          An Every Week amount counts once per pay week — {model.monthLabel} has {payWeekCount}.
+          An every-week amount counts once per pay week — {model.monthLabel} has {payWeekCount}.
         </SectionNote>
       )}
-      <Rows>
         {rows.map((personal) => (
           <CostRow
             key={personal.id}
@@ -270,7 +227,6 @@ function PersonalCard({ model, open, onToggle }: { model: CostsModel; open: bool
             detail={personal.cadenceIsChip ? <CadenceChip text={personal.cadence} /> : <PlainDetail text={personal.cadence} />}
           />
         ))}
-      </Rows>
     </SectionCard>
   );
 }
@@ -281,20 +237,17 @@ function YearlyCard({ model, open, onToggle }: { model: CostsModel; open: boolea
     <SectionCard
       section="yearly"
       title="Yearly costs"
-      icon={<CalendarMonthIcon />}
-      accent={GREEN}
-      count={countOf(rows.length, "cost", "costs")}
+      count={rows.length}
+      countWords={countOf(rows.length, "cost", "costs")}
       totalCents={totalCents}
       per="per year"
       open={open}
       onToggle={onToggle}
     >
       {rows.length === 0 && <SectionEmpty words={COSTS_EMPTY_WORDS.yearly} />}
-      <Rows>
         {rows.map((cost) => (
           <CostRow key={cost.id} id={cost.id} name={cost.name} amountCents={cost.amountCents} detail={<PlainDetail text={cost.date} />} />
         ))}
-      </Rows>
     </SectionCard>
   );
 }
@@ -314,13 +267,11 @@ export function CostsScreen() {
   if (loading || !model) return <SkeletonRows rows={6} />;
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+    <Box sx={{ display: "flex", flexDirection: "column", gap: SCREEN_GAP }}>
       <BillsCard model={model} open={!closed.bills} onToggle={toggle("bills")} />
       <PersonalCard model={model} open={!closed.personal} onToggle={toggle("personal")} />
       <YearlyCard model={model} open={!closed.yearly} onToggle={toggle("yearly")} />
-      <Typography sx={{ fontSize: "0.76rem", color: "text.secondary", textAlign: "center", px: 2, py: 0.5 }}>
-        Bills and costs are added and changed in the desktop app.
-      </Typography>
+      <Typography sx={footNoteSx}>Bills and costs are added and changed in the desktop app.</Typography>
     </Box>
   );
 }

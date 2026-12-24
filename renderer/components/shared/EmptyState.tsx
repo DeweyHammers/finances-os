@@ -1,24 +1,32 @@
 "use client";
 
 /**
- * EmptyState — the "nothing here yet" card shown on a fresh install.
+ * EmptyState — the "nothing here yet" block shown on a fresh install.
  *
- * Same visual language as the Overview's "No Income Added Yet" card: a tinted
- * icon tile (the page's own sidebar icon, in the section's accent color), a
- * bold title, one or two sentences on WHY this page matters, and a single
+ * An icon tile (the page's own sidebar icon, in the section's colour), a
+ * title, one or two sentences on WHY this page matters, and a single
  * call-to-action. Used by the list pages (via ResourceList's `emptyState`),
- * the Plan, the Income page and the Overview's Yearly Costs section, so a
- * first-time user always knows what a page is for and what to do next.
+ * the Plan, the Income page, the Bank page and the Overview's Yearly costs
+ * section, so a first-time user always knows what a page is for and what to
+ * do next.
+ *
+ * The look (graphite redesign, Dec 23 2026): flat. The tile is a neutral
+ * square with the icon in the section's colour (it was a tinted tile with a
+ * glow), the title is a card heading (16px / 600) and the outline of a framed
+ * one is a dashed hairline with NO ground of its own, so it sits equally well
+ * on the window and inside a card (a filled box inside a card would be a card
+ * in a card).
  */
 
 import { ReactNode } from "react";
 import { Box, Button, Typography } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
+import { UI } from "../../lib/ui";
 
 export interface EmptyStateProps {
   /** The page's icon (match the sidebar entry), rendered inside the tile. */
   icon: ReactNode;
-  /** Section accent color (hex) — tints the tile, border and glow. */
+  /** The section's colour (a `UI.*` token) — the icon is drawn in it. */
   accent: string;
   title: string;
   /** Why the user should fill this in — what it unlocks elsewhere. */
@@ -31,12 +39,6 @@ export interface EmptyStateProps {
   /** Draw the dashed outline box (off when a parent already frames it). */
   framed?: boolean;
 }
-
-/** Hex "#rrggbb" → "rgba(r,g,b,a)" for the translucent tile/border tints. */
-const tint = (hex: string, alpha: number) => {
-  const n = parseInt(hex.replace("#", ""), 16);
-  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
-};
 
 export const EmptyState = ({
   icon,
@@ -54,54 +56,46 @@ export const EmptyState = ({
       flexDirection: "column",
       alignItems: "center",
       justifyContent: "center",
-      gap: compact ? 2 : 2.5,
+      gap: 2,
       py: compact ? 5 : 8,
       px: 3,
-      // Unframed = inside a DataGrid overlay → fill it so the card centers.
-      // Framed cards size to their content (a full-page stretch looks empty).
+      // Unframed = inside a DataGrid overlay → fill it so the block centers.
+      // Framed ones size to their content (a full-page stretch looks empty).
       height: framed ? "auto" : "100%",
       textAlign: "center",
       ...(framed && {
-        bgcolor: "rgba(15, 23, 42, 0.3)",
-        border: "1px dashed rgba(255,255,255,0.1)",
-        borderRadius: 4,
+        border: `1px dashed ${UI.hairlineStrong}`,
+        borderRadius: UI.radius.surface,
       }),
     }}
   >
-    {/* Icon tile — soft accent glow so the empty page still has a focal point. */}
+    {/* The icon tile: the one spot of colour, so the empty page has a focal point. */}
     <Box
       sx={{
-        p: compact ? 1.5 : 2,
-        borderRadius: 3,
+        width: compact ? 48 : 56,
+        height: compact ? 48 : 56,
+        borderRadius: UI.radius.card,
         display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0,
         color: accent,
-        bgcolor: tint(accent, 0.1),
-        border: `1px solid ${tint(accent, 0.25)}`,
-        boxShadow: `0 0 32px ${tint(accent, 0.15)}`,
-        "& svg": { fontSize: compact ? "2rem" : "2.5rem" },
+        bgcolor: UI.neutral,
+        "& svg": { fontSize: compact ? "1.5rem" : "1.75rem" },
       }}
     >
       {icon}
     </Box>
     <Box>
-      <Typography variant={compact ? "h6" : "h5"} sx={{ fontWeight: 800, mb: 1, color: "white" }}>
+      <Typography sx={{ fontWeight: 600, fontSize: compact ? "1rem" : "1.125rem", mb: 0.75, color: UI.text }}>
         {title}
       </Typography>
-      <Typography
-        variant="body2"
-        sx={{ color: "text.secondary", maxWidth: 460, mx: "auto", lineHeight: 1.6 }}
-      >
+      <Typography sx={{ color: UI.textSecondary, fontSize: "0.875rem", maxWidth: 460, mx: "auto", lineHeight: 1.55 }}>
         {description}
       </Typography>
     </Box>
     {actionLabel && onAction && (
-      <Button
-        variant="contained"
-        disableElevation
-        startIcon={<AddIcon />}
-        onClick={onAction}
-        sx={{ fontWeight: 800, borderRadius: 2, px: 3 }}
-      >
+      <Button variant="contained" startIcon={<AddIcon />} onClick={onAction}>
         {actionLabel}
       </Button>
     )}

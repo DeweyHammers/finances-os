@@ -24,6 +24,7 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Alert, Box, InputAdornment, Switch, TextField, Typography } from "@mui/material";
 import { CONNECTION_STATE_LABEL, connectionLineParts, connectionState, connectionTroubleNote, type BankConnectionRow } from "../../../renderer/lib/bank-connections";
 import { PUSH_SWITCHES, limitDollarsText, parseLimitDollars, parsePushSettings, pushSettingsJson, type PushSettings } from "../../../renderer/lib/bank-notify";
+import { UI, pillSx } from "../../../renderer/lib/ui";
 import { Card, SectionTitle } from "../components/SettingsParts";
 import { TURN_ON_WORDS, deviceName, turnOff, turnOn, type PushDeviceRow, type PushStorage } from "../data/bank-notifications";
 import { useConnectionStatus } from "../data/ConnectionProvider";
@@ -32,16 +33,23 @@ import { useList, useWriter } from "../data/queries";
 import { pushStorage } from "../data/settings-storage";
 import { useDeviceRows } from "../data/use-push-device";
 
-const AMBER = "#fbbf24";
-const GREEN = "#3DBC83";
+/**
+ * A state's word in sentence case ("Working"). The shared label is written in
+ * capitals; the app has no all-caps labels, so the chip lowers everything
+ * after the first letter (the desktop's bank card does the same).
+ */
+const stateWord = (label: string) => label.charAt(0) + label.slice(1).toLowerCase();
+
+const rowNameSx = { fontSize: "0.9375rem", fontWeight: 500 } as const;
+const rowHintSx = { fontSize: "0.8125rem", color: UI.textSecondary, lineHeight: 1.4, mt: 0.25 } as const;
 
 /** A row with words on the left and a switch on the right; the whole row is the switch's label. */
 function SwitchRow({ label, hint, checked, disabled, onChange }: { label: string; hint?: ReactNode; checked: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
   return (
     <Box component="label" sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1.5, minHeight: 56, py: 1, cursor: disabled ? "default" : "pointer" }}>
       <Box sx={{ minWidth: 0 }}>
-        <Typography sx={{ fontSize: "0.95rem", fontWeight: 600, opacity: disabled ? 0.6 : 1 }}>{label}</Typography>
-        {hint && <Typography sx={{ fontSize: "0.8rem", color: "text.secondary" }}>{hint}</Typography>}
+        <Typography sx={{ ...rowNameSx, opacity: disabled ? 0.6 : 1 }}>{label}</Typography>
+        {hint && <Typography sx={rowHintSx}>{hint}</Typography>}
       </Box>
       <Switch checked={checked} disabled={disabled} onChange={(_, on) => onChange(on)} slotProps={{ input: { role: "switch", "aria-label": label } }} />
     </Box>
@@ -61,8 +69,8 @@ function LimitRow({ cents, disabled, onSave }: { cents: number; disabled: boolea
   return (
     <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1.5, minHeight: 56, py: 1 }}>
       <Box sx={{ minWidth: 0 }}>
-        <Typography sx={{ fontSize: "0.95rem", fontWeight: 600, opacity: disabled ? 0.6 : 1 }}>Low balance limit</Typography>
-        <Typography sx={{ fontSize: "0.8rem", color: "text.secondary" }}>Tell me when checking is at or under this.</Typography>
+        <Typography sx={{ ...rowNameSx, opacity: disabled ? 0.6 : 1 }}>Low balance limit</Typography>
+        <Typography sx={rowHintSx}>Tell me when checking is at or under this.</Typography>
       </Box>
       <TextField
         size="small"
@@ -92,7 +100,6 @@ function BankLine({ bank, now }: { bank: BankConnectionRow; now: Date }) {
   // has stopped and can send no notification about itself.
   const state = connectionState(bank, now);
   const trouble = connectionTroubleNote(state, "phone");
-  const stateColor = trouble ? AMBER : GREEN;
   return (
     <Box sx={{ py: 1.25 }}>
       {/* The name with its "Last checked …" line on the left, the state as a
@@ -102,39 +109,23 @@ function BankLine({ bank, now }: { bank: BankConnectionRow; now: Date }) {
           report, Dec 23 2026). */}
       <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography sx={{ fontSize: "0.95rem", fontWeight: 600, overflowWrap: "anywhere" }}>{bank.bankName || "Your bank"}</Typography>
+          <Typography sx={{ ...rowNameSx, overflowWrap: "anywhere" }}>{bank.bankName || "Your bank"}</Typography>
           {/* A stale bank keeps its "Last checked …" line: when it stopped is the useful part. */}
           {/* Its two halves one under the other: joined they are longer than the room beside the chip, and broke in the middle of a time. */}
           {state !== "login" &&
             connectionLineParts(bank, now).map((part) => (
-              <Typography key={part} sx={{ fontSize: "0.8rem", color: "text.secondary" }}>
+              <Typography key={part} sx={{ ...rowHintSx, mt: 0 }}>
                 {part.charAt(0).toUpperCase() + part.slice(1)}
               </Typography>
             ))}
         </Box>
-        <Typography
-          component="span"
-          data-testid="bank-state"
-          sx={{
-            flexShrink: 0,
-            px: 1,
-            py: 0.35,
-            borderRadius: 1,
-            fontSize: "0.68rem",
-            fontWeight: 800,
-            letterSpacing: "0.06em",
-            lineHeight: 1.4,
-            whiteSpace: "nowrap",
-            color: stateColor,
-            bgcolor: `${stateColor}1f`,
-            border: `1px solid ${stateColor}47`,
-          }}
-        >
-          {CONNECTION_STATE_LABEL[state]}
-        </Typography>
+        {/* Mint while the import works, amber when the bank needs the user. */}
+        <Box component="span" data-testid="bank-state" sx={{ ...pillSx(trouble ? "warning" : "accent"), flexShrink: 0 }}>
+          {stateWord(CONNECTION_STATE_LABEL[state])}
+        </Box>
       </Box>
       {/* What is wrong, in a sentence, across the whole card. */}
-      {trouble && <Typography sx={{ fontSize: "0.8rem", color: AMBER, mt: 0.5 }}>{trouble}</Typography>}
+      {trouble && <Typography sx={{ ...rowHintSx, color: UI.warning, mt: 0.75 }}>{trouble}</Typography>}
     </Box>
   );
 }
@@ -219,7 +210,7 @@ export function NotificationsSection({ availability = pushAvailability(), storag
     <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
         <Box>
-          <SectionTitle>NOTIFICATIONS</SectionTitle>
+          <SectionTitle>Notifications</SectionTitle>
           <Card>
             <SwitchRow
               label="Notify me about new bank transactions"
@@ -240,21 +231,21 @@ export function NotificationsSection({ availability = pushAvailability(), storag
           </Card>
         </Box>
 
-        {unavailable && !on && <Typography sx={{ color: "text.secondary", fontSize: "0.85rem" }}>{unavailable}</Typography>}
+        {unavailable && !on && <Typography sx={{ color: UI.textSecondary, fontSize: "0.8125rem", px: 0.5 }}>{unavailable}</Typography>}
         {on && !own && devices.data !== undefined && connected && (
-          <Typography sx={{ color: "text.secondary", fontSize: "0.85rem" }}>
+          <Typography sx={{ color: UI.textSecondary, fontSize: "0.8125rem", px: 0.5 }}>
             This phone is not in your database right now. It is put back the next time the app starts; or switch notifications off and on again.
           </Typography>
         )}
         {error && (
-          <Alert severity="error" variant="outlined" onClose={() => setError(null)}>
+          <Alert severity="error" onClose={() => setError(null)}>
             {error}
           </Alert>
         )}
       </Box>
 
       <Box>
-        <SectionTitle>YOUR BANKS</SectionTitle>
+        <SectionTitle>Your banks</SectionTitle>
         {activeBanks.length > 0 ? (
           <Card>
             {activeBanks.map((bank) => (
@@ -262,7 +253,7 @@ export function NotificationsSection({ availability = pushAvailability(), storag
             ))}
           </Card>
         ) : (
-          <Typography sx={{ color: "text.secondary", fontSize: "0.9rem" }}>
+          <Typography sx={{ color: UI.textSecondary, fontSize: "0.875rem", px: 0.5 }}>
             {banks.data !== undefined
               ? "Connect your bank in the desktop app (Bank page). The phone only shows it."
               : connected

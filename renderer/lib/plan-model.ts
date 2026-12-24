@@ -1011,7 +1011,7 @@ export function describeReadyToAssign(cents: number): { state: ReadyToAssignStat
   const state: ReadyToAssignState = cents === 0 ? "balanced" : cents > 0 ? "to-assign" : "over-assigned";
   const label =
     state === "balanced"
-      ? "All Money Assigned"
+      ? "All money assigned"
       : state === "to-assign"
       ? "Ready to Assign"
       : "Over-Assigned";

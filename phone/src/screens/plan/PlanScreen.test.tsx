@@ -13,6 +13,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { formatMoney } from "../../../../renderer/lib/cents";
+import { splitPlanLabel } from "../../data/plan";
 import { FIXTURE_TODAY, PLAN_FIXTURE_ROWS, listFrom, planRowsWith } from "../../data/plan.fixture";
 import { PlanScreen } from "./PlanScreen";
 
@@ -104,26 +105,38 @@ describe("the Plan tab", () => {
     expect(getComputedStyle(block).borderLeftWidth).toBe("2px");
   });
 
-  it("prints each envelope's label and what is available", () => {
+  it("prints each envelope's name, its amount and day on a second line, and what is available", () => {
     render(<PlanScreen />);
-    const expectRow = (itemId: string, label: string, availableCents: number) => {
+    /** `detail` = the bracket part of the desktop's label ("($900.00 - 1st)"), on the row's second line. */
+    const expectRow = (itemId: string, name: string, detail: string | null, availableCents: number) => {
       const row = rowOf(itemId);
-      expect(row, itemId).toHaveTextContent(label);
+      expect(within(row).getByTestId("row-label").textContent, itemId).toBe(`${name}${detail ?? ""}`);
       expect(within(row).getByTestId("row-available")).toHaveTextContent(formatMoney(availableCents));
     };
     // The bill's live name and amount, not the item's stored "Rent (old name)".
-    expectRow("it-rent", "Rent ($900.00 - 1st)", 30000);
+    expectRow("it-rent", "Rent", "$900.00 · 1st", 30000);
     expect(rowOf("it-rent")).not.toHaveTextContent("old name");
-    // The temporary amounts in the label.
-    expectRow("it-net", "Internet ($40.00 - 20th)", 6500);
-    expectRow("it-store", "Storage unit ($0.00 - 26th)", 0);
-    expectRow("it-stream", "Streaming ($15.00 - 4th)", 0);
+    // The temporary amounts in the second line.
+    expectRow("it-net", "Internet", "$40.00 · 20th", 6500);
+    expectRow("it-store", "Storage unit", "$0.00 · 26th", 0);
+    expectRow("it-stream", "Streaming", "$15.00 · 4th", 0);
     // A carry-over from October, and an overspent envelope with its minus sign.
-    expectRow("it-gas", "Gas ($40.00)", 6950);
-    expectRow("it-fun", "Fun money ($120.00)", -1250);
-    expectRow("it-vac", "Vacation", 3800);
+    expectRow("it-gas", "Gas", "$40.00", 6950);
+    expectRow("it-fun", "Fun money", "$120.00", -1250);
+    expectRow("it-vac", "Vacation", null, 3800);
     // Its bill is gone: the item's own name.
-    expectRow("it-old", "Old loan", 0);
+    expectRow("it-old", "Old loan", null, 0);
+  });
+
+  it("cuts the two lines out of the desktop's own label, and leaves any other label whole", () => {
+    expect(splitPlanLabel("Rent", "Rent ($900.00 - 1st)")).toEqual({ name: "Rent", detail: "$900.00 · 1st" });
+    expect(splitPlanLabel("Gas", "Gas ($40.00)")).toEqual({ name: "Gas", detail: "$40.00" });
+    // A name with brackets of its own keeps them.
+    expect(splitPlanLabel("Car (lease)", "Car (lease) ($310.00 - 15th)")).toEqual({ name: "Car (lease)", detail: "$310.00 · 15th" });
+    // Not "the name, then brackets": the label as it is.
+    expect(splitPlanLabel("Vacation", "Vacation")).toEqual({ name: "Vacation", detail: null });
+    expect(splitPlanLabel("", "Old loan")).toEqual({ name: "Old loan", detail: null });
+    expect(splitPlanLabel("Rent", "Rent (old name)x")).toEqual({ name: "Rent (old name)x", detail: null });
   });
 
   it("does not say what was assigned to an envelope (the user's choice for the phone)", () => {
@@ -225,7 +238,7 @@ describe("the Plan tab — other states", () => {
     expect(screen.getByTestId("ready-amount")).not.toHaveTextContent("-");
   });
 
-  it("says All Money Assigned at exactly zero", () => {
+  it("says All money assigned at exactly zero", () => {
     // One paycheck of exactly what was ever assigned.
     answerFrom(
       planRowsWith({
@@ -237,7 +250,7 @@ describe("the Plan tab — other states", () => {
     );
     render(<PlanScreen />);
     expect(screen.getByTestId("ready-to-assign").dataset.state).toBe("balanced");
-    expect(screen.getByTestId("ready-to-assign")).toHaveTextContent("All Money Assigned");
+    expect(screen.getByTestId("ready-to-assign")).toHaveTextContent("All money assigned");
     expect(screen.getByTestId("ready-amount")).toHaveTextContent("$0.00");
   });
 

@@ -8,6 +8,7 @@
  */
 
 import { SHORT_MONTHS } from "../../../lib/constants";
+import { SERIES_COLORS } from "../../../lib/ui";
 
 // Raw transaction shape (narrower than the full Prisma model — only the fields
 // stats actually touches). Accepts either ISO string or Date since Refine can
@@ -177,27 +178,12 @@ export const computeYearlySpending = (params: {
   });
 };
 
-// Fixed palette shared by pies + stacked bars. Chosen for good contrast on the
-// dark slate-900 background AND acceptable distinctness up to ~16 items
-// (typical budgets have far fewer live categories at once).
-const ITEM_PALETTE = [
-  "#818cf8", // indigo
-  "#2dd4bf", // teal
-  "#fbbf24", // amber
-  "#f87171", // red
-  "#c084fc", // purple
-  "#34d399", // emerald
-  "#60a5fa", // blue
-  "#fb923c", // orange
-  "#f472b6", // pink
-  "#a3e635", // lime
-  "#22d3ee", // cyan
-  "#facc15", // yellow
-  "#a78bfa", // violet
-  "#4ade80", // green
-  "#fda4af", // rose
-  "#fcd34d", // gold
-];
+// The colours of the items in the donut and the stacked bars are the app's
+// chart series colours (lib/ui.ts → SERIES_COLORS: the accent first, then the
+// other meanings, then greys), handed out by an item's place in the list — see
+// `itemColor`. Until the graphite redesign (Dec 23 2026) this file had its own
+// sixteen-colour rainbow.
+const ITEM_PALETTE: readonly string[] = SERIES_COLORS;
 
 // Mirror of computeYearlySpending but for income transactions (memo="income").
 // Instead of grouping by category/group, groups by payee (income "source").

@@ -19,7 +19,7 @@ interface PersonalCreateProps {
 
 export const PersonalCreate = ({ modalProps }: PersonalCreateProps) => {
   return (
-    <ResourceCreateModal modalProps={modalProps} title="Personal Bill">
+    <ResourceCreateModal modalProps={modalProps} title="Personal expense">
       <PersonalFormFields formProps={modalProps} />
     </ResourceCreateModal>
   );

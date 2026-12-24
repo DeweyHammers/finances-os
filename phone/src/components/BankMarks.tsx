@@ -9,7 +9,8 @@
  *
  * Which mark a row gets is the shared rule, `rowBadges` in
  * renderer/lib/bank-inbox.ts — the same call the desktop's badges and its
- * ledger filters make. The colours are the shared ones too (lib/constants.ts).
+ * ledger filters make. Both are pills in the app's two "from outside"
+ * colours: blue for what came from the bank, amber for what can still change.
  *
  * No tooltip, unlike the desktop: there is no hover on a phone, and the marks
  * sit inside rows that are themselves buttons.
@@ -17,37 +18,23 @@
 import { Box } from "@mui/material";
 import { rowBadges } from "../../../renderer/lib/bank-inbox";
 import type { LedgerRow } from "../../../renderer/lib/bank-matching";
-import { BANK_COLOR, BANK_TEXT_COLOR, WARNING_AMBER } from "../../../renderer/lib/constants";
+import { pillSx } from "../../../renderer/lib/ui";
 
-const markSx = (color: string, text: string) =>
-  ({
-    display: "inline-block",
-    px: 0.6,
-    py: "1px",
-    borderRadius: "5px",
-    border: `1px solid ${color}59`, // 35% of the colour
-    bgcolor: `${color}1f`, // 12%
-    color: text,
-    fontSize: "0.6rem",
-    fontWeight: 800,
-    letterSpacing: "0.6px",
-    lineHeight: 1.5,
-    textTransform: "uppercase",
-    whiteSpace: "nowrap",
-  }) as const;
+/** A little lower than a count pill: the mark sits beside a name, on its line. */
+const markSx = (tone: "info" | "warning") => ({ ...pillSx(tone), height: 20, px: 1, fontSize: "0.6875rem" }) as const;
 
 export function BankMarks({ row }: { row: LedgerRow }) {
   const { bank, pending } = rowBadges(row);
   if (!bank && !pending) return null;
   return (
-    <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.5, flexShrink: 0 }}>
+    <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.75, flexShrink: 0 }}>
       {bank && (
-        <Box component="span" data-testid="mark-bank" sx={markSx(BANK_COLOR, BANK_TEXT_COLOR)}>
+        <Box component="span" data-testid="mark-bank" sx={markSx("info")}>
           Bank
         </Box>
       )}
       {pending && (
-        <Box component="span" data-testid="mark-pending" sx={markSx(WARNING_AMBER, WARNING_AMBER)}>
+        <Box component="span" data-testid="mark-pending" sx={markSx("warning")}>
           Pending
         </Box>
       )}

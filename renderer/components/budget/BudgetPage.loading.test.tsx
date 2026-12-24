@@ -85,7 +85,7 @@ describe("Plan page — no Ready-to-Assign flash while loading", () => {
   it("shows the real value once everything has loaded", () => {
     render(<BudgetPage />);
     expect(isVisible(screen.getByText("$0.00"))).toBe(true);
-    expect(isVisible(screen.getByText("All Money Assigned"))).toBe(true);
+    expect(isVisible(screen.getByText("All money assigned"))).toBe(true);
     vi.useRealTimers();
   });
 });

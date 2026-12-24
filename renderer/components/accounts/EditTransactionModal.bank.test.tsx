@@ -80,7 +80,7 @@ function pickCategory(dialog: HTMLElement, option: RegExp) {
   fireEvent.click(screen.getByRole("option", { name: option }));
 }
 
-const save = (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole("button", { name: /Save Transaction/ }));
+const save = (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole("button", { name: /Save transaction/ }));
 const savedValues = () => updateMock.mock.calls[0][0].values;
 
 beforeEach(() => {

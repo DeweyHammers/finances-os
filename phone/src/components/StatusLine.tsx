@@ -1,19 +1,24 @@
 /**
- * StatusLine — the connection status, one row above the tabs on every screen
- * (the phone's version of the line at the bottom of the desktop's sider):
- * a coloured dot, the state in a word or two, and a short detail on the right.
+ * StatusLine — the connection status, one quiet line above the tabs on every
+ * screen (the phone's version of the line at the bottom of the desktop's
+ * sider): a coloured dot, the state in a word or two, and a short detail —
+ * "Connected · checked 20 s ago", centred.
  *
- * The whole row is the touch target. While nothing is set up a tap opens
+ * The whole line is the touch target. While nothing is set up a tap opens
  * Settings; otherwise it asks the database again right now.
  */
 import { useEffect, useState } from "react";
-import { Box, ButtonBase, Typography } from "@mui/material";
+import { Box, ButtonBase } from "@mui/material";
+import { UI } from "../../../renderer/lib/ui";
 import { useConnection, useConnectionStatus } from "../data/ConnectionProvider";
 import { describeStatus } from "../data/status-words";
 
 interface StatusLineProps {
   onOpenSettings: () => void;
 }
+
+/** "Checked 20 s ago" → "checked 20 s ago": the detail follows the state in one sentence. */
+const afterTheDot = (detail: string) => detail.charAt(0).toLowerCase() + detail.slice(1);
 
 export function StatusLine({ onOpenSettings }: StatusLineProps) {
   const connection = useConnection();
@@ -38,35 +43,32 @@ export function StatusLine({ onOpenSettings }: StatusLineProps) {
       sx={{
         flexShrink: 0,
         width: "100%",
-        minHeight: 44,
+        minHeight: 36,
         px: 2,
         display: "flex",
         alignItems: "center",
-        justifyContent: "flex-start",
-        gap: 1.25,
-        bgcolor: "background.default",
-        borderTop: "1px solid rgba(148, 163, 184, 0.14)",
-        textAlign: "left",
+        justifyContent: "center",
+        gap: 1,
+        bgcolor: UI.canvas,
+        fontSize: "0.75rem",
+        color: UI.textSecondary,
       }}
     >
       <Box
         sx={{
-          width: 10,
-          height: 10,
+          width: 7,
+          height: 7,
           borderRadius: "50%",
           flexShrink: 0,
           bgcolor: color,
-          boxShadow: `0 0 8px ${color}99`,
           animation: pulsing ? "fo-pulse 1s ease-in-out infinite" : "none",
           "@keyframes fo-pulse": { "0%, 100%": { opacity: 1 }, "50%": { opacity: 0.35 } },
         }}
       />
-      <Typography sx={{ fontSize: "0.82rem", fontWeight: 700, color: "#cbd5e1", whiteSpace: "nowrap" }}>{label}</Typography>
-      <Typography
-        sx={{ flex: 1, minWidth: 0, fontSize: "0.75rem", color: "text.secondary", textAlign: "right", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
-      >
-        {detail}
-      </Typography>
+      {/* One line, cut with an ellipsis on a narrow phone rather than wrapped. */}
+      <Box component="span" sx={{ minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+        {label} · {afterTheDot(detail)}
+      </Box>
     </ButtonBase>
   );
 }

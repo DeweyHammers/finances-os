@@ -11,7 +11,6 @@
 import { useEffect, useState } from "react";
 import {
   Dialog,
-  DialogTitle,
   DialogContent,
   DialogActions,
   Button,
@@ -21,6 +20,8 @@ import {
 import { useUpdate } from "@refinedev/core";
 import type { BudgetSubsection } from "./BudgetTable";
 import { CancelButton } from "../shared/CancelButton";
+import { DialogHeader } from "../shared/DialogHeader";
+import { FORM_DIALOG_ACTIONS_SX, FORM_DIALOG_WIDTH, savingButtonSx } from "../shared/form-dialog";
 
 interface EditSubsectionModalProps {
   open: boolean;
@@ -70,55 +71,32 @@ export const EditSubsectionModal = ({
       open={open}
       onClose={submitting ? undefined : onClose}
       fullWidth
-      maxWidth="xs"
-      slotProps={{
-        paper: {
-          sx: {
-            borderRadius: 3,
-            bgcolor: "background.paper",
-            backgroundImage: "none",
-          },
-        },
-      }}
+      maxWidth="sm"
+      slotProps={{ paper: { sx: { maxWidth: FORM_DIALOG_WIDTH } } }}
     >
-      <DialogTitle sx={{ fontWeight: 900 }}>Edit Subsection</DialogTitle>
-      <DialogContent>
+      <DialogHeader onClose={submitting ? undefined : onClose}>Edit subsection</DialogHeader>
+      <DialogContent sx={{ px: 3 }}>
         <TextField
           autoFocus
           value={name}
           onChange={(e) => setName(e.target.value)}
-          label="Subsection Name"
+          label="Subsection name"
           fullWidth
           variant="outlined"
           slotProps={{ inputLabel: { shrink: true } }}
-          sx={{ mt: 1 }}
         />
       </DialogContent>
-      <DialogActions sx={{ p: 3, pt: 1 }}>
+      <DialogActions sx={FORM_DIALOG_ACTIONS_SX}>
         <CancelButton onClick={onClose} disabled={submitting} />
         <Button
           variant="contained"
-          disableElevation
           onClick={handleSave}
           disabled={!name.trim() || submitting}
-          sx={{
-            fontWeight: 800,
-            borderRadius: 2,
-            position: "relative",
-            ...(submitting && {
-              "&.Mui-disabled": {
-                bgcolor: "primary.main",
-              },
-            }),
-          }}
+          // Stays filled while it saves (a disabled button is grey).
+          sx={submitting ? savingButtonSx : undefined}
         >
           Save
-          {submitting && (
-            <CircularProgress
-              size={16}
-              sx={{ position: "absolute", right: 12, color: "inherit" }}
-            />
-          )}
+          {submitting && <CircularProgress size={14} sx={{ ml: 1, color: "inherit" }} />}
         </Button>
       </DialogActions>
     </Dialog>

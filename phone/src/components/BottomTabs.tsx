@@ -3,21 +3,23 @@
  * "Screens"). Plan is the start page and the first tab, Overview the second
  * (user decision, Dec 5 2026 — the plan had them the other way round until
  * the first complete APK: the Plan is what gets looked at most on the phone).
+ * They are the phone's only navigation: there is no sidebar.
  *
- * A tab can carry a small amber count on its icon (`counts`): the Cash tab
- * shows how many bank transactions wait for a Plan item, so it is seen from
- * whichever tab is open — the start page included.
+ * The open tab is white, the others grey. A tab can carry a small amber count
+ * on its icon (`counts`): the Cash tab shows how many bank transactions wait
+ * for a Plan item, so it is seen from whichever tab is open — the start page
+ * included.
  *
  * Icons are the ones the desktop's sider uses for the same pages. The bar
- * pads itself above the phone's gesture / navigation bar
- * (`env(safe-area-inset-bottom)`).
+ * lies on the sider's ground (a shade under the window) and pads itself above
+ * the phone's gesture / navigation bar (`env(safe-area-inset-bottom)`).
  */
-import { Badge, BottomNavigation, BottomNavigationAction, Box } from "@mui/material";
-import SpaceDashboardIcon from "@mui/icons-material/SpaceDashboard";
-import PieChartIcon from "@mui/icons-material/PieChart";
-import AccountBalanceWalletIcon from "@mui/icons-material/AccountBalanceWallet";
-import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
-import { WARNING_AMBER } from "../../../renderer/lib/constants";
+import { BottomNavigation, BottomNavigationAction, Box } from "@mui/material";
+import SpaceDashboardIcon from "@mui/icons-material/SpaceDashboardOutlined";
+import PlanIcon from "@mui/icons-material/DonutLargeOutlined";
+import AccountBalanceWalletIcon from "@mui/icons-material/AccountBalanceWalletOutlined";
+import ReceiptLongIcon from "@mui/icons-material/ReceiptLongOutlined";
+import { UI, pillSx } from "../../../renderer/lib/ui";
 
 export interface TabDefinition {
   path: string;
@@ -27,7 +29,7 @@ export interface TabDefinition {
 
 /** The tabs, in order. `path` is the route; "/" is the start page. */
 export const TABS: readonly TabDefinition[] = [
-  { path: "/", label: "Plan", icon: <PieChartIcon /> },
+  { path: "/", label: "Plan", icon: <PlanIcon /> },
   { path: "/overview", label: "Overview", icon: <SpaceDashboardIcon /> },
   { path: "/cash", label: "Cash", icon: <AccountBalanceWalletIcon /> },
   { path: "/costs", label: "Costs", icon: <ReceiptLongIcon /> },
@@ -48,12 +50,7 @@ export function BottomTabs({ current, onChange, counts = {}, countLabel }: Botto
     <Box
       component="nav"
       aria-label="Pages"
-      sx={{
-        flexShrink: 0,
-        bgcolor: "background.paper",
-        borderTop: "1px solid rgba(148, 163, 184, 0.14)",
-        pb: "env(safe-area-inset-bottom)",
-      }}
+      sx={{ flexShrink: 0, bgcolor: UI.sider, borderTop: `1px solid ${UI.hairline}`, pb: "env(safe-area-inset-bottom)" }}
     >
       <BottomNavigation
         showLabels
@@ -62,10 +59,12 @@ export function BottomTabs({ current, onChange, counts = {}, countLabel }: Botto
         sx={{
           height: 60,
           bgcolor: "transparent",
-          "& .MuiBottomNavigationAction-root": { color: "text.secondary", minWidth: 0 },
-          "& .MuiBottomNavigationAction-root.Mui-selected": { color: "primary.main" },
-          "& .MuiBottomNavigationAction-label": { fontSize: "0.72rem", fontWeight: 600 },
-          "& .MuiBottomNavigationAction-label.Mui-selected": { fontSize: "0.72rem" },
+          "& .MuiBottomNavigationAction-root": { color: UI.textSecondary, minWidth: 0, gap: 0.5, px: 0 },
+          "& .MuiBottomNavigationAction-root.Mui-selected": { color: UI.text },
+          "& .MuiBottomNavigationAction-root svg": { fontSize: 22 },
+          // MUI enlarges the open tab's label; here only its weight and colour change.
+          "& .MuiBottomNavigationAction-label": { fontSize: "0.75rem", fontWeight: 500 },
+          "& .MuiBottomNavigationAction-label.Mui-selected": { fontSize: "0.75rem", fontWeight: 600 },
         }}
       >
         {TABS.map((tab) => {
@@ -77,16 +76,18 @@ export function BottomTabs({ current, onChange, counts = {}, countLabel }: Botto
               label={tab.label}
               icon={
                 count > 0 ? (
-                  <Badge
-                    badgeContent={count}
-                    max={99}
-                    data-testid={`tab-count-${tab.label}`}
-                    aria-label={countLabel?.(tab.path, count)}
-                    // The inbox's amber with dark digits, whether or not the tab is the open one.
-                    sx={{ "& .MuiBadge-badge": { bgcolor: WARNING_AMBER, color: "#0f172a", fontWeight: 800, fontSize: "0.68rem", minWidth: 18, height: 18 } }}
-                  >
+                  <Box component="span" sx={{ position: "relative", display: "flex" }}>
                     {tab.icon}
-                  </Badge>
+                    {/* The inbox's amber pill at the icon's top right corner, whether or not the tab is the open one. */}
+                    <Box
+                      component="span"
+                      data-testid={`tab-count-${tab.label}`}
+                      aria-label={countLabel?.(tab.path, count)}
+                      sx={{ ...pillSx("warning"), position: "absolute", top: -6, left: "62%", height: 18, px: 0.75 }}
+                    >
+                      {count > 99 ? "99+" : count}
+                    </Box>
+                  </Box>
                 ) : (
                   tab.icon
                 )

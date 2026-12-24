@@ -30,8 +30,9 @@ import {
 } from "@mui/material";
 import { ConfirmDeleteDialog } from "../shared/ConfirmDeleteDialog";
 import { EditSubsectionModal } from "./EditSubsectionModal";
-import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
-import ExpandLessIcon from "@mui/icons-material/ExpandLess";
+import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
+import KeyboardArrowRightIcon from "@mui/icons-material/KeyboardArrowRight";
+import { UI, cardSx, ghostButtonSx, pillSx, thinScrollSx } from "../../lib/ui";
 import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
 import AddIcon from "@mui/icons-material/Add";
 import DeleteIcon from "@mui/icons-material/Delete";
@@ -110,6 +111,17 @@ import {
 
 // Re-exported so the files that import these from here keep working.
 export type { BillPaymentRef, BudgetItem, BudgetSubsection, BudgetGroup };
+
+/**
+ * The three columns every line of the Plan shares (group header, subsection
+ * header, envelope): the name, the line's buttons, the amount. The buttons
+ * come BEFORE the amount so the amounts end at the card's right edge, in one
+ * column down the page.
+ */
+const PLAN_COLUMNS = { xs: "minmax(0, 1fr) auto 88px", sm: "minmax(0, 1fr) auto 112px" };
+// A group's header on a phone-wide window: name and total on the first line,
+// the Item / Subsection buttons on a line of their own under them.
+const PLAN_HEADER_COLUMNS = { xs: "minmax(0, 1fr) auto", sm: PLAN_COLUMNS.sm };
 
 export interface BillRef {
   id: string;
@@ -482,9 +494,10 @@ export const BudgetTable = ({
   };
 
   return (
-    // Phone widths (xs): the three columns need ~440px to stay readable, so
-    // the table scrolls sideways there — header and rows share this box and
-    // move together. sm and up is the original fixed-width layout.
+    // Each group is a card of its own; this column of cards is what scrolls
+    // (the page's title row and the Ready-to-assign bar stay put above it).
+    // Phone widths (xs): a row needs ~440px to stay readable, so the cards
+    // scroll sideways there together.
     <Box
       sx={{
         display: "flex",
@@ -496,45 +509,23 @@ export const BudgetTable = ({
     >
       <Box
         sx={{
-          display: "grid",
-          gridTemplateColumns: "1fr 130px 80px",
-          alignItems: "center",
-          gap: 2,
-          px: 2,
-          py: 1,
-          borderBottom: "1px solid rgba(255,255,255,0.05)",
-          flexShrink: 0,
-          minWidth: { xs: 440, sm: 0 },
-        }}
-      >
-        <Typography
-          variant="caption"
-          sx={{ fontWeight: 800, color: "text.secondary", letterSpacing: 1 }}
-        >
-          CATEGORY
-        </Typography>
-        <Typography
-          variant="caption"
-          sx={{
-            fontWeight: 800,
-            color: "text.secondary",
-            letterSpacing: 1,
-            textAlign: "right",
-            pr: 1.25,
-          }}
-        >
-          AVAILABLE
-        </Typography>
-        <Box />
-      </Box>
-
-      <Box
-        sx={{
           flex: 1,
           minHeight: 0,
-          overflowY: "auto",
+          ...thinScrollSx,
           overflowX: "hidden",
-          minWidth: { xs: 440, sm: 0 },
+          display: "flex",
+          flexDirection: "column",
+          gap: 2,
+          // The scroll bar (8px, app/providers.tsx) stands in the page's gutter,
+          // 6px beside the cards, so the cards are exactly as wide as the
+          // Ready-to-assign bar above them: 14px out, 8px bar + 6px air back in.
+          // The room is kept when nothing scrolls, so opening a group never
+          // moves the amounts sideways.
+          mr: { sm: "-14px" },
+          pr: { xs: 0, sm: "6px" },
+          scrollbarGutter: { sm: "stable" },
+          // For the last card's edge at the bottom.
+          pb: 0.5,
         }}
       >
         <DndContext
@@ -557,11 +548,18 @@ export const BudgetTable = ({
 
             const rows = unifiedGroupRows(group);
             const rowIds = rows.map((r) => r.id);
+            // The same check each row's ⚠ makes (describePlanSync).
+            const now = new Date();
+            const outOfSyncCount = allGroupItems.filter((it) => describePlanSync(it, periods, now).showOutOfSync).length;
 
             return (
-              <Box key={group.id} sx={{ mb: 1 }}>
+              // No `overflow: hidden` on the card: a row that is dragged out
+              // of its group is drawn outside the card for a moment and must
+              // not be cut off at its edge.
+              <Box key={group.id} sx={{ ...cardSx, flexShrink: 0 }} data-testid="plan-group">
                 <GroupHeaderRow
                   groupId={group.id}
+                  open={open}
                   // A drop target only for an item that did not start the
                   // drag at this group's top level.
                   acceptsDrag={groupHeaderAcceptsDrag(dragOrigin, group.id)}
@@ -569,47 +567,47 @@ export const BudgetTable = ({
                     setOpenGroups((s) => ({ ...s, [group.id]: !open }))
                   }
                 >
-                  <Box
-                    sx={{ display: "flex", alignItems: "center", gap: 1 }}
-                  >
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, minWidth: 0 }}>
                     {open ? (
-                      <ExpandLessIcon
-                        sx={{ color: "text.secondary", fontSize: "1.1rem" }}
-                      />
+                      <KeyboardArrowDownIcon sx={{ color: UI.textMuted, fontSize: 20, flexShrink: 0 }} />
                     ) : (
-                      <ExpandMoreIcon
-                        sx={{ color: "text.secondary", fontSize: "1.1rem" }}
-                      />
+                      <KeyboardArrowRightIcon sx={{ color: UI.textMuted, fontSize: 20, flexShrink: 0 }} />
                     )}
                     <Typography
-                      sx={{
-                        fontWeight: 800,
-                        color: "white",
-                        textTransform: "uppercase",
-                        letterSpacing: 0.5,
-                        fontSize: "0.95rem",
-                      }}
+                      sx={{ fontWeight: 600, fontSize: "1rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                     >
                       {group.name}
                     </Typography>
-                    <IconButton
+                    {/* How many of the group's envelopes carry the ⚠: seen
+                        on the header, so a closed group cannot hide one. */}
+                    {outOfSyncCount > 0 && (
+                      <Box component="span" sx={{ ...pillSx("warning"), flexShrink: 0 }}>
+                        {outOfSyncCount} out of sync
+                      </Box>
+                    )}
+                  </Box>
+                  <Box
+                    sx={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: { xs: "flex-start", sm: "flex-end" },
+                      gap: 1,
+                      // Narrow window: the buttons take the second line.
+                      gridColumn: { xs: "1 / -1", sm: "auto" },
+                      gridRow: { xs: 2, sm: "auto" },
+                    }}
+                  >
+                    <Button
                       onClick={(e) => {
                         e.stopPropagation();
                         onAddItem(group.id);
                       }}
-                      size="small"
+                      startIcon={<AddIcon sx={{ fontSize: 14 }} />}
                       aria-label="Add item"
-                      sx={{
-                        ml: 1,
-                        color: "primary.light",
-                        bgcolor: "rgba(129, 140, 248, 0.08)",
-                        "&:hover": { bgcolor: "rgba(129, 140, 248, 0.15)" },
-                        width: 26,
-                        height: 26,
-                      }}
+                      sx={ghostButtonSx}
                     >
-                      <AddIcon sx={{ fontSize: 16 }} />
-                    </IconButton>
+                      Item
+                    </Button>
                     {onAddSubsection && (
                       <Button
                         onClick={(e) => {
@@ -619,66 +617,40 @@ export const BudgetTable = ({
                             name: group.name,
                           });
                         }}
-                        size="small"
-                        startIcon={<AddIcon sx={{ fontSize: 13 }} />}
+                        startIcon={<AddIcon sx={{ fontSize: 14 }} />}
                         aria-label="Add subsection"
-                        sx={{
-                          ml: 0.5,
-                          color: "text.secondary",
-                          fontSize: "0.65rem",
-                          fontWeight: 800,
-                          letterSpacing: 0.6,
-                          textTransform: "uppercase",
-                          borderRadius: 999,
-                          border: "1px dashed",
-                          borderColor: "rgba(148, 163, 184, 0.28)",
-                          bgcolor: "transparent",
-                          px: 1,
-                          py: 0,
-                          minWidth: 0,
-                          height: 22,
-                          lineHeight: 1,
-                          "& .MuiButton-startIcon": {
-                            mr: 0.4,
-                            ml: -0.25,
-                          },
-                          "&:hover": {
-                            color: "primary.light",
-                            borderColor: "primary.light",
-                            borderStyle: "solid",
-                            bgcolor: "rgba(129, 140, 248, 0.08)",
-                          },
-                        }}
+                        sx={ghostButtonSx}
                       >
                         Subsection
                       </Button>
                     )}
-                  </Box>
-                  <Typography
-                    sx={{
-                      fontWeight: 800,
-                      color: "text.secondary",
-                      textAlign: "right",
-                      pr: 1.25,
-                      fontVariantNumeric: "tabular-nums",
-                    }}
-                  >
-                    {formatMoney(totals.available)}
-                  </Typography>
-                  <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
+                    {/* A group can be deleted only once it is empty. */}
                     {!groupHasContent && (
                       <IconButton
                         size="small"
+                        aria-label={`Delete group ${group.name}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           setPendingDeleteGroup(group);
                         }}
-                        sx={{ color: "error.light" }}
+                        sx={{ color: UI.negative }}
                       >
                         <DeleteIcon sx={{ fontSize: 16 }} />
                       </IconButton>
                     )}
                   </Box>
+                  <Typography
+                    sx={{
+                      fontWeight: 600,
+                      fontSize: "1rem",
+                      textAlign: "right",
+                      fontVariantNumeric: "tabular-nums",
+                      gridColumn: { xs: 2, sm: "auto" },
+                      gridRow: { xs: 1, sm: "auto" },
+                    }}
+                  >
+                    {formatMoney(totals.available)}
+                  </Typography>
                 </GroupHeaderRow>
 
                 <Collapse in={open}>
@@ -752,7 +724,7 @@ export const BudgetTable = ({
 
       <ConfirmDeleteDialog
         open={!!pendingDeleteItem}
-        title="Remove Item?"
+        title="Remove item?"
         description={`Remove "${pendingDeleteItem?.name}" from the budget? This cannot be undone.`}
         onConfirm={confirmDeleteItem}
         onClose={() => setPendingDeleteItem(null)}
@@ -760,7 +732,7 @@ export const BudgetTable = ({
 
       <ConfirmDeleteDialog
         open={!!pendingDeleteGroup}
-        title="Delete Group?"
+        title="Delete group?"
         description={`Delete group "${pendingDeleteGroup?.name}"? This cannot be undone.`}
         onConfirm={confirmDeleteGroup}
         onClose={() => setPendingDeleteGroup(null)}
@@ -768,7 +740,7 @@ export const BudgetTable = ({
 
       <ConfirmDeleteDialog
         open={!!pendingDeleteSubsection}
-        title="Delete Subsection?"
+        title="Delete subsection?"
         description={`Delete subsection "${pendingDeleteSubsection?.name}"? This cannot be undone.`}
         onConfirm={confirmDeleteSubsection}
         onClose={() => setPendingDeleteSubsection(null)}
@@ -787,6 +759,8 @@ interface GroupHeaderRowProps {
   groupId: string;
   /** True while an item this header can take is being dragged. */
   acceptsDrag: boolean;
+  /** The group's rows are shown: the header then has only its top corners round. */
+  open: boolean;
   onClick: () => void;
   children: React.ReactNode;
 }
@@ -809,6 +783,7 @@ interface GroupHeaderRowProps {
 const GroupHeaderRow = ({
   groupId,
   acceptsDrag,
+  open,
   onClick,
   children,
 }: GroupHeaderRowProps) => {
@@ -823,19 +798,18 @@ const GroupHeaderRow = ({
       onClick={onClick}
       sx={{
         display: "grid",
-        gridTemplateColumns: "1fr 130px 80px",
+        gridTemplateColumns: PLAN_HEADER_COLUMNS,
         alignItems: "center",
-        gap: 2,
-        px: 2,
-        py: 1.25,
-        bgcolor: highlighted
-          ? "rgba(129, 140, 248, 0.14)"
-          : "rgba(255,255,255,0.02)",
+        columnGap: 2,
+        rowGap: 1,
+        px: { xs: 1.5, sm: 2.5 },
+        py: 1.5,
+        minHeight: 60,
+        bgcolor: highlighted ? UI.neutral : "transparent",
         // An inset ring instead of a border, so the row does not change size.
-        boxShadow: highlighted
-          ? "inset 0 0 0 1px rgba(129, 140, 248, 0.55)"
-          : "none",
-        borderRadius: 1,
+        boxShadow: highlighted ? `inset 0 0 0 1px ${UI.hairlineStrong}` : "none",
+        // Follows the card's corners (the card itself does not clip).
+        borderRadius: open ? "13px 13px 0 0" : "13px",
         cursor: "pointer",
         transition: "background-color 120ms, box-shadow 120ms",
       }}
@@ -861,8 +835,8 @@ const GroupDroppable = ({ groupId, children }: GroupDroppableProps) => {
       ref={setNodeRef}
       sx={{
         minHeight: 28,
-        bgcolor: isOver ? "rgba(129, 140, 248, 0.04)" : "transparent",
-        borderRadius: 1,
+        bgcolor: isOver ? UI.hover : "transparent",
+        borderRadius: "0 0 13px 13px",
         transition: "background-color 120ms",
       }}
     >
@@ -946,26 +920,28 @@ const SubsectionBlock = ({
   const dropTarget = itemDragActive && !open && (isOverBlock || isOver);
 
   return (
-    <Box ref={setSortableRef} style={style} sx={{ mt: 0.5, mb: 0.75 }}>
+    // The rail and the tint belong to the whole block (header + items), so
+    // where the subsection starts and ends is plain.
+    <Box
+      ref={setSortableRef}
+      style={style}
+      sx={{ my: 0.75, borderLeft: `3px solid ${SUBSECTION_RAIL}`, bgcolor: SUBSECTION_ITEMS_TINT }}
+    >
       <Box
         onClick={empty ? undefined : onToggle}
         sx={{
           display: "grid",
-          gridTemplateColumns: "1fr 130px 80px",
+          gridTemplateColumns: PLAN_COLUMNS,
           alignItems: "center",
-          gap: 2,
-          px: 2,
-          py: 0.75,
-          ml: 2,
-          borderLeft: `2px solid ${SUBSECTION_RAIL}`,
-          bgcolor: dropTarget
-            ? "rgba(129, 140, 248, 0.14)"
-            : SUBSECTION_HEADER_TINT,
-          boxShadow: dropTarget
-            ? "inset 0 0 0 1px rgba(129, 140, 248, 0.55)"
-            : "none",
-          // Square where the rail runs on into the items below.
-          borderRadius: open ? "0 4px 4px 0" : 1,
+          gap: { xs: 1, sm: 2 },
+          // Like an envelope's row: the drag handle sits in the left padding,
+          // so the arrow stands exactly above the names of the items inside.
+          pl: 0.25,
+          pr: { xs: 1.5, sm: 2.5 },
+          minHeight: 48,
+          borderTop: `1px solid ${UI.hairline}`,
+          bgcolor: dropTarget ? UI.neutral : SUBSECTION_HEADER_TINT,
+          boxShadow: dropTarget ? `inset 0 0 0 1px ${UI.hairlineStrong}` : "none",
           transition: "background-color 120ms, box-shadow 120ms",
           cursor: empty ? "default" : "pointer",
           "&:hover .subsection-actions, &:hover .subsection-handle": {
@@ -973,7 +949,7 @@ const SubsectionBlock = ({
           },
         }}
       >
-        <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
           <Box
             {...attributes}
             {...listeners}
@@ -994,40 +970,23 @@ const SubsectionBlock = ({
           {empty ? (
             // No arrow: nothing to open or close. The spacer keeps the name
             // in line with the other subsections' names.
-            <Box sx={{ width: "1rem", flexShrink: 0 }} />
+            <Box sx={{ width: 20, flexShrink: 0 }} />
           ) : open ? (
-            <ExpandLessIcon
-              sx={{ color: "text.secondary", fontSize: "1rem" }}
-            />
+            <KeyboardArrowDownIcon sx={{ color: SUBSECTION_RAIL, fontSize: 20, flexShrink: 0 }} />
           ) : (
-            <ExpandMoreIcon
-              sx={{ color: "text.secondary", fontSize: "1rem" }}
-            />
+            <KeyboardArrowRightIcon sx={{ color: SUBSECTION_RAIL, fontSize: 20, flexShrink: 0 }} />
           )}
-          <Typography
-            sx={{
-              fontWeight: 700,
-              color: "primary.light",
-              textTransform: "uppercase",
-              letterSpacing: 0.5,
-              fontSize: "0.7rem",
-            }}
-          >
+          <Typography sx={{ fontWeight: 600, fontSize: "0.875rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {subsection.name}
           </Typography>
+          {/* Says what this row is: a subsection, and how much is in it. */}
+          <Box component="span" sx={{ ...pillSx("personal"), fontWeight: 500, flexShrink: 0 }}>
+            {/* The word is dropped on a phone-wide window: the rail and the
+                tint already say what the row is, and the name needs the room. */}
+            <Box component="span" sx={{ display: { xs: "none", sm: "inline" } }}>Subsection ·{"\u00a0"}</Box>
+            {subsection.items.length} {subsection.items.length === 1 ? "item" : "items"}
+          </Box>
         </Box>
-        <Typography
-          sx={{
-            fontWeight: 700,
-            color: "text.secondary",
-            textAlign: "right",
-            pr: 1.25,
-            fontVariantNumeric: "tabular-nums",
-            fontSize: "0.8rem",
-          }}
-        >
-          {formatMoney(subTotal)}
-        </Typography>
         <Box
           className="subsection-actions"
           sx={{
@@ -1046,9 +1005,10 @@ const SubsectionBlock = ({
               e.stopPropagation();
               onEditSubsection();
             }}
-            sx={{ color: "primary.light" }}
+            aria-label={`Edit subsection ${subsection.name}`}
+            sx={{ color: UI.textSecondary }}
           >
-            <EditIcon sx={{ fontSize: 14 }} />
+            <EditIcon sx={{ fontSize: 16 }} />
           </IconButton>
           {subsection.items.length === 0 && (
             <IconButton
@@ -1057,12 +1017,16 @@ const SubsectionBlock = ({
                 e.stopPropagation();
                 onDeleteSubsection();
               }}
-              sx={{ color: "error.light" }}
+              aria-label={`Delete subsection ${subsection.name}`}
+              sx={{ color: UI.negative }}
             >
-              <DeleteIcon sx={{ fontSize: 14 }} />
+              <DeleteIcon sx={{ fontSize: 16 }} />
             </IconButton>
           )}
         </Box>
+        <Typography sx={{ fontWeight: 600, fontSize: "0.875rem", color: UI.textSecondary, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
+          {formatMoney(subTotal)}
+        </Typography>
       </Box>
       <SortableContext
         items={open ? itemIds : []}
@@ -1071,18 +1035,8 @@ const SubsectionBlock = ({
         <Box
           ref={setDroppableRef}
           sx={{
-            ml: 2,
-            // The header's rail runs on beside the items (a closed
-            // subsection has no height here, so nothing is drawn).
-            borderLeft: `2px solid ${SUBSECTION_RAIL}`,
-            minHeight: empty ? 32 : 0,
-            bgcolor:
-              isOver && empty
-                ? "rgba(129, 140, 248, 0.1)"
-                : open
-                  ? SUBSECTION_ITEMS_TINT
-                  : "transparent",
-            borderRadius: "0 0 4px 0",
+            minHeight: empty ? 40 : 0,
+            bgcolor: isOver && empty ? UI.hover : "transparent",
             transition: "background-color 120ms",
           }}
         >
@@ -1090,13 +1044,13 @@ const SubsectionBlock = ({
             // Says what the space is for, so it does not read as a stray gap.
             <Typography
               sx={{
-                // In line with the item names (row padding + drag handle).
-                pl: "42px",
-                pr: 2,
-                lineHeight: "32px",
-                fontSize: "0.75rem",
-                fontStyle: "italic",
-                color: "text.disabled",
+                // In line with the subsection's name (handle, arrow).
+                pl: "50px",
+                pr: 2.5,
+                lineHeight: "40px",
+                fontSize: "0.8125rem",
+                color: UI.textMuted,
+                borderTop: `1px solid ${UI.hairline}`,
               }}
             >
               No items yet. Drag one here.
@@ -1188,6 +1142,11 @@ const BudgetItemRow = ({
   };
 
   const { displayName } = formatItemDisplay(item, bills, personals);
+  // "Rent ($1,400.00 - 1st)" → "Rent" + " ($1,400.00 - 1st)", for the two
+  // tones of the label. The text itself is unchanged.
+  const detailAt = displayName.lastIndexOf(" (");
+  const labelName = detailAt > 0 && displayName.endsWith(")") ? displayName.slice(0, detailAt) : displayName;
+  const labelDetail = labelName === displayName ? "" : displayName.slice(detailAt);
 
   // ── Out-of-sync badge visibility ──
   // Compares expected against TOTAL FUNDING this month: available + activity.
@@ -1246,16 +1205,20 @@ const BudgetItemRow = ({
       style={style}
       sx={{
         display: "grid",
-        gridTemplateColumns: "1fr 130px 80px",
+        gridTemplateColumns: PLAN_COLUMNS,
         alignItems: "center",
-        gap: 2,
-        px: 2,
-        py: 1,
-        borderBottom: "1px solid rgba(255,255,255,0.03)",
+        gap: { xs: 1, sm: 2 },
+        // The drag handle sits in the row's left padding, so the names line
+        // up with the group's name above them.
+        pl: 0.25,
+        pr: { xs: 1.5, sm: 2.5 },
+        minHeight: 52,
+        borderTop: `1px solid ${UI.hairline}`,
+        "&:hover": { bgcolor: "rgba(255,255,255,0.015)" },
         "&:hover .item-handle, &:hover .item-actions": { opacity: 1 },
       }}
     >
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
         <Box
           {...attributes}
           {...listeners}
@@ -1266,23 +1229,42 @@ const BudgetItemRow = ({
             transition: "opacity 120ms",
             // Touch screens have no hover to reveal it: always visible there.
             "@media (hover: none)": { opacity: 1 },
-            color: "text.secondary",
+            color: UI.textMuted,
             display: "flex",
+            flexShrink: 0,
           }}
         >
-          <DragIndicatorIcon sx={{ fontSize: 18 }} />
+          <DragIndicatorIcon sx={{ fontSize: 16 }} />
         </Box>
+        {/* The label is the shared one ("Rent ($1,400.00 - 1st)"): the name
+            in the text colour, what follows it (amount, due day) in grey. */}
         <Typography
           sx={{
-            fontWeight: 600,
-            color: "white",
-            fontSize: "0.95rem",
+            fontWeight: 500,
+            fontSize: "0.875rem",
             overflow: "hidden",
             textOverflow: "ellipsis",
             whiteSpace: "nowrap",
           }}
         >
-          {displayName}
+          {labelName}
+          {labelDetail && (
+            <Box
+              component="span"
+              sx={{
+                color: UI.textSecondary,
+                fontWeight: 400,
+                // Narrow window: the detail goes under the name instead of
+                // pushing it out of the row.
+                display: { xs: "block", sm: "inline" },
+                fontSize: { xs: "0.75rem", sm: "inherit" },
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+              }}
+            >
+              {labelDetail}
+            </Box>
+          )}
         </Typography>
         {showOutOfSync && (
           <Tooltip
@@ -1362,7 +1344,7 @@ const BudgetItemRow = ({
               }}
             >
               <Box sx={{ px: 2, pt: 0.5, pb: 1 }}>
-                <Typography sx={{ fontWeight: 800, fontSize: "0.85rem" }}>Not charged</Typography>
+                <Typography sx={{ fontWeight: 700, fontSize: "0.85rem" }}>Not charged</Typography>
                 <Typography variant="caption" sx={{ color: "text.secondary", display: "block", lineHeight: 1.4 }}>
                   Tick a payment you won&apos;t be charged for, like a free month. The plan stops saving for it. The
                   Overview still shows the bill.
@@ -1389,12 +1371,6 @@ const BudgetItemRow = ({
           </>
         )}
       </Box>
-      <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
-        <AvailableCell
-          cents={item.availableCents}
-          onClick={(anchor) => onAvailableClick(item, anchor)}
-        />
-      </Box>
       <Box
         className="item-actions"
         sx={{
@@ -1410,7 +1386,8 @@ const BudgetItemRow = ({
         {onEdit && (
           <IconButton
             size="small"
-            sx={{ color: "primary.light" }}
+            aria-label={`Edit ${displayName}`}
+            sx={{ color: UI.textSecondary }}
             onClick={() => onEdit(item)}
           >
             <EditIcon sx={{ fontSize: 16 }} />
@@ -1418,11 +1395,18 @@ const BudgetItemRow = ({
         )}
         <IconButton
           size="small"
-          sx={{ color: "error.light" }}
+          aria-label={`Remove ${displayName}`}
+          sx={{ color: UI.negative }}
           onClick={onDelete}
         >
           <DeleteIcon sx={{ fontSize: 16 }} />
         </IconButton>
+      </Box>
+      <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
+        <AvailableCell
+          cents={item.availableCents}
+          onClick={(anchor) => onAvailableClick(item, anchor)}
+        />
       </Box>
     </Box>
   );

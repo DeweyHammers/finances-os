@@ -5,25 +5,24 @@
  * (plans/bank-import.md → "The Bank page": a rule belongs to the app, not to
  * one bank, so they are one list below all of them).
  *
- *   ┌ Rules  4 ────────────────────────────────────────────────────────┐
- *   │ What happens to a transaction from someone the app has seen …    │
- *   │ ──────────────────────────────────────────────────────────────── │
+ *   ┌ Rules · 4          Learned from your answers. A rule is made when … ┐
  *   │ ┌ Corner Market        ✎ 🗑 ┐ ┌ Corner Market Fuel     ✎ 🗑 ┐      │
- *   │ └ ↗ Money out → Groceries  ┘ └ ↗ Money out → Gas          ┘  …   │
+ *   │ └ Money out → Groceries    ┘ └ Money out → Gas            ┘  …   │
  *   └──────────────────────────────────────────────────────────────────┘
  *
- * The look (user request, Dec 23 2026): the whole section is ONE card with
- * the border and ground of a bank's card above it, and each rule is a small
- * tile like a bank account's — two or three to a row on a wide window. Before
- * that the title stood bare on the page and every rule was a row as wide as
- * the page, its name at the left edge, what it does in the middle and its two
- * buttons at the far right.
+ * The look (user request, Dec 23 2026; drawn in the graphite design the same
+ * day): the whole section is ONE card like a bank's card above it, and each
+ * rule is a small tile on the darker inset ground like a bank account's —
+ * two or three to a row on a wide window. The card's heading row has the
+ * title with how many rules there are on the left and one grey sentence on
+ * the right; what a rule does is in colour (mint: a Plan item or Income,
+ * amber: always ask, rose: its Plan item is gone).
  *
  * Scrolling: the card is the one part of the Bank page that gives way when
- * the window is too short for everything. Its title and description stay
- * where they are and only the tiles scroll, inside the card. The card never
- * gets smaller than its head plus three rows of tiles (or all of them, when
- * there are fewer): below that the page itself scrolls, as before.
+ * the window is too short for everything. Its heading row stays where it is
+ * and only the tiles scroll, inside the card. The card never gets smaller
+ * than its head plus three rows of tiles (or all of them, when there are
+ * fewer): below that the page itself scrolls, as before.
  *
  * A rule is LEARNED, not typed: it is made the first time the user gives an
  * imported transaction a Plan item (in the ledger — part 3 of the plan). So
@@ -42,7 +41,6 @@ import {
   Dialog,
   DialogActions,
   DialogContent,
-  DialogTitle,
   IconButton,
   ListSubheader,
   MenuItem,
@@ -51,11 +49,11 @@ import {
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
-import EditIcon from "@mui/icons-material/Edit";
-import DeleteIcon from "@mui/icons-material/Delete";
-import CallMadeIcon from "@mui/icons-material/CallMade";
-import CallReceivedIcon from "@mui/icons-material/CallReceived";
+import EditIcon from "@mui/icons-material/EditOutlined";
+import DeleteIcon from "@mui/icons-material/DeleteOutlined";
 import { CancelButton } from "../shared/CancelButton";
+import { DialogHeader } from "../shared/DialogHeader";
+import { FORM_DIALOG_WIDTH } from "../shared/form-dialog";
 import { ConfirmDeleteDialog } from "../shared/ConfirmDeleteDialog";
 import { FieldLabel } from "../shared/FormSection";
 import type { CategoryPickerSection } from "../../lib/category-picker";
@@ -67,6 +65,7 @@ import {
   type RuleChoice,
   type RuleTarget,
 } from "../../lib/bank-connections";
+import { UI, cardHeadSx, cardSx, insetSx, subLineSx, thinScrollSx } from "../../lib/ui";
 
 interface BankRulesSectionProps {
   rules: readonly BankRuleListRow[];
@@ -80,10 +79,10 @@ interface BankRulesSectionProps {
 
 /** The colour of what a rule does. */
 const TARGET_COLOR: Record<RuleTarget["tone"], string> = {
-  item: "white",
-  income: "#3DBC83",
-  ask: "#fbbf24",
-  missing: "#fb7185",
+  item: UI.accentText,
+  income: UI.accentText,
+  ask: UI.warning,
+  missing: UI.negative,
 };
 
 type Kind = RuleChoice["kind"];
@@ -91,19 +90,29 @@ type Kind = RuleChoice["kind"];
 // ── The card's sizes ────────────────────────────────────────────────────────
 // How many tiles share a row at each window width. Written down (not left to
 // `auto-fill`) because the card's smallest height is worked out from it.
-const COLUMNS = { xs: 1, md: 2, xl: 3 } as const;
+const COLUMNS = { xs: 1, md: 2, wide: 3 } as const;
+/**
+ * From this window width on there are three tiles to a row. Not one of the
+ * theme's breakpoints: at `lg` (1200px) a third of the card is too narrow for
+ * "Money in → Income" beside two buttons, and `xl` (1536px) leaves the
+ * design's own 1440px window at two.
+ */
+const WIDE = "@media (min-width: 1360px)";
 /** A tile's height and the gap between tiles, in pixels. */
-const TILE_HEIGHT = 54;
-const TILE_GAP = 8;
+const TILE_HEIGHT = 64;
+const TILE_GAP = 12;
 /** At least this many rows of tiles stay in view before the page scrolls instead. */
 const ROWS_KEPT = 3;
 /**
- * The room the card's own parts take around the tiles: its padding, the
- * title, the description (one or two lines) and the hairline. An estimate on
- * purpose — the card clips, so a few pixels either way only move where the
- * list's edge falls.
+ * The room the card's own parts take around the tiles: the heading row with
+ * its sentence beside the title (56px), the padding under the list (20px)
+ * and the card's two edges. Where the sentence wraps under the title (a
+ * window below `md`) the page scrolls as a whole and this floor is not what
+ * decides the card's height. An estimate on purpose — the card clips, so a
+ * few pixels either way only move where the list's edge falls; too MUCH
+ * would show as empty room under a single rule.
  */
-const HEAD_HEIGHT = 124;
+const HEAD_HEIGHT = 78;
 
 /** The card's smallest height when `count` rules sit `columns` to a row. */
 function smallestHeight(count: number, columns: number): number {
@@ -113,12 +122,10 @@ function smallestHeight(count: number, columns: number): number {
 
 /** The header of a group of Plan items inside the select's menu (the transaction form's look). */
 const menuHeaderSx = {
-  bgcolor: "#1e293b",
-  color: "rgba(255,255,255,0.45)",
-  fontWeight: 700,
+  bgcolor: UI.overlay,
+  color: UI.textMuted,
+  fontWeight: 500,
   fontSize: "0.75rem",
-  letterSpacing: 0.5,
-  textTransform: "uppercase",
   lineHeight: 1.5,
   pt: 1.25,
   pb: 0.25,
@@ -166,12 +173,7 @@ export const BankRulesSection = ({ rules, planSections, itemName, onChange, onDe
     <Box
       data-testid="bank-rules"
       sx={{
-        mt: 3,
-        p: 2,
-        borderRadius: 2,
-        // The ground and border of a bank's card (BankConnectionCard).
-        border: "1px solid rgba(255,255,255,0.08)",
-        bgcolor: "rgba(255,255,255,0.02)",
+        ...cardSx,
         // The card is a column whose last part, the tiles, takes what room is
         // left and scrolls. On the page it is the one part that may shrink
         // (BankPage's scroll region is a column too), down to `minHeight`.
@@ -179,116 +181,108 @@ export const BankRulesSection = ({ rules, planSections, itemName, onChange, onDe
         flexDirection: "column",
         overflow: "hidden",
         flex: "0 1 auto",
-        minHeight:
-          sorted.length === 0
-            ? "auto"
-            : { xs: smallestHeight(sorted.length, COLUMNS.xs), md: smallestHeight(sorted.length, COLUMNS.md), xl: smallestHeight(sorted.length, COLUMNS.xl) },
+        minHeight: sorted.length === 0 ? "auto" : { xs: smallestHeight(sorted.length, COLUMNS.xs), md: smallestHeight(sorted.length, COLUMNS.md) },
+        ...(sorted.length === 0 ? {} : { [WIDE]: { minHeight: smallestHeight(sorted.length, COLUMNS.wide) } }),
       }}
     >
-      {/* The head stays put: the title with how many rules there are, and what a rule is. */}
-      <Box sx={{ flexShrink: 0 }}>
-        <Box sx={{ display: "flex", alignItems: "baseline", gap: 1 }}>
-          <Typography sx={{ fontWeight: 800, fontSize: "1.05rem", color: "white" }}>Rules</Typography>
+      {/* The head stays put: the title with how many rules there are, and what a rule is.
+          In a narrow window the sentence wraps under the title. */}
+      <Box sx={{ ...cardHeadSx, flexWrap: "wrap", rowGap: 0.5, flexShrink: 0 }}>
+        <Box sx={{ display: "flex", alignItems: "baseline", gap: 0.75 }}>
+          <Typography component="h2" sx={{ m: 0, fontWeight: 600, fontSize: "1rem", color: UI.text }}>
+            Rules
+          </Typography>
           {sorted.length > 0 && (
-            <Typography data-testid="bank-rules-count" aria-label={`${sorted.length} ${sorted.length === 1 ? "rule" : "rules"}`} sx={{ fontSize: "0.8rem", fontWeight: 700, color: "text.disabled", fontVariantNumeric: "tabular-nums" }}>
+            <Typography
+              data-testid="bank-rules-count"
+              aria-label={`${sorted.length} ${sorted.length === 1 ? "rule" : "rules"}`}
+              // "Rules · 6": the dot is drawn, so the element holds the number alone.
+              sx={{ fontWeight: 400, color: UI.textSecondary, "&::before": { content: '"· "' } }}
+            >
               {sorted.length}
             </Typography>
           )}
         </Box>
-        <Typography variant="caption" sx={{ color: "text.secondary", display: "block", mt: 0.25 }}>
-          What happens to a transaction from someone the app has seen before. A rule is learned the first time you give
-          an imported transaction a Plan item; change or delete one here.
+        <Typography sx={{ fontSize: "0.8125rem", fontWeight: 400, color: UI.textSecondary }}>
+          Learned from your answers. A rule is made when you assign a transaction.
         </Typography>
       </Box>
 
       {sorted.length === 0 ? (
-        <Typography variant="body2" sx={{ color: "text.disabled", mt: 1.5, pt: 1.5, borderTop: "1px solid rgba(255,255,255,0.06)" }}>
-          No rules yet. The first one is learned when you assign an imported transaction.
-        </Typography>
+        <Typography sx={{ color: UI.textMuted, px: 2.5, pb: 2.5 }}>No rules yet. The first one is learned when you assign an imported transaction.</Typography>
       ) : (
-        // The hairline belongs to the head (it does not scroll away); the tiles scroll under it.
-        <Box sx={{ mt: 1.5, borderTop: "1px solid rgba(255,255,255,0.06)", flex: "1 1 auto", minHeight: 0, display: "flex", flexDirection: "column" }}>
-          <Box
-            data-testid="bank-rules-list"
-            sx={{
-              flex: "1 1 auto",
-              minHeight: 0,
-              overflowY: "auto",
-              pt: 1.5,
-              // Room for the scrollbar, so it does not lie on the tiles' buttons.
-              pr: 0.5,
-              display: "grid",
-              gridTemplateColumns: { xs: "minmax(0, 1fr)", md: `repeat(${COLUMNS.md}, minmax(0, 1fr))`, xl: `repeat(${COLUMNS.xl}, minmax(0, 1fr))` },
-              gridAutoRows: `${TILE_HEIGHT}px`,
-              gap: `${TILE_GAP}px`,
-              alignContent: "start",
-            }}
-          >
-            {sorted.map((rule) => {
-              const target = ruleTarget(rule, itemName);
-              const In = rule.direction === "IN";
-              return (
-                <Box
-                  key={rule.id}
-                  data-testid="bank-rule"
-                  sx={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 0.5,
-                    minWidth: 0,
-                    pl: 1.5,
-                    pr: 0.5,
-                    borderRadius: 1.5,
-                    // A bank account tile's look.
-                    border: "1px solid rgba(255,255,255,0.08)",
-                    bgcolor: "rgba(15, 23, 42, 0.4)",
-                  }}
-                >
-                  <Box sx={{ flex: 1, minWidth: 0 }}>
-                    {/* Who. */}
-                    <Typography sx={{ fontWeight: 700, fontSize: "0.88rem", lineHeight: 1.35, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {rule.merchantName}
-                    </Typography>
-                    {/* Which way the money goes, and what the rule does with it. */}
-                    <Typography sx={{ fontSize: "0.76rem", lineHeight: 1.4, color: "text.disabled", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {In ? <CallReceivedIcon sx={{ fontSize: 12, mr: 0.5, verticalAlign: "-1px" }} /> : <CallMadeIcon sx={{ fontSize: 12, mr: 0.5, verticalAlign: "-1px" }} />}
-                      <Box component="span">{ruleDirectionLabel(rule.direction)}</Box>
-                      <Box component="span" sx={{ mx: 0.75 }}>
-                        →
-                      </Box>
-                      <Box component="span" sx={{ fontSize: "0.8rem", fontWeight: target.tone === "item" ? 600 : 800, color: TARGET_COLOR[target.tone] }}>
-                        {target.label}
-                      </Box>
-                    </Typography>
-                  </Box>
-                  <IconButton size="small" onClick={() => setEditing(rule)} aria-label={`Change the rule for ${rule.merchantName}`} sx={{ color: "primary.light", flexShrink: 0 }}>
-                    <EditIcon sx={{ fontSize: 16 }} />
-                  </IconButton>
-                  <IconButton size="small" onClick={() => setDeleting(rule)} aria-label={`Delete the rule for ${rule.merchantName}`} sx={{ color: "error.light", flexShrink: 0 }}>
-                    <DeleteIcon sx={{ fontSize: 16 }} />
-                  </IconButton>
+        <Box
+          data-testid="bank-rules-list"
+          sx={{
+            flex: "1 1 auto",
+            minHeight: 0,
+            ...thinScrollSx,
+            px: 2.5,
+            pb: 2.5,
+            display: "grid",
+            gridTemplateColumns: { xs: "minmax(0, 1fr)", md: `repeat(${COLUMNS.md}, minmax(0, 1fr))` },
+            [WIDE]: { gridTemplateColumns: `repeat(${COLUMNS.wide}, minmax(0, 1fr))` },
+            gridAutoRows: `${TILE_HEIGHT}px`,
+            gap: `${TILE_GAP}px`,
+            alignContent: "start",
+          }}
+        >
+          {sorted.map((rule) => {
+            const target = ruleTarget(rule, itemName);
+            return (
+              <Box
+                key={rule.id}
+                data-testid="bank-rule"
+                sx={{
+                  // A bank account tile's ground and edge.
+                  ...insetSx,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 0.25,
+                  minWidth: 0,
+                  pl: 1.75,
+                  pr: 0.75,
+                }}
+              >
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  {/* Who. */}
+                  <Typography sx={{ fontWeight: 500, lineHeight: 1.4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{rule.merchantName}</Typography>
+                  {/* Which way the money goes, and what the rule does with it. */}
+                  <Typography sx={{ ...subLineSx, lineHeight: 1.4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    <Box component="span">{ruleDirectionLabel(rule.direction)}</Box>
+                    <Box component="span" sx={{ mx: 0.5 }}>
+                      →
+                    </Box>
+                    <Box component="span" sx={{ color: TARGET_COLOR[target.tone] }}>
+                      {target.label}
+                    </Box>
+                  </Typography>
                 </Box>
-              );
-            })}
-          </Box>
+                <IconButton size="small" onClick={() => setEditing(rule)} aria-label={`Change the rule for ${rule.merchantName}`} sx={{ flexShrink: 0 }}>
+                  <EditIcon sx={{ fontSize: 18 }} />
+                </IconButton>
+                <IconButton
+                  size="small"
+                  onClick={() => setDeleting(rule)}
+                  aria-label={`Delete the rule for ${rule.merchantName}`}
+                  sx={{ flexShrink: 0, "&:hover": { color: UI.negative, bgcolor: UI.negativeSoft } }}
+                >
+                  <DeleteIcon sx={{ fontSize: 18 }} />
+                </IconButton>
+              </Box>
+            );
+          })}
         </Box>
       )}
 
       {/* ── Change what a rule does ── */}
-      <Dialog
-        open={!!editing}
-        onClose={() => setEditing(null)}
-        fullWidth
-        maxWidth="xs"
-        transitionDuration={{ enter: 225, exit: 0 }}
-        slotProps={{ paper: { sx: { borderRadius: 3, bgcolor: "background.paper", backgroundImage: "none" } } }}
-      >
-        <DialogTitle sx={{ fontWeight: 900, pt: 3, px: 4, pb: 0.5, fontSize: "1.25rem" }}>{editing?.merchantName}</DialogTitle>
-        <DialogContent sx={{ px: 4, pb: 2 }}>
-          <Typography variant="body2" sx={{ color: "text.secondary", mb: 2 }}>
+      <Dialog open={!!editing} onClose={() => setEditing(null)} fullWidth maxWidth="sm" slotProps={{ paper: { sx: { maxWidth: FORM_DIALOG_WIDTH } } }} transitionDuration={{ enter: 225, exit: 0 }}>
+        <DialogHeader onClose={() => setEditing(null)}>{editing?.merchantName}</DialogHeader>
+        <DialogContent>
+          <Typography sx={{ color: UI.textSecondary, mb: 2 }}>
             {editing ? ruleDirectionLabel(editing.direction) : ""} · what happens when the bank reports it
           </Typography>
-          <FieldLabel>WHAT HAPPENS</FieldLabel>
+          <FieldLabel>What happens</FieldLabel>
           <ToggleButtonGroup
             exclusive
             fullWidth
@@ -296,7 +290,7 @@ export const BankRulesSection = ({ rules, planSections, itemName, onChange, onDe
             value={kind}
             onChange={(_, next: Kind | null) => next && setKind(next)}
             aria-label="What the rule does"
-            sx={{ mb: 2, "& .MuiToggleButton-root": { fontWeight: 700, textTransform: "none", whiteSpace: "nowrap" } }}
+            sx={{ mb: 2.5, "& .MuiToggleButton-root": { whiteSpace: "nowrap" } }}
           >
             <ToggleButton value="CATEGORY">Plan item</ToggleButton>
             {/* Only money coming in can be a paycheck. */}
@@ -313,7 +307,7 @@ export const BankRulesSection = ({ rules, planSections, itemName, onChange, onDe
               onChange={(e) => setItemId(e.target.value)}
               slotProps={{
                 inputLabel: { shrink: true },
-                select: { MenuProps: { slotProps: { paper: { sx: { maxHeight: 360, bgcolor: "#1e293b", backgroundImage: "none", "& .MuiList-root": { py: 0 } } } } } },
+                select: { MenuProps: { slotProps: { paper: { sx: { maxHeight: 360 } } } } },
               }}
             >
               {planSections.flatMap((section) => [
@@ -323,18 +317,18 @@ export const BankRulesSection = ({ rules, planSections, itemName, onChange, onDe
                 ...section.rows.flatMap((row) => {
                   if (row.kind === "item") {
                     return [
-                      <MenuItem key={row.item.id} value={row.item.id} sx={{ py: 0.85, px: 2, fontSize: "0.9rem" }}>
+                      <MenuItem key={row.item.id} value={row.item.id}>
                         {itemName(row.item.id) ?? row.item.name}
                       </MenuItem>,
                     ];
                   }
                   if (row.items.length === 0) return [];
                   return [
-                    <ListSubheader key={`s-${row.subsection.id}`} sx={{ ...menuHeaderSx, color: "primary.light", fontSize: "0.7rem", pt: 0.75, pl: 3 }}>
+                    <ListSubheader key={`s-${row.subsection.id}`} sx={{ ...menuHeaderSx, color: UI.personalTextSoft, pt: 0.75, pl: 3 }}>
                       {row.subsection.name}
                     </ListSubheader>,
                     ...row.items.map((item: any) => (
-                      <MenuItem key={item.id} value={item.id} sx={{ py: 0.85, pl: 4, pr: 2, fontSize: "0.9rem" }}>
+                      <MenuItem key={item.id} value={item.id} sx={{ pl: 3 }}>
                         {itemName(item.id) ?? item.name}
                       </MenuItem>
                     )),
@@ -344,16 +338,12 @@ export const BankRulesSection = ({ rules, planSections, itemName, onChange, onDe
             </TextField>
           )}
 
-          <Typography variant="body2" sx={{ color: "text.secondary", mt: 2, lineHeight: 1.5 }}>
-            {sentence()}
-          </Typography>
-          <Typography variant="caption" sx={{ color: "text.disabled", display: "block", mt: 1, lineHeight: 1.5 }}>
-            Transactions that are already in the app keep what they have.
-          </Typography>
+          <Typography sx={{ color: UI.textSecondary, mt: 2 }}>{sentence()}</Typography>
+          <Typography sx={{ ...subLineSx, color: UI.textMuted, mt: 1 }}>Transactions that are already in the app keep what they have.</Typography>
         </DialogContent>
-        <DialogActions sx={{ p: 4, pt: 1, gap: 1 }}>
+        <DialogActions>
           <CancelButton onClick={() => setEditing(null)} />
-          <Button variant="contained" disableElevation onClick={save} disabled={!canSave} sx={{ px: 4, py: 1, borderRadius: 2, fontWeight: 800 }}>
+          <Button variant="contained" onClick={save} disabled={!canSave}>
             Save
           </Button>
         </DialogActions>

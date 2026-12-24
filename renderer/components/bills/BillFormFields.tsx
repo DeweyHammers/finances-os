@@ -29,7 +29,7 @@ export const BillFormFields = ({ formProps }: BillFormFieldsProps) => {
       <Grid size={{ xs: 12 }}>
         <TextField
           {...register("name", { required: "Required" })}
-          label="Bill Name"
+          label="Name"
           fullWidth
           variant="outlined"
           slotProps={{ inputLabel: { shrink: true } }}
@@ -37,7 +37,9 @@ export const BillFormFields = ({ formProps }: BillFormFieldsProps) => {
           helperText={errors.name?.message as any}
         />
       </Grid>
-      <Grid size={{ xs: 12 }}>
+      {/* Amount and due day share a row (the mock-up's "Edit bill"); on a
+          phone-width dialog each takes the whole row. */}
+      <Grid size={{ xs: 12, sm: 6 }}>
         <TextField
           {...register("amount", {
             required: "Required",
@@ -52,7 +54,7 @@ export const BillFormFields = ({ formProps }: BillFormFieldsProps) => {
           helperText={errors.amount?.message as any}
         />
       </Grid>
-      <Grid size={{ xs: 12 }}>
+      <Grid size={{ xs: 12, sm: 6 }}>
         {/*
           dueDate is a day-of-month integer (1..31), NOT a full date. The
           pay-period-utils layer clamps values > daysInMonth (e.g. 31 in Sept)
@@ -65,10 +67,11 @@ export const BillFormFields = ({ formProps }: BillFormFieldsProps) => {
             min: 1,
             max: 31,
           })}
-          label="Due Day (1-31)"
+          label="Due day"
           type="number"
           fullWidth
           variant="outlined"
+          placeholder="1–31"
           slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "numeric" } }}
           error={!!errors.dueDate}
           helperText={errors.dueDate?.message as any}
@@ -80,7 +83,7 @@ export const BillFormFields = ({ formProps }: BillFormFieldsProps) => {
         that clear immediately on autopay and can't be smoothed across paychecks.
 
         One on / off choice = one card (shared/FormSection) with the switch at
-        the right end, the same as "PRIMARY INCOME" in the Income form. It was
+        the right end, the same as "Primary income" in the Income form. It was
         a lone checkbox under the fields until Nov 25 2026.
       */}
       <Grid size={{ xs: 12 }}>
@@ -90,7 +93,7 @@ export const BillFormFields = ({ formProps }: BillFormFieldsProps) => {
           defaultValue={false}
           render={({ field }) => (
             <FormSection
-              title="NEVER SPLIT ACROSS PAY WEEKS"
+              title="Never split across pay weeks"
               description="The whole bill is saved from one pay week instead of being spread over several paychecks."
               action={
                 <Switch

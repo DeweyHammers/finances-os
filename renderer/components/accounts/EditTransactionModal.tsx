@@ -24,7 +24,6 @@
 import { useState, useEffect } from "react";
 import {
   Dialog,
-  DialogTitle,
   DialogContent,
   DialogActions,
   Button,
@@ -40,6 +39,8 @@ import {
   valuesToState,
 } from "./TransactionFormFields";
 import { CancelButton } from "../shared/CancelButton";
+import { DialogHeader } from "../shared/DialogHeader";
+import { FORM_DIALOG_ACTIONS_SX, FORM_DIALOG_WIDTH, savingButtonSx } from "../shared/form-dialog";
 import { bankEditOverrides, rowBadges } from "../../lib/bank-inbox";
 import type { LedgerRow } from "../../lib/bank-matching";
 
@@ -133,26 +134,16 @@ export const EditTransactionModal = ({
       onClose={handleClose}
       fullWidth
       maxWidth="sm"
-      slotProps={{
-        paper: {
-          sx: {
-            borderRadius: 3,
-            bgcolor: "background.paper",
-            backgroundImage: "none",
-          },
-        },
-      }}
+      slotProps={{ paper: { sx: { maxWidth: FORM_DIALOG_WIDTH } } }}
     >
-      <DialogTitle sx={{ fontWeight: 900, pt: 3, px: 4, fontSize: "1.5rem" }}>
-        Edit Transaction
-      </DialogTitle>
-      <DialogContent sx={{ px: 4, pb: 2 }}>
+      <DialogHeader onClose={handleClose}>Edit transaction</DialogHeader>
+      <DialogContent sx={{ px: 3 }}>
         {query.isLoading ? (
           <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}>
             <CircularProgress />
           </Box>
         ) : (
-          <Box sx={{ mt: 0.75 }}>
+          <Box sx={{ pt: 0.5 }}>
             <TransactionFormFields
               accountId={accountId}
               state={state}
@@ -163,33 +154,18 @@ export const EditTransactionModal = ({
           </Box>
         )}
       </DialogContent>
-      <DialogActions sx={{ p: 4, pt: 1 }}>
+      <DialogActions sx={FORM_DIALOG_ACTIONS_SX}>
         <CancelButton onClick={handleClose} disabled={submitting} />
         <Button
           onClick={handleSubmit}
           variant="contained"
-          disableElevation
           disabled={creatingPayee || submitting}
-          sx={{
-            px: 4,
-            py: 1,
-            borderRadius: 2,
-            fontWeight: 800,
-            position: "relative",
-            ...(submitting && {
-              "&.Mui-disabled": {
-                bgcolor: "primary.main",
-              },
-            }),
-          }}
+          // While it saves the button stays filled (a disabled button is grey)
+          // and shows a small spinner after its label.
+          sx={submitting ? savingButtonSx : undefined}
         >
-          Save Transaction
-          {submitting && (
-            <CircularProgress
-              size={16}
-              sx={{ position: "absolute", right: 12, color: "inherit" }}
-            />
-          )}
+          Save transaction
+          {submitting && <CircularProgress size={14} sx={{ ml: 1, color: "inherit" }} />}
         </Button>
       </DialogActions>
     </Dialog>

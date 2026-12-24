@@ -28,12 +28,20 @@
  * keep the same rows, so they just update the status and Settings stays
  * open (user feedback, Oct 28 2026). The token is sent once and never shown
  * again.
+ *
+ * Layout (graphite redesign, Dec 23 2026): two cards of rows. The first is
+ * the connection — where the app runs (SettingsPage's row, handed in as
+ * `firstRow`), the sync state, and either the Connect form or the live
+ * status with Sync now. The second is what can be done with the data as a
+ * whole: Export, Import and, while synced, Forget this device. A notice that
+ * needs the user (writes blocked, a conflict) stands between the two; the
+ * quiet "the two were combined" notice stands under them.
  */
 import { useRef, useState } from "react";
 import {
   Alert,
+  Box,
   Button,
-  Chip,
   Dialog,
   DialogActions,
   DialogContent,
@@ -43,14 +51,11 @@ import {
   InputAdornment,
   TextField,
 } from "@mui/material";
-import CloudSyncIcon from "@mui/icons-material/CloudSync";
-import SyncIcon from "@mui/icons-material/Sync";
-import CloudOffIcon from "@mui/icons-material/CloudOff";
-import DownloadIcon from "@mui/icons-material/Download";
-import UploadFileIcon from "@mui/icons-material/UploadFile";
-import VisibilityIcon from "@mui/icons-material/Visibility";
-import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
-import OpenInNewIcon from "@mui/icons-material/OpenInNew";
+import VisibilityIcon from "@mui/icons-material/VisibilityOutlined";
+import VisibilityOffIcon from "@mui/icons-material/VisibilityOffOutlined";
+import OpenInNewIcon from "@mui/icons-material/OpenInNewOutlined";
+import { pillSx } from "../../lib/ui";
+import { CancelButton } from "../shared/CancelButton";
 import { useConnectionStatus } from "../../lib/use-connection-status";
 import {
   connectSync,
@@ -63,18 +68,18 @@ import {
 } from "../../lib/sync-api";
 import { useSandbox } from "../sandbox/SandboxContext";
 import { ConnectionStatus } from "../layout/ConnectionStatus";
-import { Row } from "./SettingsRows";
+import { Row, RowGroup, RowNote, rowButtonSx, rowCodeStyle, rowDangerButtonSx, rowLinkStyle } from "./SettingsRows";
 import { reopenSettingsAfterReload } from "./SettingsDialogContext";
 
 interface SyncSectionProps {
   /** The docs site, for the "Set up sync" guide link. */
   docsUrl?: string;
   toast: (message: string) => void;
+  /** A row drawn at the top of the first card (SettingsPage's "Where this app runs"). */
+  firstRow?: React.ReactNode;
 }
 
-const button = { size: "small" as const, sx: { fontWeight: 800, borderRadius: 2, whiteSpace: "nowrap" } };
-
-export const SyncSection = ({ docsUrl, toast }: SyncSectionProps) => {
+export const SyncSection = ({ docsUrl, toast, firstRow }: SyncSectionProps) => {
   const connection = useConnectionStatus();
   const sandbox = useSandbox();
   const status = connection.status;
@@ -213,53 +218,216 @@ export const SyncSection = ({ docsUrl, toast }: SyncSectionProps) => {
 
   return (
     <>
-      <Row
-        label="Sync"
-        description={
-          configured ? (
-            <>
-              Changes are saved on this PC at once and sent to your cloud database within a few seconds; other devices
-              pick them up on their next sync. Cloud database:{" "}
-              <code style={{ fontSize: "0.78rem", color: "#cbd5e1" }}>{status?.url}</code>
-              {status?.replicaPath ? (
-                <>
-                  {" "}
-                  · local copy at <code style={{ fontSize: "0.78rem", color: "#cbd5e1" }}>{status.replicaPath}</code>
-                </>
-              ) : null}
-            </>
-          ) : (
-            "Local only. Your data stays in the database file on this PC. To use it on your phone and keep devices in step, connect a free cloud database you own."
-          )
-        }
-      >
-        <Chip
-          label={!configured ? "Local only" : conflict ? "Conflict" : status?.state === "offline" ? "Offline" : "Synced"}
-          size="small"
-          variant={configured ? "filled" : "outlined"}
-          sx={{
-            fontWeight: 800,
-            ...(configured
-              ? conflict
-                ? { bgcolor: "rgba(244,63,94,0.15)", color: "#f43f5e" }
-                : status?.state === "offline"
-                  ? { bgcolor: "rgba(251,191,36,0.15)", color: "#fbbf24" }
-                  : { bgcolor: "rgba(61,188,131,0.15)", color: "#3DBC83" }
-              : {}),
-          }}
-        />
-      </Row>
+      {/* ── The connection ── */}
+      <RowGroup>
+        {firstRow}
+        <Row
+          label="Sync"
+          description={
+            configured ? (
+              <>
+                Changes are saved on this PC at once and sent to your cloud database within a few seconds; other devices
+                pick them up on their next sync. Cloud database: <code style={rowCodeStyle}>{status?.url}</code>
+                {status?.replicaPath ? (
+                  <>
+                    {" "}
+                    · local copy at <code style={rowCodeStyle}>{status.replicaPath}</code>
+                  </>
+                ) : null}
+              </>
+            ) : (
+              "Local only. Your data stays in the database file on this PC. To use it on your phone and keep devices in step, connect a free cloud database you own."
+            )
+          }
+        >
+          {/* The state as a pill: grey while local, mint when synced, amber offline, rose for a conflict. */}
+          <Box component="span" sx={pillSx(!configured ? "neutral" : conflict ? "negative" : status?.state === "offline" ? "warning" : "accent")}>
+            {!configured ? "Local only" : conflict ? "Conflict" : status?.state === "offline" ? "Offline" : "Synced"}
+          </Box>
+        </Row>
 
-      {status?.writesBlocked && (
-        <Alert severity={status.state === "blocked" ? "error" : "warning"} sx={{ my: 1.5, borderRadius: 2 }}>
-          {status.writesBlocked}
-        </Alert>
+        {!configured && (
+          <Row
+            stacked
+            label="Connect a cloud database"
+            description={
+              <>
+                Create a free database at Turso, copy its URL and a token, and paste them here. This PC&apos;s data is
+                uploaded to it once; the token is stored encrypted on this PC and never inside the database.
+                {guideHref && (
+                  <>
+                    {" "}
+                    <a href={guideHref} target="_blank" rel="noreferrer" style={rowLinkStyle}>
+                      Step-by-step guide <OpenInNewIcon sx={{ fontSize: 13, verticalAlign: "middle" }} />
+                    </a>
+                  </>
+                )}
+              </>
+            }
+          >
+            <TextField
+              size="small"
+              label="Database URL"
+              placeholder="libsql://your-db-name.turso.io"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              disabled={busy !== null || sandboxActive}
+              slotProps={{ htmlInput: { spellCheck: false, autoCapitalize: "none", "data-testid": "sync-url" } }}
+              sx={{ width: { xs: "100%", sm: 280 } }}
+            />
+            <TextField
+              size="small"
+              label="Token"
+              type={showToken ? "text" : "password"}
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              disabled={busy !== null || sandboxActive}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && url && token) connect();
+              }}
+              slotProps={{
+                htmlInput: { spellCheck: false, autoCapitalize: "none", "data-testid": "sync-token" },
+                input: {
+                  endAdornment: (
+                    <InputAdornment position="end">
+                      <IconButton size="small" onClick={() => setShowToken((s) => !s)} aria-label={showToken ? "Hide token" : "Show token"}>
+                        {showToken ? <VisibilityOffIcon sx={{ fontSize: 18 }} /> : <VisibilityIcon sx={{ fontSize: 18 }} />}
+                      </IconButton>
+                    </InputAdornment>
+                  ),
+                },
+              }}
+              sx={{ width: { xs: "100%", sm: 220 } }}
+            />
+            {/* Beside the two fields, so as tall as they are (40px). */}
+            <Button variant="contained" onClick={() => connect()} disabled={busy !== null || !url.trim() || !token.trim() || sandboxActive}>
+              {busy === "connect" ? "Connecting…" : "Connect"}
+            </Button>
+          </Row>
+        )}
+        {/* Under the form it is about, inside its card (a row's description is a <p>, and an Alert is a <div>). */}
+        {!configured && connectError && (
+          <RowNote>
+            <Alert severity="error" onClose={() => setConnectError(null)}>
+              {connectError}
+            </Alert>
+          </RowNote>
+        )}
+
+        {configured && (
+          <Row
+            label="Connection"
+            description={
+              <>
+                Changes are sent a few seconds after you make them and the cloud is checked every minute; click the dot
+                or Sync now to do both right away. The same status sits at the bottom of the sidebar.
+                {status?.state === "offline" && pending > 0 ? ` ${pendingText} waiting to be sent.` : ""}
+              </>
+            }
+          >
+            <ConnectionStatus variant="settings" />
+            <Button
+              variant="outlined"
+              onClick={syncNowClick}
+              disabled={busy !== null || status?.state === "paused" || status?.state === "blocked" || conflict}
+              sx={rowButtonSx}
+            >
+              {busy === "sync" || status?.syncing ? "Syncing…" : "Sync now"}
+            </Button>
+          </Row>
+        )}
+      </RowGroup>
+
+      {status?.writesBlocked && <Alert severity={status.state === "blocked" ? "error" : "warning"}>{status.writesBlocked}</Alert>}
+
+      {/* The cloud changed while this PC had unpushed changes and the app could not combine the two by itself
+          (it usually can): the user picks a side. The notice and its row stand together, above the rest. */}
+      {configured && conflict && (
+        <>
+          <Alert severity="error" data-testid="sync-conflict">
+            Your cloud database was changed from another device while this PC had {pending > 0 ? pendingText : "changes"}{" "}
+            that had not reached it yet. The app could not combine the two by itself.
+            {status?.conflict?.reason ? <> {status.conflict.reason}</> : null} Choose which side to keep; the other side
+            is saved as a backup beside the database first. Until you choose, this PC keeps working on its own copy and
+            nothing is sent to the cloud.
+          </Alert>
+          <RowGroup>
+            <Row
+              label="Settle the conflict"
+              description="Use the cloud's copy: this PC takes the cloud's data (its own unsent changes go into a backup). This is the answer that keeps transactions added in the phone app. Keep this PC's changes: the cloud is replaced with this PC's data (the cloud's rows go into a backup) and every other device gets it on its next sync."
+            >
+              <Button variant="contained" onClick={() => setConfirmResolve("cloud")} disabled={busy !== null || sandboxActive} sx={rowButtonSx}>
+                {busy === "resolve" ? "Settling…" : "Use the cloud's copy"}
+              </Button>
+              <Button variant="outlined" onClick={() => setConfirmResolve("local")} disabled={busy !== null || sandboxActive} sx={rowButtonSx}>
+                Keep this PC&apos;s changes
+              </Button>
+            </Row>
+          </RowGroup>
+        </>
       )}
 
+      {/* ── The data as a whole ── */}
+      <RowGroup>
+        <Row
+          label="Export database"
+          description="Save a copy of all your data as a plain SQLite file — to keep, to move to another PC, or to open in any SQLite tool. Works the same whether or not sync is on."
+        >
+          <Button variant="outlined" onClick={exportClick} disabled={busy !== null || sandboxActive} sx={rowButtonSx}>
+            {busy === "export" ? "Exporting…" : "Export"}
+          </Button>
+        </Row>
+        <Row
+          label="Import database"
+          description={
+            configured
+              ? "Replace your data with an exported file (or a .bak). It goes to the cloud database, so every synced device gets it. A backup of the current data is saved first."
+              : "Replace your data with an exported file (or a .bak). A backup of the current data is saved first."
+          }
+        >
+          <input
+            ref={fileInput}
+            type="file"
+            accept=".db,.bak,.sqlite,.sqlite3,application/octet-stream"
+            hidden
+            data-testid="sync-import-file"
+            onChange={(e) => {
+              const file = e.target.files?.[0] ?? null;
+              e.target.value = "";
+              if (file) setPendingImport(file);
+            }}
+          />
+          <Button
+            variant="outlined"
+            onClick={() => fileInput.current?.click()}
+            disabled={busy !== null || sandboxActive || status?.state === "blocked"}
+            sx={rowButtonSx}
+          >
+            {busy === "import" ? "Importing…" : "Import…"}
+          </Button>
+        </Row>
+        {configured && (
+          <Row
+            label="This device"
+            description={
+              <>
+                Forgetting this device stops syncing on this PC and removes the cloud token from it. Your data stays here
+                as a local copy (a backup of the previous local file is saved first); the cloud database is untouched.
+                {pending > 0 ? ` ${pendingText} on this PC never reached the cloud and would stay here only.` : ""}
+              </>
+            }
+          >
+            <Button variant="outlined" onClick={() => setConfirmForget(true)} disabled={busy !== null || sandboxActive} sx={rowDangerButtonSx}>
+              Forget this device
+            </Button>
+          </Row>
+        )}
+      </RowGroup>
+
       {/* The app combined this PC's unsent changes with another device's by itself (main/sync.ts → replay).
-          Said once, quietly, with where the safety copy is — nothing for the user to do. */}
+          Said once, quietly, with where the safety copy is — nothing for the user to do, so it stands last. */}
       {configured && !conflict && status?.lastReplay && (
-        <Alert severity="info" sx={{ my: 1.5, borderRadius: 2 }} data-testid="sync-combined">
+        <Alert severity="info" data-testid="sync-combined">
           At {new Date(status.lastReplay.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} your cloud
           database had been changed from another device while this PC had changes that had not reached it yet. The two
           were combined: {status.lastReplay.applied === 1 ? "1 change" : `${status.lastReplay.applied} changes`} from
@@ -274,229 +442,35 @@ export const SyncSection = ({ docsUrl, toast }: SyncSectionProps) => {
           {status.lastReplay.backupPath && (
             <>
               {" "}
-              This PC&apos;s data from just before is kept at{" "}
-              <code style={{ fontSize: "0.78rem" }}>{status.lastReplay.backupPath}</code>.
+              This PC&apos;s data from just before is kept at <code style={{ fontSize: "0.78rem" }}>{status.lastReplay.backupPath}</code>.
             </>
           )}
         </Alert>
       )}
 
-      {/* The cloud changed while this PC had unpushed changes and the app could not combine the two by itself
-          (it usually can): the user picks a side. */}
-      {configured && conflict && (
-        <>
-          <Alert severity="error" sx={{ my: 1.5, borderRadius: 2 }} data-testid="sync-conflict">
-            Your cloud database was changed from another device while this PC had {pending > 0 ? pendingText : "changes"}{" "}
-            that had not reached it yet. The app could not combine the two by itself.
-            {status?.conflict?.reason ? <> {status.conflict.reason}</> : null} Choose which side to keep; the other side
-            is saved as a backup beside the database first. Until you choose, this PC keeps working on its own copy and
-            nothing is sent to the cloud.
-          </Alert>
-          <Row
-            label="Settle the conflict"
-            description="Use the cloud's copy: this PC takes the cloud's data (its own unsent changes go into a backup). This is the answer that keeps transactions added in the phone app. Keep this PC's changes: the cloud is replaced with this PC's data (the cloud's rows go into a backup) and every other device gets it on its next sync."
-          >
-            <Button
-              {...button}
-              variant="contained"
-              disableElevation
-              onClick={() => setConfirmResolve("cloud")}
-              disabled={busy !== null || sandboxActive}
-            >
-              {busy === "resolve" ? "Settling…" : "Use the cloud's copy"}
-            </Button>
-            <Button
-              {...button}
-              variant="outlined"
-              color="warning"
-              onClick={() => setConfirmResolve("local")}
-              disabled={busy !== null || sandboxActive}
-            >
-              Keep this PC&apos;s changes
-            </Button>
-          </Row>
-        </>
-      )}
-
-      {!configured && (
-        <Row
-          label="Connect a cloud database"
-          description={
-            <>
-              Create a free database at Turso, copy its URL and a token, and paste them here. This PC&apos;s data is
-              uploaded to it once; the token is stored encrypted on this PC and never inside the database.
-              {guideHref && (
-                <>
-                  {" "}
-                  <a href={guideHref} target="_blank" rel="noreferrer" style={{ color: "#818cf8" }}>
-                    Step-by-step guide <OpenInNewIcon sx={{ fontSize: 12, verticalAlign: "middle" }} />
-                  </a>
-                </>
-              )}
-            </>
-          }
-        >
-          <TextField
-            size="small"
-            label="Database URL"
-            placeholder="libsql://your-db-name.turso.io"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            disabled={busy !== null || sandboxActive}
-            slotProps={{ htmlInput: { spellCheck: false, autoCapitalize: "none", "data-testid": "sync-url" } }}
-            sx={{ width: { xs: "100%", sm: 280 } }}
-          />
-          <TextField
-            size="small"
-            label="Token"
-            type={showToken ? "text" : "password"}
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            disabled={busy !== null || sandboxActive}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && url && token) connect();
-            }}
-            slotProps={{
-              htmlInput: { spellCheck: false, autoCapitalize: "none", "data-testid": "sync-token" },
-              input: {
-                endAdornment: (
-                  <InputAdornment position="end">
-                    <IconButton size="small" onClick={() => setShowToken((s) => !s)} aria-label={showToken ? "Hide token" : "Show token"}>
-                      {showToken ? <VisibilityOffIcon sx={{ fontSize: 18 }} /> : <VisibilityIcon sx={{ fontSize: 18 }} />}
-                    </IconButton>
-                  </InputAdornment>
-                ),
-              },
-            }}
-            sx={{ width: { xs: "100%", sm: 220 } }}
-          />
-          <Button
-            {...button}
-            variant="contained"
-            disableElevation
-            startIcon={<CloudSyncIcon />}
-            onClick={() => connect()}
-            disabled={busy !== null || !url.trim() || !token.trim() || sandboxActive}
-          >
-            {busy === "connect" ? "Connecting…" : "Connect"}
-          </Button>
-        </Row>
-      )}
-      {/* Outside the Row: its description is a <p>, and an Alert is a <div>. */}
-      {!configured && connectError && (
-        <Alert severity="error" sx={{ my: 1.5, borderRadius: 2 }} onClose={() => setConnectError(null)}>
-          {connectError}
-        </Alert>
-      )}
-
-      {configured && (
-        <>
-          <Row
-            label="Connection"
-            description={
-              <>
-                Changes are sent a few seconds after you make them and the cloud is checked every minute; click the dot
-                or Sync now to do both right away. The same status sits at the bottom of the sidebar.
-                {status?.state === "offline" && pending > 0 ? ` ${pendingText} waiting to be sent.` : ""}
-              </>
-            }
-          >
-            <ConnectionStatus variant="settings" />
-            <Button
-              {...button}
-              variant="outlined"
-              startIcon={<SyncIcon />}
-              onClick={syncNowClick}
-              disabled={busy !== null || status?.state === "paused" || status?.state === "blocked" || conflict}
-            >
-              {busy === "sync" || status?.syncing ? "Syncing…" : "Sync now"}
-            </Button>
-          </Row>
-          <Row
-            label="This device"
-            description={
-              <>
-                Forgetting this device stops syncing on this PC and removes the cloud token from it. Your data stays here
-                as a local copy (a backup of the previous local file is saved first); the cloud database is untouched.
-                {pending > 0 ? ` ${pendingText} on this PC never reached the cloud and would stay here only.` : ""}
-              </>
-            }
-          >
-            <Button
-              {...button}
-              variant="outlined"
-              color="warning"
-              startIcon={<CloudOffIcon />}
-              onClick={() => setConfirmForget(true)}
-              disabled={busy !== null || sandboxActive}
-            >
-              Forget this device
-            </Button>
-          </Row>
-        </>
-      )}
-
-      <Row
-        label="Export database"
-        description="Save a copy of all your data as a plain SQLite file — to keep, to move to another PC, or to open in any SQLite tool. Works the same whether or not sync is on."
-      >
-        <Button {...button} variant="outlined" startIcon={<DownloadIcon />} onClick={exportClick} disabled={busy !== null || sandboxActive}>
-          {busy === "export" ? "Exporting…" : "Export"}
-        </Button>
-      </Row>
-      <Row
-        label="Import database"
-        description={
-          configured
-            ? "Replace your data with an exported file (or a .bak). It goes to the cloud database, so every synced device gets it. A backup of the current data is saved first."
-            : "Replace your data with an exported file (or a .bak). A backup of the current data is saved first."
-        }
-      >
-        <input
-          ref={fileInput}
-          type="file"
-          accept=".db,.bak,.sqlite,.sqlite3,application/octet-stream"
-          hidden
-          data-testid="sync-import-file"
-          onChange={(e) => {
-            const file = e.target.files?.[0] ?? null;
-            e.target.value = "";
-            if (file) setPendingImport(file);
-          }}
-        />
-        <Button
-          {...button}
-          variant="outlined"
-          startIcon={<UploadFileIcon />}
-          onClick={() => fileInput.current?.click()}
-          disabled={busy !== null || sandboxActive || status?.state === "blocked"}
-        >
-          {busy === "import" ? "Importing…" : "Import…"}
-        </Button>
-      </Row>
-
       {/* The cloud database already holds data: which side wins? */}
       <Dialog open={!!remoteHasData} onClose={() => setRemoteHasData(null)} fullWidth maxWidth="sm">
-        <DialogTitle sx={{ fontWeight: 800 }}>This cloud database already has data</DialogTitle>
+        <DialogTitle>This cloud database already has data</DialogTitle>
         <DialogContent>
           <DialogContentText>
             It holds {remoteHasData?.dataRows ?? 0} rows — probably from another device. Which data should this PC
             use from now on? The other side is replaced; a backup of this PC&apos;s file stays on disk either way.
           </DialogContentText>
         </DialogContent>
+        {/* Three long labels: they wrap as whole buttons in a narrow window. */}
         <DialogActions sx={{ flexWrap: "wrap", gap: 1 }}>
-          <Button onClick={() => setRemoteHasData(null)}>Cancel</Button>
-          <Button variant="outlined" onClick={() => connect("local")} sx={{ fontWeight: 700 }}>
+          <CancelButton onClick={() => setRemoteHasData(null)} />
+          <Button variant="outlined" onClick={() => connect("local")}>
             Replace the cloud with this PC&apos;s data
           </Button>
-          <Button variant="contained" disableElevation onClick={() => connect("cloud")} sx={{ fontWeight: 800 }}>
+          <Button variant="contained" onClick={() => connect("cloud")}>
             Use the cloud data on this PC
           </Button>
         </DialogActions>
       </Dialog>
 
       <Dialog open={confirmForget} onClose={() => setConfirmForget(false)} fullWidth maxWidth="xs">
-        <DialogTitle sx={{ fontWeight: 800 }}>Forget this device?</DialogTitle>
+        <DialogTitle>Forget this device?</DialogTitle>
         <DialogContent>
           <DialogContentText>
             Sync stops on this PC and the cloud token is removed from it. The data you see now stays here as a local
@@ -507,15 +481,15 @@ export const SyncSection = ({ docsUrl, toast }: SyncSectionProps) => {
           </DialogContentText>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setConfirmForget(false)}>Cancel</Button>
-          <Button variant="contained" color="warning" disableElevation onClick={forget} sx={{ fontWeight: 800 }}>
+          <CancelButton onClick={() => setConfirmForget(false)} />
+          <Button variant="contained" color="error" onClick={forget}>
             Forget this device
           </Button>
         </DialogActions>
       </Dialog>
 
       <Dialog open={!!confirmResolve} onClose={() => setConfirmResolve(null)} fullWidth maxWidth="sm">
-        <DialogTitle sx={{ fontWeight: 800 }}>
+        <DialogTitle>
           {confirmResolve === "cloud" ? "Use the cloud's copy on this PC?" : "Replace the cloud with this PC's data?"}
         </DialogTitle>
         <DialogContent>
@@ -526,21 +500,15 @@ export const SyncSection = ({ docsUrl, toast }: SyncSectionProps) => {
           </DialogContentText>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setConfirmResolve(null)}>Cancel</Button>
-          <Button
-            variant="contained"
-            color={confirmResolve === "cloud" ? "primary" : "warning"}
-            disableElevation
-            onClick={resolve}
-            sx={{ fontWeight: 800 }}
-          >
+          <CancelButton onClick={() => setConfirmResolve(null)} />
+          <Button variant="contained" color={confirmResolve === "cloud" ? "primary" : "warning"} onClick={resolve}>
             {confirmResolve === "cloud" ? "Use the cloud's copy" : "Keep this PC's changes"}
           </Button>
         </DialogActions>
       </Dialog>
 
       <Dialog open={!!pendingImport} onClose={() => setPendingImport(null)} fullWidth maxWidth="xs">
-        <DialogTitle sx={{ fontWeight: 800 }}>Import {pendingImport?.name}?</DialogTitle>
+        <DialogTitle>Import {pendingImport?.name}?</DialogTitle>
         <DialogContent>
           <DialogContentText>
             Everything in the app is replaced by the file&apos;s data
@@ -549,8 +517,8 @@ export const SyncSection = ({ docsUrl, toast }: SyncSectionProps) => {
           </DialogContentText>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setPendingImport(null)}>Cancel</Button>
-          <Button variant="contained" disableElevation onClick={importFile} sx={{ fontWeight: 800 }}>
+          <CancelButton onClick={() => setPendingImport(null)} />
+          <Button variant="contained" onClick={importFile}>
             Import
           </Button>
         </DialogActions>

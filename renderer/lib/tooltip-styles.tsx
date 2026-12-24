@@ -64,7 +64,7 @@ export const tooltipStyleProps = (borderColor: string) => {
       transition: { timeout: 150 },
       tooltip: {
         sx: {
-          bgcolor: "rgb(15, 23, 42)",
+          bgcolor: "#24252b",
           border: borderRule,
           borderRadius: 2,
           // Padding lives on the tooltip itself (not a nested Box) so MUI's
@@ -78,10 +78,10 @@ export const tooltipStyleProps = (borderColor: string) => {
           // exposed sides — without this the border visibly "cuts off" at
           // the arrow's base.
           "& .MuiTooltip-arrow": {
-            color: "rgb(15, 23, 42)",
+            color: "#24252b",
             "&::before": {
               border: borderRule,
-              backgroundColor: "rgb(15, 23, 42)",
+              backgroundColor: "#24252b",
             },
           },
           maxWidth: 280,
@@ -101,7 +101,7 @@ export const TooltipTitle: React.FC<{ color: string; children: ReactNode }> = ({
   <Typography
     sx={{
       fontSize: "0.78rem",
-      fontWeight: 800,
+      fontWeight: 700,
       color,
       mb: 0.5,
       lineHeight: 1.35,

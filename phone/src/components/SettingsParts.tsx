@@ -1,25 +1,20 @@
 /**
  * SettingsParts — the three small pieces every part of the phone's Settings
- * is drawn with: a section's caps title, the rounded card that holds its
- * rows (a hairline between them), and a "label … value" row.
+ * is drawn with: a section's title, the card that holds its rows (a hairline
+ * between them), and a "label … value" row.
  */
 import type { ReactNode } from "react";
 import { Box, Typography } from "@mui/material";
+import { HAIRLINE_BORDER, UI, overlineSx } from "../../../renderer/lib/ui";
+import { phoneCardSx } from "../ui";
 
+/** The small grey heading above a card. Sentence case, like every label in the app. */
 export function SectionTitle({ children }: { children: ReactNode }) {
-  return (
-    <Typography sx={{ fontSize: "0.7rem", fontWeight: 700, letterSpacing: "0.08em", color: "text.secondary", mb: 0.75 }}>
-      {children}
-    </Typography>
-  );
+  return <Typography sx={{ ...overlineSx, px: 0.5, mb: 1 }}>{children}</Typography>;
 }
 
 export function Card({ children }: { children: ReactNode }) {
-  return (
-    <Box sx={{ bgcolor: "background.paper", borderRadius: 2, px: 2, "& > * + *": { borderTop: "1px solid rgba(148, 163, 184, 0.14)" } }}>
-      {children}
-    </Box>
-  );
+  return <Box sx={{ ...phoneCardSx, px: 2, "& > * + *": { borderTop: HAIRLINE_BORDER } }}>{children}</Box>;
 }
 
 /**
@@ -33,20 +28,16 @@ export function Card({ children }: { children: ReactNode }) {
 export function Fact({ label, value, valueColor, stacked }: { label: string; value: string; valueColor?: string; stacked?: boolean }) {
   if (stacked) {
     return (
-      <Box sx={{ py: 1.25 }}>
-        <Typography sx={{ color: "text.secondary", fontSize: "0.9rem" }}>{label}</Typography>
-        <Typography sx={{ fontSize: "0.9rem", fontWeight: 600, mt: 0.25, overflowWrap: "anywhere", color: valueColor }}>{value}</Typography>
+      <Box sx={{ py: 1.5 }}>
+        <Typography sx={{ color: UI.textSecondary, fontSize: "0.8125rem" }}>{label}</Typography>
+        <Typography sx={{ fontSize: "0.9375rem", fontWeight: 500, mt: 0.25, overflowWrap: "anywhere", color: valueColor }}>{value}</Typography>
       </Box>
     );
   }
   return (
-    <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 2, minHeight: 48, py: 0.75 }}>
-      <Typography sx={{ color: "text.secondary", fontSize: "0.9rem", whiteSpace: "nowrap" }}>
-        {label}
-      </Typography>
-      <Typography sx={{ fontSize: "0.9rem", fontWeight: 600, textAlign: "right", wordBreak: "break-word", color: valueColor }}>
-        {value}
-      </Typography>
+    <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 2, minHeight: 52, py: 1 }}>
+      <Typography sx={{ color: UI.textSecondary, fontSize: "0.9375rem", whiteSpace: "nowrap" }}>{label}</Typography>
+      <Typography sx={{ fontSize: "0.9375rem", fontWeight: 600, textAlign: "right", wordBreak: "break-word", color: valueColor }}>{value}</Typography>
     </Box>
   );
 }

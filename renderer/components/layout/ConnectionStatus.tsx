@@ -28,9 +28,9 @@ import SyncIcon from "@mui/icons-material/Sync";
 import { useConnectionStatus, timeAgo, type ConnectionStatus as Status } from "../../lib/use-connection-status";
 import { tooltipStyleProps, TooltipBody, TooltipTitle } from "../../lib/tooltip-styles";
 
-const GREEN = "#3DBC83";
-const RED = "#f43f5e";
-const AMBER = "#fbbf24";
+const GREEN = "#3ddc97";
+const RED = "#f0768b";
+const AMBER = "#f5c451";
 
 /**
  * Dot colour, label and the second line for each state. Every state has a
@@ -144,19 +144,20 @@ export const ConnectionStatus = ({ variant = "sider" }: ConnectionStatusProps) =
     <Box
       aria-label={`Sync: ${label}`}
       data-testid="sync-status"
+      // The state's colour, for the dot, the spinning arrows and the tooltip
+      // alike; written on the row so a test can read it whichever of them is
+      // drawn at the moment.
+      data-state-color={color}
       sx={{
         display: "flex",
         alignItems: "center",
         gap: 1.25,
-        px: variant === "sider" ? 1.5 : 0,
-        py: variant === "sider" ? 0.75 : 0,
-        mx: variant === "sider" ? 1.5 : 0,
-        // In the sider the row is boxed in a thin border in the state's
-        // colour so it reads as a status card, not a stray line of text
-        // (user request, Oct 28 2026). Still not a button: no hover.
-        ...(variant === "sider"
-          ? { border: `1px solid ${color}55`, borderRadius: "8px", bgcolor: `${color}0d` }
-          : {}),
+        // In the sider it is a plain line under the hairline that closes the
+        // nav: a dot in the state's colour and the words (graphite redesign,
+        // Dec 23 2026; it was a box with a border in the state's colour).
+        // Still not a button: no hover.
+        px: variant === "sider" ? 1.25 : 0,
+        minHeight: variant === "sider" ? 36 : 0,
       }}
     >
       {/* The dot is the only interactive part: hover for the detail, click to sync now. */}
@@ -185,12 +186,13 @@ export const ConnectionStatus = ({ variant = "sider" }: ConnectionStatusProps) =
             // The dot; while a sync runs it becomes spinning arrows (user
             // request, Oct 29 2026). The arrows are 16px where the dot is
             // 10px — the negative margin keeps the label from shifting.
-            width: spinning ? 16 : 10,
-            height: spinning ? 16 : 10,
-            mx: spinning ? "-3px" : 0,
+            width: spinning ? 16 : 8,
+            height: spinning ? 16 : 8,
+            // 5px either side of the 8px dot = the 18px an icon takes in the
+            // nav rows above, so the words line up with their labels.
+            mx: spinning ? "1px" : "5px",
             borderRadius: "50%",
             bgcolor: spinning ? "transparent" : color,
-            boxShadow: spinning ? "none" : `0 0 8px ${color}99`,
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
@@ -216,12 +218,12 @@ export const ConnectionStatus = ({ variant = "sider" }: ConnectionStatusProps) =
         </Box>
       </Tooltip>
       <Box sx={{ minWidth: 0 }}>
-        <Typography sx={{ fontSize: "0.8rem", fontWeight: 700, color: "#cbd5e1", lineHeight: 1.2 }}>
+        <Typography sx={{ fontSize: "0.8125rem", fontWeight: 500, color: "text.secondary", lineHeight: 1.3 }}>
           {label}
         </Typography>
         {/* Second line: what the state means in a few words. */}
         {detail && (
-          <Typography sx={{ fontSize: "0.68rem", color: "text.secondary", lineHeight: 1.2, whiteSpace: "nowrap" }}>
+          <Typography sx={{ fontSize: "0.75rem", color: "text.disabled", lineHeight: 1.3, whiteSpace: "nowrap" }}>
             {detail}
           </Typography>
         )}

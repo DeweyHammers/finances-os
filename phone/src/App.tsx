@@ -48,6 +48,7 @@ import { TransactionScreen } from "./screens/cash/TransactionScreen";
 import { OverviewScreen } from "./screens/overview/OverviewScreen";
 import { PlanScreen } from "./screens/plan/PlanScreen";
 import { CostsScreen } from "./screens/costs/CostsScreen";
+import { MAIN_PAD_BOTTOM, MAIN_PAD_TOP, MAIN_PAD_X } from "./ui";
 import { useAndroidBack } from "./use-android-back";
 
 const SETTINGS_PATH = "/settings";
@@ -85,7 +86,7 @@ export function App() {
       ? "Assign"
       : onForm
         ? transactionId === "new"
-          ? "New transaction"
+          ? "Add transaction"
           : "Edit transaction"
         : ledgerAccountId
           ? (accounts.data?.find((a) => a.id === ledgerAccountId)?.name ?? "Account")
@@ -115,8 +116,13 @@ export function App() {
       <TopBar title={title} onBack={stacked ? goBack : undefined} onOpenSettings={stacked ? undefined : openSettings} />
 
       <Box sx={{ flex: 1, minHeight: 0, position: "relative", display: "flex" }}>
-        {/* Extra room at the end while the "+" floats over the screen, so the last row scrolls clear of it. */}
-        <Box component="main" sx={{ flex: 1, minWidth: 0, overflowY: "auto", px: 2, pt: 2, pb: showFab ? 11 : 2 }}>
+        {/* The padding is ui.ts's (the pinned bars undo exactly this much). Extra room at the end while
+            the "+" floats over the screen, so the last row scrolls clear of it. No scroll bar: a phone
+            shows none, and in the browser check it would take 15px off every card. */}
+        <Box
+          component="main"
+          sx={{ flex: 1, minWidth: 0, overflowY: "auto", scrollbarWidth: "none", px: MAIN_PAD_X, pt: MAIN_PAD_TOP, pb: showFab ? 11 : MAIN_PAD_BOTTOM }}
+        >
           <Routes>
             {/* The start page is the Plan (see BottomTabs). Any unknown path — the old "#/plan" too — ends there. */}
             <Route path="/" element={gated(<PlanScreen />)} />

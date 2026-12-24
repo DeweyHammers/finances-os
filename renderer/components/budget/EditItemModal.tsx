@@ -17,7 +17,6 @@
 import { useEffect, useState } from "react";
 import {
   Dialog,
-  DialogTitle,
   DialogContent,
   DialogActions,
   Button,
@@ -32,6 +31,8 @@ import { useUpdate } from "@refinedev/core";
 import { useRouter } from "next/navigation";
 import type { BudgetItem } from "./BudgetTable";
 import { CancelButton } from "../shared/CancelButton";
+import { DialogHeader } from "../shared/DialogHeader";
+import { FORM_DIALOG_ACTIONS_SX, FORM_DIALOG_WIDTH, savingButtonSx } from "../shared/form-dialog";
 
 interface EditItemModalProps {
   open: boolean;
@@ -92,37 +93,26 @@ export const EditItemModal = ({ open, item, onClose }: EditItemModalProps) => {
       onClose={submitting ? undefined : onClose}
       fullWidth
       maxWidth="sm"
-      slotProps={{
-        paper: {
-          sx: {
-            borderRadius: 3,
-            bgcolor: "background.paper",
-            backgroundImage: "none",
-          },
-        },
-      }}
+      slotProps={{ paper: { sx: { maxWidth: FORM_DIALOG_WIDTH } } }}
     >
-      <DialogTitle sx={{ fontWeight: 900, pt: 3, px: 4 }}>
-        {isSynced ? "Budget Item" : "Edit Budget Item"}
-      </DialogTitle>
-      <DialogContent sx={{ px: 4, pb: 2 }}>
+      <DialogHeader onClose={submitting ? undefined : onClose}>{isSynced ? "Plan item" : "Edit item"}</DialogHeader>
+      <DialogContent sx={{ px: 3 }}>
         <Box
           sx={{
             display: "flex",
             flexDirection: "column",
             gap: 2,
-            mt: 1,
           }}
         >
           {isSynced && (
-            <Alert severity="info" variant="outlined">
+            <Alert severity="info">
               {isBill
                 ? "This item comes from a Bill. Its name, amount and due day are managed on the Bills page and stay in sync here."
                 : "This item comes from your Personal entries. Its name and amount are managed on the Personal page and stay in sync here."}
             </Alert>
           )}
           <TextField
-            label={isSynced ? "Name" : "Display Name"}
+            label="Name"
             value={name}
             onChange={(e) => setName(e.target.value)}
             fullWidth
@@ -146,16 +136,14 @@ export const EditItemModal = ({ open, item, onClose }: EditItemModalProps) => {
           />
         </Box>
       </DialogContent>
-      <DialogActions sx={{ p: 4, pt: 1 }}>
+      <DialogActions sx={FORM_DIALOG_ACTIONS_SX}>
         {isSynced ? (
           // Nothing to save: close, or jump to where the name is managed.
           <>
             <CancelButton onClick={onClose}>Close</CancelButton>
             <Button
               variant="contained"
-              disableElevation
-              onClick={openSourcePage}
-              sx={{ fontWeight: 800, borderRadius: 2, px: 4, whiteSpace: "nowrap" }}
+                  onClick={openSourcePage}
             >
               Open {source.page}
             </Button>
@@ -165,28 +153,13 @@ export const EditItemModal = ({ open, item, onClose }: EditItemModalProps) => {
             <CancelButton onClick={onClose} disabled={submitting} />
             <Button
               variant="contained"
-              disableElevation
-              onClick={handleSave}
+                  onClick={handleSave}
               disabled={!name.trim() || submitting}
-              sx={{
-                fontWeight: 800,
-                borderRadius: 2,
-                px: 4,
-                position: "relative",
-                ...(submitting && {
-                  "&.Mui-disabled": {
-                    bgcolor: "primary.main",
-                  },
-                }),
-              }}
+              // Stays filled while it saves (a disabled button is grey).
+          sx={submitting ? savingButtonSx : undefined}
             >
               Save
-              {submitting && (
-                <CircularProgress
-                  size={16}
-                  sx={{ position: "absolute", right: 12, color: "inherit" }}
-                />
-              )}
+              {submitting && <CircularProgress size={14} sx={{ ml: 1, color: "inherit" }} />}
             </Button>
           </>
         )}

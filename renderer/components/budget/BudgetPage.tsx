@@ -18,6 +18,8 @@
 
 import PieChartIcon from "@mui/icons-material/PieChart";
 import { EmptyState } from "../shared/EmptyState";
+import { Page } from "../shared/Page";
+import { UI } from "../../lib/ui";
 import { useState, useMemo, useRef, useEffect } from "react";
 import {
   Box,
@@ -25,11 +27,10 @@ import {
   Button,
   Snackbar,
   Alert,
-  Paper,
   Tooltip,
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
-import AutoFixHighIcon from "@mui/icons-material/AutoFixHigh";
+import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import {
   TOOLTIP_AMBER,
   TooltipBody,
@@ -690,35 +691,21 @@ export const BudgetPage = () => {
     incomesQuery.isLoading ||
     settingsQuery.isLoading;
 
+  // "December 2026": the Plan is always the current calendar month.
+  const monthLabel = new Date(viewYear, viewMonth, 1).toLocaleString("default", { month: "long", year: "numeric" });
+
   return (
-    <Box
-      sx={{
-        height: "100%",
-        p: { xs: 2, md: 4 },
-        display: "flex",
-        flexDirection: "column",
-        gap: 3,
-        minHeight: 0,
-      }}
-    >
-      {/* Toolbar. Wide: Sync Plan | Ready to Assign | Add Group on one row.
-          Below md the three don't fit, so the pill takes a full row of its
-          own on top and the two buttons share the row beneath it. */}
-      <Box
-        sx={{
-          display: "grid",
-          gridTemplateColumns: { xs: "1fr 1fr", md: "1fr auto 1fr" },
-          alignItems: "center",
-          gap: 2,
-        }}
-      >
-        <Box
-          sx={{
-            display: "flex",
-            justifyContent: "flex-start",
-            gridRow: { xs: 2, md: "auto" },
-          }}
-        >
+    // The page stands still (fill): the title row and the Ready-to-assign bar
+    // stay put while the groups scroll under them, so the amount that is left
+    // to hand out is in view however long the list is.
+    <Page
+      title="Plan"
+      // Only once the data is there: the page's first frame is the HTML of the
+      // BUILD, whose month is not today's, and React would redraw everything.
+      note={isLoading ? undefined : `· ${monthLabel}`}
+      fill
+      actions={
+        <>
           {/* Hidden until every query has loaded — mid-load the sync math runs
               on partial data (e.g. transactions without assignments) and the
               button would flash in and out on app launch. */}
@@ -746,76 +733,37 @@ export const BudgetPage = () => {
               <span>
                 <Button
                   variant="outlined"
-                  size="small"
-                  disableElevation
                   disabled={!syncPlan.canSync}
                   onClick={handleSyncPlan}
-                  startIcon={<AutoFixHighIcon sx={{ fontSize: 14 }} />}
-                  // Amber palette matches the ⚠ warning icon on out-of-sync
-                  // envelopes and the tooltip outline — this button is the
-                  // corresponding action, so the color ties them together.
+                  startIcon={<WarningAmberIcon sx={{ fontSize: 18 }} />}
+                  // Amber like the ⚠ on an out-of-sync envelope and the
+                  // tooltip's outline: this button is the action for them.
                   sx={{
-                    fontWeight: 800,
-                    borderRadius: 2,
-                    fontSize: "0.75rem",
-                    borderColor: "rgba(251, 191, 36, 0.45)",
-                    color: "#fbbf24",
-                    "&:hover": {
-                      borderColor: "#fbbf24",
-                      bgcolor: "rgba(251, 191, 36, 0.08)",
-                    },
-                    // Fade the amber to muted grey when disabled so it
-                    // reads as "not available" without losing the shape.
-                    "&.Mui-disabled": {
-                      borderColor: "rgba(251, 191, 36, 0.15)",
-                      color: "rgba(251, 191, 36, 0.35)",
-                    },
+                    color: UI.warning,
+                    borderColor: UI.warningBorder,
+                    "&:hover": { borderColor: UI.warning, bgcolor: UI.warningGround },
+                    // Dimmed, same shape, when Ready to Assign cannot cover it.
+                    "&.Mui-disabled": { color: UI.warning, borderColor: UI.warningBorder, opacity: 0.45 },
                   }}
                 >
-                  Sync Plan
+                  Sync plan
                 </Button>
               </span>
             </Tooltip>
           )}
-        </Box>
-        {/* `visibility: hidden` (not unmount) while loading: keeps the grid
-            column's width so nothing shifts, but shows no amount. On launch the
-            transactions query resolves before BudgetMonth, so for a frame RTA =
-            all inflows − $0 assigned — that was the "$20k Ready to Assign"
-            flash seen in PROD (Oct 2026). Hidden elements aren't clickable. */}
-        <Box
-          sx={{
-            display: "flex",
-            justifyContent: "center",
-            visibility: isLoading ? "hidden" : "visible",
-            // Full-width top row on narrow windows (see toolbar comment).
-            gridColumn: { xs: "1 / -1", md: "auto" },
-            gridRow: { xs: 1, md: "auto" },
-          }}
-          aria-hidden={isLoading || undefined}
-        >
-          <ReadyToAssignPill
-            cents={rtaHold ?? readyToAssign}
-            onAssignClick={(el) => setAssignAnchor(el)}
-          />
-        </Box>
-        <Box
-          sx={{
-            display: "flex",
-            justifyContent: "flex-end",
-            gap: 1,
-            gridRow: { xs: 2, md: "auto" },
-          }}
-        >
-          <Button
-            variant="outlined"
-            startIcon={<AddIcon />}
-            onClick={() => setAddGroupOpen(true)}
-            sx={{ fontWeight: 700, borderRadius: 2 }}
-          >
-            Add Group
+          <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setAddGroupOpen(true)}>
+            Add group
           </Button>
-        </Box>
+        </>
+      }
+    >
+      {/* `visibility: hidden` (not unmount) while loading: keeps the bar's
+          place so nothing shifts, but shows no amount. On launch the
+          transactions query resolves before BudgetMonth, so for a frame RTA =
+          all inflows − $0 assigned — that was the "$20k Ready to Assign"
+          flash seen in PROD (Oct 2026). Hidden elements aren't clickable. */}
+      <Box sx={{ visibility: isLoading ? "hidden" : "visible", flexShrink: 0 }} aria-hidden={isLoading || undefined}>
+        <ReadyToAssignPill cents={rtaHold ?? readyToAssign} onAssignClick={(el) => setAssignAnchor(el)} />
       </Box>
 
       {isLoading ? (
@@ -826,27 +774,15 @@ export const BudgetPage = () => {
         // First-run card (shared EmptyState) — explains the zero-based Plan.
         <EmptyState
           icon={<PieChartIcon />}
-          accent="#818cf8"
+          accent={UI.textSecondary}
           title="Build your Plan"
           description="The Plan is a zero-based budget: every dollar from your paycheck gets a job. Create a group such as Bills or Everyday, then add your bills and personal expenses to it so you can fund each one on payday."
           actionLabel="Create your first group"
           onAction={() => setAddGroupOpen(true)}
         />
       ) : (
-        <Paper
-          elevation={0}
-          sx={{
-            p: { xs: 2, md: 3 },
-            borderRadius: 4,
-            bgcolor: "rgba(30, 41, 59, 0.5)",
-            border: "1px solid rgba(129, 140, 248, 0.1)",
-            overflow: "hidden",
-            flex: 1,
-            minHeight: 0,
-            display: "flex",
-            flexDirection: "column",
-          }}
-        >
+        // The groups, each a card of its own; this box is what scrolls.
+        <Box sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
           <BudgetTable
             groups={groupsWithExpected}
             bills={displayBills}
@@ -858,7 +794,7 @@ export const BudgetPage = () => {
             onEditItem={(item) => setEditItem(item)}
             onToggleNotCharged={handleToggleNotCharged}
           />
-        </Paper>
+        </Box>
       )}
 
       <AddGroupModal
@@ -930,6 +866,6 @@ export const BudgetPage = () => {
           {toastMsg}
         </Alert>
       </Snackbar>
-    </Box>
+    </Page>
   );
 };

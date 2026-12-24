@@ -209,7 +209,7 @@ function useAutoOptimizeRunner(debounceMs: number, startupDelayMs: number | null
       const { bills, billOverrides, personalBills, incomes, incomeOverrides, splitRows, settings } = await fetchOptimizeInputs();
       const primaryIncome = incomes.find((i: any) => i.isPrimary);
       // No primary income → no pay-week grid → nothing to plan (the Overview
-      // shows its "No Income Added Yet" state instead of the button).
+      // shows its "No income added yet" state instead of the button).
       if (!primaryIncome) return;
 
       const targetSurplusCents = surplusTargetCentsOf(settings);

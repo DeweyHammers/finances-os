@@ -30,6 +30,19 @@ const cleanup = () => {
   }
 };
 
+/**
+ * The window's icon. The installed app's exe still carries the icon it was
+ * installed with (electron-builder.yml → win.icon), and `resources/` is not
+ * part of the bundle, so the current icon is read from the renderer's export
+ * INSIDE the bundle (`renderer/public/images/logo.png` → `app/images/`),
+ * which `npm run deploy:prod` does ship. `npm run dev` has no export yet on a
+ * fresh checkout and falls back to the repo's own file.
+ */
+function windowIconPath(): string {
+  const bundled = path.join(__dirname, "images", "logo.png");
+  return fs.existsSync(bundled) ? bundled : path.join(__dirname, "../resources/icon.png");
+}
+
 (async () => {
   console.log("App starting...");
   await app.whenReady();
@@ -81,15 +94,17 @@ const cleanup = () => {
     minWidth: 720,
     minHeight: 480,
     show: false,
-    backgroundColor: "#0f172a",
-    icon: path.join(__dirname, "../resources/icon.png"),
+    // The page's own canvas colour (renderer/lib/ui.ts), shown for the moment
+    // before the page has drawn.
+    backgroundColor: "#15161a",
+    icon: windowIconPath(),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
     },
   });
 
   mainWindow.maximize();
-  mainWindow.setBackgroundColor("#0f172a");
+  mainWindow.setBackgroundColor("#15161a"); // the canvas again: maximising must not bring another colour back
 
   // Links the renderer opens with target="_blank" (Settings → Help, GitHub
   // issues) go to the user's browser instead of a bare

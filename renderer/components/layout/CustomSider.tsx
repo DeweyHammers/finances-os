@@ -28,29 +28,27 @@ import {
   Button,
   Collapse,
   Drawer,
-  IconButton,
-  Tooltip,
   useMediaQuery,
   useTheme,
 } from "@mui/material";
 import { useThemedLayoutContext } from "@refinedev/mui";
-import SpaceDashboardIcon from "@mui/icons-material/SpaceDashboard";
-import PieChartIcon from "@mui/icons-material/PieChart";
-import InsightsIcon from "@mui/icons-material/Insights";
-import AccountBalanceIcon from "@mui/icons-material/AccountBalance";
-import StorefrontIcon from "@mui/icons-material/Storefront";
-import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
-import PersonIcon from "@mui/icons-material/Person";
-import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
-import SavingsIcon from "@mui/icons-material/Savings";
-import AssuredWorkloadIcon from "@mui/icons-material/AssuredWorkload";
+import SpaceDashboardIcon from "@mui/icons-material/SpaceDashboardOutlined";
+import PieChartIcon from "@mui/icons-material/DonutLargeOutlined";
+import InsightsIcon from "@mui/icons-material/InsightsOutlined";
+import AccountBalanceIcon from "@mui/icons-material/AccountBalanceWalletOutlined";
+import StorefrontIcon from "@mui/icons-material/StorefrontOutlined";
+import ReceiptLongIcon from "@mui/icons-material/ReceiptLongOutlined";
+import PersonIcon from "@mui/icons-material/PersonOutlineOutlined";
+import CalendarMonthIcon from "@mui/icons-material/CalendarMonthOutlined";
+import SavingsIcon from "@mui/icons-material/PaymentsOutlined";
+import AssuredWorkloadIcon from "@mui/icons-material/AccountBalanceOutlined";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ExpandLessIcon from "@mui/icons-material/ExpandLess";
 import AddIcon from "@mui/icons-material/Add";
-import SettingsIcon from "@mui/icons-material/Settings";
+import SettingsIcon from "@mui/icons-material/TuneOutlined";
+import { UI } from "../../lib/ui";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { ConnectionStatus } from "./ConnectionStatus";
-import { tooltipStyleProps, TooltipBody } from "../../lib/tooltip-styles";
 import { useSettingsDialog } from "../settings/SettingsDialogContext";
 import { SIDER_BREAKPOINT } from "../../lib/constants";
 import { useList } from "@refinedev/core";
@@ -62,7 +60,32 @@ import { AddAccountModal } from "../accounts/AddAccountModal";
 import { EditAccountModal } from "../accounts/EditAccountModal";
 
 /** Width of the permanent sider column AND of the narrow-window drawer. */
-export const SIDER_WIDTH = 260;
+// 232px: the labelled column of the graphite redesign (it was 260px).
+export const SIDER_WIDTH = 232;
+
+/**
+ * A nav row of the sidebar: 38px high, an 18px icon and a 14px label. At
+ * rest it is grey; under the pointer it lifts a shade; the current page has
+ * the lifted ground, white text and a white icon.
+ */
+const navRowSx = (active: boolean) =>
+  ({
+    display: "flex",
+    alignItems: "center",
+    gap: 1.5,
+    height: 38,
+    px: 1.25,
+    borderRadius: "8px",
+    cursor: "pointer",
+    userSelect: "none",
+    fontSize: "0.875rem",
+    fontWeight: active ? 600 : 500,
+    bgcolor: active ? UI.hover : "transparent",
+    color: active ? UI.text : UI.textSecondary,
+    "&:hover": { bgcolor: UI.hover, color: UI.text },
+    "&:focus-visible": { outline: `2px solid ${UI.textMuted}`, outlineOffset: -2 },
+    "& > svg": { color: active ? UI.text : UI.textMuted, fontSize: 18, flexShrink: 0 },
+  }) as const;
 
 /** MUI breakpoint key below which the sider becomes a drawer. `md` = 900px.
  *  Shared with MobileTopBar so the hamburger appears exactly when the column
@@ -100,33 +123,11 @@ const NavLeaf = ({ href, label, icon }: NavLeafProps) => {
       onKeyDown={(e) => {
         if (e.key === "Enter") router.push(href);
       }}
-      sx={{
-        display: "flex",
-        alignItems: "center",
-        gap: 1.5,
-        px: 2,
-        py: 1.25,
-        mx: 1.5,
-        my: 0.25,
-        borderRadius: "8px",
-        cursor: "pointer",
-        bgcolor: active ? "rgba(129, 140, 248, 0.15)" : "transparent",
-        color: active ? "primary.light" : "#cbd5e1",
-        "&:hover": {
-          bgcolor: active
-            ? "rgba(129, 140, 248, 0.20)"
-            : "rgba(129, 140, 248, 0.08)",
-        },
-        "& svg": {
-          color: active ? "primary.light" : "#94a3b8",
-          fontSize: "1.2rem",
-        },
-      }}
+      aria-current={active ? "page" : undefined}
+      sx={navRowSx(active)}
     >
       {icon}
-      <Typography sx={{ fontSize: "0.95rem", fontWeight: 600 }}>
-        {label}
-      </Typography>
+      {label}
     </Box>
   );
 };
@@ -134,26 +135,9 @@ const NavLeaf = ({ href, label, icon }: NavLeafProps) => {
 // ── GroupHeader ──
 // Small uppercase caption used to separate "Budget" and "Expenses" groups.
 const GroupHeader = ({ label }: { label: string }) => (
-  <Typography
-    sx={{
-      px: 3,
-      pt: 2,
-      pb: 0.5,
-      fontSize: "0.7rem",
-      fontWeight: 900,
-      letterSpacing: 1.5,
-      color: "text.secondary",
-      textTransform: "uppercase",
-    }}
-  >
-    {label}
-  </Typography>
+  <Typography sx={{ px: 1.25, pt: 1.5, pb: 0.75, fontSize: "0.75rem", color: UI.textMuted }}>{label}</Typography>
 );
 
-// ── SiderContent ──
-// Everything INSIDE the sider (logo, groups, Cash accounts, Add Account). It
-// is rendered once by CustomSider, either inside the permanent column or
-// inside the drawer, so the nav is defined in exactly one place.
 interface SiderContentProps {
   onAddAccount: () => void;
   onEditAccount: (id: string) => void;
@@ -217,108 +201,58 @@ const SiderContent = ({ onAddAccount, onEditAccount }: SiderContentProps) => {
     [balances],
   );
 
+  const pathname = usePathname();
+  const onCash = ((pathname || "/").replace(/\/index\.html$/, "") || "/").startsWith("/Cash");
+
   return (
     <>
-      <Box
-        sx={{
-          display: "flex",
-          alignItems: "center",
-          gap: 1.5,
-          px: 2.5,
-          py: 3,
-        }}
-      >
-        <Box
-          component="img"
-          src="/images/logo.png"
-          sx={{ width: 32, height: 32, borderRadius: 1 }}
-        />
-        <Typography
-          variant="h6"
-          sx={{
-            color: "white",
-            fontWeight: 800,
-            letterSpacing: "-0.5px",
-            flex: 1,
-            minWidth: 0,
-          }}
-        >
-          Finances OS
-        </Typography>
-        {/* Settings is just the gear, up here beside the logo, so the bottom
-            of the sider belongs to the sync status alone (user request,
-            Oct 29 2026 — it used to be a full "Settings" row above it). */}
-        <SettingsGear />
+      {/* The mark and the name. The mark is drawn here (a shield with a rising
+          line, in the accent) so it is sharp at any zoom. */}
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, px: 1.25, pt: 0.25, pb: 2, color: UI.text, fontWeight: 700, fontSize: "1rem" }}>
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={UI.accent} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10zM9 15l2-3 2 2 3-5" />
+        </svg>
+        Finances OS
       </Box>
 
-      {/* ── Budget group ── */}
-      <GroupHeader label="Budget" />
+      <NavLeaf href="/Overview" label="Overview" icon={<SpaceDashboardIcon />} />
       <NavLeaf href="/Plan" label="Plan" icon={<PieChartIcon />} />
-      <NavLeaf
-        href="/Statistics"
-        label="Statistics"
-        icon={<InsightsIcon />}
-      />
+      <NavLeaf href="/Statistics" label="Statistics" icon={<InsightsIcon />} />
 
-      {/* Cash section header — clickable to collapse/expand the account list.
-          Not a NavLeaf because it doesn't route anywhere on its own; individual
-          SiderAccountRow children route to /Cash?id=… */}
+      {/* Cash: the total of every open account, then each account with its
+          balance (user request on the design, Dec 23 2026: "I like to see the
+          amount in the Cash in the sidebar like it is now"). The row itself
+          only opens and closes the list; an account's row opens its ledger. */}
       <Box
         role="button"
         tabIndex={0}
+        aria-expanded={cashOpen}
         onClick={() => setCashOpen((v) => !v)}
-        sx={{
-          display: "flex",
-          alignItems: "center",
-          gap: 1,
-          px: 2,
-          py: 1.25,
-          mx: 1.5,
-          my: 0.25,
-          borderRadius: "8px",
-          cursor: "pointer",
-          "&:hover": { bgcolor: "rgba(129, 140, 248, 0.08)" },
+        onKeyDown={(e) => {
+          if (e.key === "Enter") setCashOpen((v) => !v);
         }}
+        sx={navRowSx(false)}
+        style={onCash ? { color: UI.text, fontWeight: 600 } : undefined}
       >
-        <AccountBalanceIcon
-          sx={{ color: "#94a3b8", fontSize: "1.2rem" }}
-        />
-        <Typography
-          sx={{
-            fontSize: "0.95rem",
-            fontWeight: 700,
-            color: "white",
-            letterSpacing: 0.5,
-            textTransform: "uppercase",
-          }}
-        >
-          Cash
-        </Typography>
+        <AccountBalanceIcon style={onCash ? { color: UI.text } : undefined} />
+        Cash
         {cashOpen ? (
-          <ExpandLessIcon sx={{ color: "#94a3b8", fontSize: "1.2rem" }} />
+          <ExpandLessIcon sx={{ color: UI.textMuted, fontSize: 16, ml: -1 }} />
         ) : (
-          <ExpandMoreIcon sx={{ color: "#94a3b8", fontSize: "1.2rem" }} />
+          <ExpandMoreIcon sx={{ color: UI.textMuted, fontSize: 16, ml: -1 }} />
         )}
-        <Typography
-          sx={{
-            ml: "auto",
-            fontSize: "0.9rem",
-            fontWeight: 800,
-            color: "white",
-            fontVariantNumeric: "tabular-nums",
-          }}
-        >
+        <Box component="span" sx={{ ml: "auto", color: UI.text, fontWeight: 600 }}>
           {formatMoney(cashTotal)}
-        </Typography>
+        </Box>
       </Box>
 
       {/* flexShrink: 0 — MUI Collapse sets `min-height: 0` on its root, so as a
           flex child of the sider column it was the ONLY item allowed to shrink
           when the window got short. Its rows then overflowed visibly on top of
-          Payees / Expenses instead of pushing them down (the sider scrolls;
+          the rows below instead of pushing them down (the sider scrolls;
           nothing should ever shrink). */}
       <Collapse in={cashOpen} timeout="auto" sx={{ flexShrink: 0 }}>
-        <Box>
+        <Box sx={{ display: "flex", flexDirection: "column", gap: "2px" }}>
           {accounts
             .filter((a) => !a.closed)
             .map((a) => (
@@ -331,135 +265,86 @@ const SiderContent = ({ onAddAccount, onEditAccount }: SiderContentProps) => {
                 onEdit={onEditAccount}
               />
             ))}
-          <Box sx={{ px: 1.5, pt: 0.5, pb: 0.5 }}>
-            <Button
-              fullWidth
-              size="small"
-              startIcon={<AddIcon sx={{ fontSize: 16 }} />}
-              onClick={onAddAccount}
-              sx={{
-                bgcolor: "rgba(129, 140, 248, 0.18)",
-                color: "primary.light",
-                fontWeight: 700,
-                textTransform: "none",
-                borderRadius: 1.5,
-                py: 0.4,
-                fontSize: "0.8rem",
-                minHeight: 0,
-                border: "1px solid rgba(129, 140, 248, 0.3)",
-                "&:hover": {
-                  bgcolor: "rgba(129, 140, 248, 0.28)",
-                  borderColor: "rgba(129, 140, 248, 0.5)",
-                },
-              }}
-            >
-              Add Account
-            </Button>
-          </Box>
+          <Button
+            size="small"
+            startIcon={<AddIcon sx={{ fontSize: 14 }} />}
+            onClick={onAddAccount}
+            sx={{
+              alignSelf: "flex-start",
+              ml: 3,
+              mb: 0.75,
+              minHeight: 34,
+              px: 1.25,
+              color: UI.textSecondary,
+              fontWeight: 600,
+              fontSize: "0.8125rem",
+              borderRadius: "8px",
+              "&:hover": { bgcolor: UI.hover, color: UI.text },
+            }}
+          >
+            Add account
+          </Button>
         </Box>
       </Collapse>
 
-      <NavLeaf href="/Payees" label="Payees" icon={<StorefrontIcon />} />
-
-      {/* ── Expenses group ── */}
-      <GroupHeader label="Expenses" />
-      <NavLeaf
-        href="/Overview"
-        label="Overview"
-        icon={<SpaceDashboardIcon />}
-      />
+      <GroupHeader label="Costs and income" />
       <NavLeaf href="/Bill" label="Bills" icon={<ReceiptLongIcon />} />
       <NavLeaf href="/Personal" label="Personal" icon={<PersonIcon />} />
-      <NavLeaf
-        href="/YearlyCosts"
-        label="Yearly Costs"
-        icon={<CalendarMonthIcon />}
-      />
+      <NavLeaf href="/YearlyCosts" label="Yearly costs" icon={<CalendarMonthIcon />} />
       <NavLeaf href="/Income" label="Income" icon={<SavingsIcon />} />
       {/* The bank connections and the rules the import learned (Dec 2026;
           its own page under Income by user decision, plans/bank-import.md). */}
       <NavLeaf href="/Bank" label="Bank" icon={<AssuredWorkloadIcon />} />
+      <NavLeaf href="/Payees" label="Payees" icon={<StorefrontIcon />} />
 
-      {/* Flex spacer pushes the sync status to the very bottom of the sider
-          (user request, Oct 29 2026: the status card is the last thing in the
-          column; Settings moved up to the gear beside the logo). It renders
-          nothing until a sync server is configured. The 16px box gives a
-          little breathing room above the viewport edge. */}
-      <Box sx={{ flex: 1 }} />
-      <Box sx={{ pt: 2 }} />
+      {/* The bottom of the column: a hairline, the sync status (nothing while
+          the device is local only) and Settings. Settings was a gear beside
+          the logo from Oct 29 2026 until the graphite redesign, which gives it
+          a labelled row like every other destination. */}
+      <Box sx={{ flex: 1, minHeight: 16 }} />
+      <Box sx={{ height: "1px", bgcolor: UI.hairline, mx: 0, mb: 1 }} />
       <ConnectionStatus />
-      <Box sx={{ height: 16 }} />
+      <SettingsRow />
     </>
   );
 };
 
-// ── SettingsGear ──
-// The gear beside the logo. Goes through the Settings context: a popup on a
-// desktop-width window, the /Settings page below the breakpoint (see
-// components/settings/SettingsDialogContext.tsx). Highlighted only while the
-// PAGE is showing: the popup covers the page, so a highlight behind it would
-// just be noise (user feedback, Oct 27 2026). The label lives in the tooltip
-// and the aria-label, so the sider keeps its "Settings" affordance for screen
-// readers without the text row it had before.
-const SettingsGear = () => {
+const SettingsRow = () => {
   const { asPage, openSettings } = useSettingsDialog();
   const pathname = usePathname();
   const active = asPage && ((pathname || "/").replace(/\/index\.html$/, "") || "/").startsWith("/Settings");
   return (
-    <Tooltip
-      {...tooltipStyleProps("#818cf8")}
-      title={<TooltipBody>Settings</TooltipBody>}
-      placement="bottom"
+    <Box
+      role="button"
+      tabIndex={0}
+      aria-label="Settings"
+      aria-haspopup="dialog"
+      onClick={() => openSettings()}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") openSettings();
+      }}
+      sx={navRowSx(!!active)}
     >
-      <IconButton
-        aria-label="Settings"
-        aria-haspopup="dialog"
-        size="small"
-        onClick={() => openSettings()}
-        sx={{
-          flexShrink: 0,
-          // Optical alignment, measured in the browser (Nov 2 2026): the bold
-          // 20px title's ink (cap top to baseline, no descenders) is centred
-          // 0.5px BELOW the row's centre, and the gear's own ink is centred
-          // exactly on it, so a plain centred gear reads 0.5px high. The row
-          // centres the gear's MARGIN box, so a margin moves the gear by half
-          // its value: 1px of top margin = the 0.5px drop. (A -2px nudge from
-          // Oct 29 2026 had answered a "looks low" report and overshot — the
-          // user then saw it high.)
-          mt: "1px",
-          borderRadius: "8px",
-          color: active ? "primary.light" : "#94a3b8",
-          bgcolor: active ? "rgba(129, 140, 248, 0.15)" : "transparent",
-          "&:hover": {
-            color: active ? "primary.light" : "#cbd5e1",
-            bgcolor: active ? "rgba(129, 140, 248, 0.20)" : "rgba(129, 140, 248, 0.08)",
-          },
-          "& svg": { fontSize: "1.3rem" },
-        }}
-      >
-        <SettingsIcon />
-      </IconButton>
-    </Tooltip>
+      <SettingsIcon />
+      Settings
+    </Box>
   );
 };
 
-// Shared look of the sider surface in both modes — the permanent column and
-// the drawer paper are styled identically so switching between them on a
-// window resize doesn't visibly restyle anything.
 const siderSurfaceSx = {
   width: SIDER_WIDTH,
-  bgcolor: "background.paper",
-  // MUI's dark-mode Paper adds a translucent white overlay image; the column
-  // never had it, so strip it from the drawer too.
+  boxSizing: "border-box",
+  px: 1.5,
+  py: 2.5,
+  gap: "2px",
+  bgcolor: UI.sider,
   backgroundImage: "none",
-  borderRight: "1px solid rgba(255,255,255,0.05)",
+  borderRight: `1px solid ${UI.hairline}`,
   display: "flex",
   flexDirection: "column",
   overflowY: "auto",
   overflowX: "hidden",
-  // The column scrolls when it is taller than the window; no row may shrink
-  // (see the Cash <Collapse> note in SiderContent). The `flex: 1` spacer
-  // keeps a 0 basis, so it still collapses to nothing.
+  fontVariantNumeric: "tabular-nums",
   "& > *": { flexShrink: 0 },
 } as const;
 

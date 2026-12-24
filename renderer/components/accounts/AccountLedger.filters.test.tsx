@@ -255,10 +255,10 @@ describe("what the filter leaves alone", () => {
 
   it("the inbox is always handed every row, and the header's balances do not move", () => {
     show("a-check");
-    const balances = () => ["CLEARED", "UNCLEARED", "WORKING BALANCE"].map((label) => screen.getByText(label).parentElement?.textContent);
+    const balances = () => ["Cleared", "Uncleared", "Working balance"].map((label) => screen.getByText(label).parentElement?.textContent);
     const before = balances();
     // Cleared $-883.40 (posted market + rent + cash), uncleared the two pending rows.
-    expect(before).toEqual(["CLEARED-$883.40", "UNCLEARED-$19.59", "WORKING BALANCE-$902.99"]);
+    expect(before).toEqual(["Cleared-$883.40", "Uncleared-$19.59", "Working balance-$902.99"]);
 
     clickChip("pending");
     expect(gridIds()).toHaveLength(2);

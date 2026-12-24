@@ -1,33 +1,46 @@
 "use client";
 
 /**
- * IncomesSection — CRUD editor for the Income resource (embeddable + standalone).
+ * IncomesSection — the Income page (/Income): every income source as a card,
+ * with the dialog that adds / edits one.
  *
- * Renders a list of income sources with per-row edit/delete plus a modal for
- * add/edit. Mounted inside the AppSettingsModal AND as the standalone /Income
- * route. Exactly one income must be marked Primary — the Primary income's
+ * Exactly one income must be marked Primary — the Primary income's
  * paymentCycle + payDay drive bill grouping and the Plan/Overview pay periods.
  *
- * Under each income sits its per-week editor (IncomePaychecks.tsx, Nov 2026):
- * the upcoming paychecks, any of which can be set to different hours / a
- * different amount for that one week. "Regular hours" in the income's own
- * form is what lets a week be entered as hours.
+ * Under each income's heading sits its per-week editor (IncomePaychecks.tsx,
+ * Nov 2026): the upcoming paychecks, any of which can be set to different
+ * hours / a different amount for that one week. "Regular hours" in the
+ * income's own form is what lets a week be entered as hours.
+ *
+ * The page (graphite redesign, Dec 23 2026 — the "Income" mock-up): drawn in
+ * `<Page>` with the count beside the title and the "Add income" button at
+ * the right; one card per income — its name with the "Primary" pill and one
+ * grey line that says the schedule in words, and at the right what a regular
+ * paycheck is, then the pencil and the bin; under a hairline, its paychecks.
+ * (Until then the page was one big panel holding its own title, a sentence of
+ * explanation, a divider and the incomes as boxes inside it.)
  */
 
-import SavingsIcon from "@mui/icons-material/Savings";
+import SavingsOutlinedIcon from "@mui/icons-material/SavingsOutlined";
 import { EmptyState } from "../../shared/EmptyState";
 import { FieldLabel, FormSection, FormSectionNote } from "../../shared/FormSection";
-import { pageCreateButtonSx, pageHeaderRowSx, pageTitleSx } from "../../shared/page-panel";
+import { Page } from "../../shared/Page";
+import { ConfirmDeleteDialog } from "../../shared/ConfirmDeleteDialog";
+import { DialogHeader } from "../../shared/DialogHeader";
+import {
+  FORM_DIALOG_ACTIONS_SX,
+  FORM_DIALOG_BODY_SX,
+  FORM_DIALOG_WIDTH,
+  FORM_TOGGLE_GROUP_SX,
+} from "../../shared/form-dialog";
 import { useState } from "react";
 import {
+  Alert,
   Box,
   Typography,
-  Divider,
   Button,
   IconButton,
-  Chip,
   Dialog,
-  DialogTitle,
   DialogContent,
   DialogActions,
   TextField,
@@ -36,13 +49,14 @@ import {
   Switch,
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
-import EditIcon from "@mui/icons-material/Edit";
-import DeleteIcon from "@mui/icons-material/Delete";
-import StarIcon from "@mui/icons-material/Star";
+import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutlineOutlined";
 import { useList, useCreate, useUpdate, useDelete } from "@refinedev/core";
 import { CancelButton } from "../../shared/CancelButton";
 import { IncomePaychecks } from "./IncomePaychecks";
+import { formatDollars } from "../../../lib/cents";
 import { normalizeWorkWeekStart } from "../../../lib/pay-period-utils";
+import { HAIRLINE_BORDER, UI, cardSx, moneySx, pillSx, subLineSx } from "../../../lib/ui";
 
 // ── Constants ──
 // Weekday values match JS Date.getDay() convention (0=Sun … 6=Sat). Weekend
@@ -56,10 +70,14 @@ const PAY_DAY_OPTIONS = [
   { value: 5, label: "Fri" },
 ];
 
-// Fast value→label lookup used to render each income row's cadence pill.
-const PAY_DAY_LABEL: Record<number, string> = Object.fromEntries(
-  PAY_DAY_OPTIONS.map((o) => [o.value, o.label]),
-);
+// The payday as an income's schedule line says it: "paid Fridays".
+const PAY_DAY_PLURAL: Record<number, string> = {
+  1: "Mondays",
+  2: "Tuesdays",
+  3: "Wednesdays",
+  4: "Thursdays",
+  5: "Fridays",
+};
 
 // Work-week start, every weekday (people do work weekends). Same 0=Sun … 6=Sat
 // numbering. `long` is used to spell the week out under the picker.
@@ -76,9 +94,32 @@ const WORK_WEEK_OPTIONS = [
 const workWeekRange = (startDay: number) =>
   `${WORK_WEEK_OPTIONS[startDay].long} – ${WORK_WEEK_OPTIONS[(startDay + 6) % 7].long}`;
 
+/**
+ * An income's schedule in one line of words, the way the card says it:
+ * "Weekly · paid Fridays · works Sun – Sat · regular week 40 hours". The last
+ * two parts only when the income has them set.
+ */
+const scheduleLine = (income: any): string => {
+  const parts = [
+    income.paymentCycle === "BI_WEEKLY" ? "Bi-weekly" : "Weekly",
+    PAY_DAY_PLURAL[Number(income.payDay)] ? `paid ${PAY_DAY_PLURAL[Number(income.payDay)]}` : `paid on day ${income.payDay}`,
+  ];
+  // Its own work week, when one is set.
+  const workStart = normalizeWorkWeekStart(income.workWeekStart);
+  if (workStart !== null) {
+    parts.push(`works ${WORK_WEEK_OPTIONS[workStart].label} – ${WORK_WEEK_OPTIONS[(workStart + 6) % 7].label}`);
+  }
+  // The hours the regular amount is for, when the user set them.
+  if (income.baseHours != null) {
+    const hours = Number(income.baseHours);
+    parts.push(`regular ${income.paymentCycle === "BI_WEEKLY" ? "paycheck" : "week"} ${hours} ${hours === 1 ? "hour" : "hours"}`);
+  }
+  return parts.join(" · ");
+};
+
 const CYCLE_OPTIONS = [
   { value: "WEEKLY", label: "Weekly" },
-  { value: "BI_WEEKLY", label: "Bi-Weekly" },
+  { value: "BI_WEEKLY", label: "Bi-weekly" },
 ];
 
 // Local form state — `amount` is stored as string so the raw TextField input
@@ -128,6 +169,9 @@ export const IncomesSection = () => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<IncomeFormState>(DEFAULT_FORM);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  // The name in the delete question. Kept apart from deleteId so the words
+  // stay as they are while the dialog fades out.
+  const [deleteLabel, setDeleteLabel] = useState("");
 
   // ── Data ──
   // Sort primary first so it shows at the top of the list with its distinctive
@@ -245,161 +289,95 @@ export const IncomesSection = () => {
 
   // ── Render ──
   return (
-    <Box>
-      {/* The same header as Bills / Personal / Yearly Costs / Payees: the big
-          title and the filled button (shared/page-panel). It was a smaller
-          "Income Sources" with a text button until Nov 25 2026. */}
-      <Box sx={{ ...pageHeaderRowSx, mb: 1.5 }}>
-        <Typography variant="h4" sx={pageTitleSx}>
-          Income
-        </Typography>
-        <Button
-          variant="contained"
-          disableElevation
-          startIcon={<AddIcon />}
-          onClick={openAdd}
-          sx={pageCreateButtonSx}
-        >
-          Add Income
+    <Page
+      title="Income"
+      note={incomes.length > 0 ? `· ${incomes.length} ${incomes.length === 1 ? "source" : "sources"}` : undefined}
+      actions={
+        <Button variant="contained" startIcon={<AddIcon />} onClick={openAdd}>
+          Add income
         </Button>
-      </Box>
-      <Typography variant="body2" sx={{ mb: 3, color: "text.secondary" }}>
-        Add each income source. The Primary income sets the pay schedule used
-        for bill grouping and the Plan.
-      </Typography>
-      <Divider sx={{ mb: 3 }} />
-
+      }
+    >
       {incomes.length === 0 ? (
-        // First-run card (shared EmptyState). Income is step one: its payday
+        // First-run block (shared EmptyState). Income is step one: its payday
         // builds the pay-week grid everything else is planned on.
         <EmptyState
-          icon={<SavingsIcon />}
-          accent="#3DBC83"
+          icon={<SavingsOutlinedIcon />}
+          accent={UI.textSecondary}
           title="Start with your income"
           description="Tell Finances OS how much you get paid and on which day. Your paydays build the pay-week schedule that every bill, allowance and budget is planned around."
-          actionLabel="Add Your First Income"
+          actionLabel="Add your first income"
           onAction={openAdd}
           compact
         />
       ) : (
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-          {incomes.map((income: any) => (
+        incomes.map((income: any) => (
+          <Box key={income.id} sx={cardSx}>
+            {/* The heading: name + schedule on the left; the regular paycheck,
+                the pencil and the bin on the right. Wraps on a narrow window:
+                the right block drops under the name as one piece. */}
             <Box
-              key={income.id}
               sx={{
-                p: 2,
-                borderRadius: 2,
-                border: income.isPrimary
-                  ? "1px solid rgba(129, 140, 248, 0.4)"
-                  : "1px solid rgba(255,255,255,0.08)",
-                bgcolor: income.isPrimary
-                  ? "rgba(129, 140, 248, 0.07)"
-                  : "rgba(255,255,255,0.02)",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: 2,
+                px: { xs: 2, sm: 3 },
+                py: 2.75,
               }}
             >
-              {/* Top row: name + cadence on the left, edit / delete on the right. */}
-              <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-              <Box sx={{ flex: 1, minWidth: 0 }}>
-                <Box
-                  sx={{ display: "flex", alignItems: "center", gap: 1, mb: 0.5 }}
-                >
-                  <Typography sx={{ fontWeight: 700, fontSize: "0.95rem" }}>
+              <Box sx={{ minWidth: 0, flex: "1 1 260px" }}>
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, minWidth: 0 }}>
+                  <Typography
+                    sx={{ fontSize: "1.125rem", fontWeight: 600, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  >
                     {income.name}
                   </Typography>
                   {income.isPrimary && (
-                    <Chip
-                      label="PRIMARY"
-                      size="small"
-                      icon={<StarIcon sx={{ fontSize: "0.7rem !important" }} />}
-                      sx={{
-                        height: 20,
-                        fontSize: "0.65rem",
-                        fontWeight: 900,
-                        letterSpacing: 0.5,
-                        bgcolor: "rgba(129, 140, 248, 0.15)",
-                        color: "primary.light",
-                        border: "1px solid rgba(129, 140, 248, 0.3)",
-                        "& .MuiChip-icon": { color: "primary.light" },
-                      }}
-                    />
+                    <Box component="span" sx={{ ...pillSx("neutral"), flexShrink: 0 }}>
+                      Primary
+                    </Box>
                   )}
                 </Box>
-                <Box
-                  sx={{
-                    display: "flex",
-                    columnGap: 1.5,
-                    // On a phone the cadence wraps as whole pieces ("40 hrs" never splits).
-                    flexWrap: "wrap",
-                    alignItems: "center",
-                  }}
-                >
-                  <Typography
-                    variant="caption"
-                    sx={{ color: "success.light", fontWeight: 700 }}
-                  >
-                    ${Number(income.amount).toFixed(2)}
-                  </Typography>
-                  <Typography variant="caption" sx={{ color: "text.disabled" }}>
-                    ·
-                  </Typography>
-                  <Typography variant="caption" sx={{ color: "text.secondary" }}>
-                    {income.paymentCycle === "BI_WEEKLY" ? "Bi-Weekly" : "Weekly"}
-                  </Typography>
-                  <Typography variant="caption" sx={{ color: "text.disabled" }}>
-                    ·
-                  </Typography>
-                  <Typography variant="caption" sx={{ color: "text.secondary" }}>
-                    {PAY_DAY_LABEL[Number(income.payDay)] ?? `Day ${income.payDay}`}
-                  </Typography>
-                  {/* The hours the regular amount is for, when the user set them. */}
-                  {income.baseHours != null && (
-                    <>
-                      <Typography variant="caption" sx={{ color: "text.disabled" }}>
-                        ·
-                      </Typography>
-                      <Typography variant="caption" sx={{ color: "text.secondary", whiteSpace: "nowrap" }}>
-                        {Number(income.baseHours)} hrs
-                      </Typography>
-                    </>
-                  )}
-                  {/* Its own work week, when one is set ("Works Sun – Sat"). */}
-                  {normalizeWorkWeekStart(income.workWeekStart) !== null && (
-                    <>
-                      <Typography variant="caption" sx={{ color: "text.disabled" }}>
-                        ·
-                      </Typography>
-                      <Typography variant="caption" sx={{ color: "text.secondary", whiteSpace: "nowrap" }}>
-                        Works {WORK_WEEK_OPTIONS[normalizeWorkWeekStart(income.workWeekStart)!].label} –{" "}
-                        {WORK_WEEK_OPTIONS[(normalizeWorkWeekStart(income.workWeekStart)! + 6) % 7].label}
-                      </Typography>
-                    </>
-                  )}
-                </Box>
+                <Typography sx={{ mt: 0.5, fontSize: "0.875rem", color: UI.textSecondary }}>{scheduleLine(income)}</Typography>
               </Box>
-              <Box sx={{ display: "flex", gap: 0.5, flexShrink: 0 }}>
-                <IconButton
-                  size="small"
-                  onClick={() => openEdit(income)}
-                  sx={{ color: "primary.light" }}
-                >
-                  <EditIcon sx={{ fontSize: 16 }} />
-                </IconButton>
-                {canDelete(income) && (
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexShrink: 0 }}>
+                <Box sx={{ textAlign: { xs: "left", sm: "right" } }}>
+                  <Typography sx={{ ...subLineSx, mt: 0 }}>Take-home each paycheck</Typography>
+                  <Typography sx={{ ...moneySx, fontSize: "1.625rem", letterSpacing: "-0.02em", lineHeight: 1.25 }}>
+                    {formatDollars(income.amount)}
+                  </Typography>
+                </Box>
+                <Box sx={{ display: "flex" }}>
                   <IconButton
-                    size="small"
-                    onClick={() => setDeleteId(income.id)}
-                    sx={{ color: "error.light" }}
+                    aria-label={`Edit ${income.name}`}
+                    onClick={() => openEdit(income)}
+                    sx={{ width: 36, height: 36, color: UI.textSecondary }}
                   >
-                    <DeleteIcon sx={{ fontSize: 16 }} />
+                    <EditOutlinedIcon sx={{ fontSize: 18 }} />
                   </IconButton>
-                )}
+                  {canDelete(income) && (
+                    <IconButton
+                      aria-label={`Delete ${income.name}`}
+                      onClick={() => {
+                        setDeleteLabel(String(income.name ?? "").trim());
+                        setDeleteId(income.id);
+                      }}
+                      sx={{ width: 36, height: 36, color: UI.textSecondary, "&:hover": { color: UI.negative, bgcolor: UI.negativeSoft } }}
+                    >
+                      <DeleteOutlineIcon sx={{ fontSize: 18 }} />
+                    </IconButton>
+                  )}
+                </Box>
               </Box>
-              </Box>
-              {/* This income's upcoming paychecks — click one to change that week only. */}
+            </Box>
+            {/* This income's upcoming paychecks — click one to change that week only. */}
+            <Box sx={{ px: { xs: 2, sm: 3 }, pt: 2.25, pb: 3, borderTop: HAIRLINE_BORDER }}>
               <IncomePaychecks income={income} overrides={incomeOverrides} />
             </Box>
-          ))}
-        </Box>
+          </Box>
+        ))
       )}
 
       {/* ── Add / Edit Modal ── */}
@@ -409,25 +387,13 @@ export const IncomesSection = () => {
         fullWidth
         maxWidth="sm"
         transitionDuration={{ enter: 225, exit: 0 }}
-        slotProps={{
-          paper: {
-            sx: {
-              borderRadius: 3,
-              bgcolor: "background.paper",
-              backgroundImage: "none",
-            },
-          },
-        }}
+        // A little wider than the 480px of a plain form: seven weekday
+        // buttons and two fields side by side need the room.
+        slotProps={{ paper: { sx: { maxWidth: FORM_DIALOG_WIDTH + 60 } } }}
       >
-        <DialogTitle
-          sx={{ fontWeight: 900, pt: 3, px: 4, fontSize: "1.4rem" }}
-        >
-          {editingId ? "Edit Income" : "Add Income"}
-        </DialogTitle>
-        <DialogContent sx={{ px: 4, pb: 2 }}>
-          <Box
-            sx={{ display: "flex", flexDirection: "column", gap: 2, mt: 0.75 }}
-          >
+        <DialogHeader onClose={() => setModalOpen(false)}>{editingId ? "Edit income" : "Add income"}</DialogHeader>
+        <DialogContent sx={{ px: 3 }}>
+          <Box sx={FORM_DIALOG_BODY_SX}>
             <TextField
               label="Name"
               value={form.name}
@@ -452,35 +418,22 @@ export const IncomesSection = () => {
             {/* The rest of the form is four cards (shared/FormSection), one per
                 thing the user decides: when the income is paid, what a regular
                 paycheck is made of, which days it is for, and whether it is
-                the primary. They were loose "CAPS HEADING + caption +
-                controls" groups one under another until Nov 25 2026; the pay
-                schedule (needed for every income) now comes first and the two
-                optional groups after it. */}
-            <FormSection title="PAY SCHEDULE" description="How often this income is paid, and on which day.">
+                the primary. They were loose "heading + caption + controls"
+                groups one under another until Nov 25 2026; the pay schedule
+                (needed for every income) now comes first and the two optional
+                groups after it. The toggle groups take their look from the
+                theme and their layout from shared/form-dialog. */}
+            <FormSection title="Pay schedule" description="How often this income is paid, and on which day.">
               <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
                 <Box>
-                  <FieldLabel>PAYMENT CYCLE</FieldLabel>
+                  <FieldLabel>Payment cycle</FieldLabel>
                   <ToggleButtonGroup
                     value={form.paymentCycle}
                     exclusive
                     onChange={(_, v) =>
                       v && setForm((f) => ({ ...f, paymentCycle: v }))
                     }
-                    sx={{
-                      width: "100%",
-                      "& .MuiToggleButton-root": {
-                        flex: 1,
-                        border: "1px solid rgba(129,140,248,0.2)",
-                        fontWeight: 700,
-                        textTransform: "none",
-                        color: "text.secondary",
-                        "&.Mui-selected": {
-                          bgcolor: "rgba(129,140,248,0.15)",
-                          borderColor: "primary.light",
-                          color: "white",
-                        },
-                      },
-                    }}
+                    sx={FORM_TOGGLE_GROUP_SX}
                   >
                     {CYCLE_OPTIONS.map((o) => (
                       <ToggleButton key={o.value} value={o.value}>
@@ -491,30 +444,14 @@ export const IncomesSection = () => {
                 </Box>
 
                 <Box>
-                  <FieldLabel>PAY DAY</FieldLabel>
+                  <FieldLabel>Pay day</FieldLabel>
                   <ToggleButtonGroup
                     value={form.payDay}
                     exclusive
                     onChange={(_, v) =>
                       v != null && setForm((f) => ({ ...f, payDay: v }))
                     }
-                    sx={{
-                      display: "flex",
-                      gap: 1,
-                      "& .MuiToggleButton-root": {
-                        flex: 1,
-                        border: "1px solid rgba(129,140,248,0.2)",
-                        borderRadius: 2,
-                        fontWeight: 700,
-                        textTransform: "none",
-                        color: "text.secondary",
-                        "&.Mui-selected": {
-                          bgcolor: "rgba(129,140,248,0.15)",
-                          borderColor: "primary.light",
-                          color: "white",
-                        },
-                      },
-                    }}
+                    sx={FORM_TOGGLE_GROUP_SX}
                   >
                     {PAY_DAY_OPTIONS.map((o) => (
                       <ToggleButton key={o.value} value={o.value}>
@@ -526,28 +463,14 @@ export const IncomesSection = () => {
 
                 {form.paymentCycle === "BI_WEEKLY" && (
                   <Box>
-                    <FieldLabel>WHICH WEEKS</FieldLabel>
+                    <FieldLabel>Which weeks</FieldLabel>
                     <ToggleButtonGroup
                       value={form.payWeekOffset}
                       exclusive
                       onChange={(_, v) =>
                         v != null && setForm((f) => ({ ...f, payWeekOffset: v }))
                       }
-                      sx={{
-                        width: "100%",
-                        "& .MuiToggleButton-root": {
-                          flex: 1,
-                          border: "1px solid rgba(129,140,248,0.2)",
-                          fontWeight: 700,
-                          textTransform: "none",
-                          color: "text.secondary",
-                          "&.Mui-selected": {
-                            bgcolor: "rgba(129,140,248,0.15)",
-                            borderColor: "primary.light",
-                            color: "white",
-                          },
-                        },
-                      }}
+                      sx={FORM_TOGGLE_GROUP_SX}
                     >
                       <ToggleButton value={0}>1st & 3rd</ToggleButton>
                       <ToggleButton value={1}>2nd & 4th</ToggleButton>
@@ -563,7 +486,7 @@ export const IncomesSection = () => {
                 like a pay stub: taxes shrink with the hours, flat deductions
                 (union dues) don't. */}
             <FormSection
-              title="WHEN YOUR HOURS CHANGE (OPTIONAL)"
+              title="When your hours change (optional)"
               description="Used to work out a week's paycheck from its hours. Take the numbers from a regular pay stub."
               // A little more air above the first field's floating label.
               bodySx={{ pt: 2.5 }}
@@ -616,7 +539,7 @@ export const IncomesSection = () => {
                 given week's hours land in — never the plan. The card's strip
                 spells out what the choice means. */}
             <FormSection
-              title="WORK WEEK STARTS ON (OPTIONAL)"
+              title="Work week starts on (optional)"
               description="The first day of the week your hours are counted in, if it isn't your payday."
               footer={
                 <FormSectionNote>
@@ -632,26 +555,8 @@ export const IncomesSection = () => {
                 // `v` is null when the selected day is clicked again: not set.
                 onChange={(_, v) => setForm((f) => ({ ...f, workWeekStart: v }))}
                 aria-label="Work week starts on"
-                sx={{
-                  display: "flex",
-                  gap: 0.75,
-                  "& .MuiToggleButton-root": {
-                    flex: 1,
-                    // Seven buttons in a phone-width dialog: let them shrink.
-                    minWidth: 0,
-                    px: 0.5,
-                    border: "1px solid rgba(129,140,248,0.2)",
-                    borderRadius: 2,
-                    fontWeight: 700,
-                    textTransform: "none",
-                    color: "text.secondary",
-                    "&.Mui-selected": {
-                      bgcolor: "rgba(129,140,248,0.15)",
-                      borderColor: "primary.light",
-                      color: "white",
-                    },
-                  },
-                }}
+                // Seven buttons in a phone-width dialog: the shared layout lets them shrink.
+                sx={FORM_TOGGLE_GROUP_SX}
               >
                 {WORK_WEEK_OPTIONS.map((o) => (
                   <ToggleButton key={o.value} value={o.value}>
@@ -668,7 +573,7 @@ export const IncomesSection = () => {
                 heads-up shows under it only when saving would move the
                 primary from another income. */}
             <FormSection
-              title="PRIMARY INCOME"
+              title="Primary income"
               description={
                 isPrimaryLocked
                   ? "This income is the primary and cannot be unset. To change the primary, edit another income."
@@ -687,70 +592,31 @@ export const IncomesSection = () => {
               }
             >
               {showPrimaryWarning ? (
-                <Box
-                  sx={{
-                    p: 1.5,
-                    borderRadius: 2,
-                    bgcolor: "rgba(251,191,36,0.08)",
-                    border: "1px solid rgba(251,191,36,0.25)",
-                  }}
-                >
-                  <Typography variant="caption" sx={{ color: "warning.light", fontWeight: 700 }}>
-                    Heads up: saving will make this the new primary and remove primary status from "{currentPrimary?.name}".
-                  </Typography>
-                </Box>
+                // The theme's amber notice (flat, a hairline of its own colour).
+                <Alert severity="warning" sx={{ fontSize: "0.8125rem" }}>
+                  Heads up: saving will make this the new primary and remove primary status from "{currentPrimary?.name}".
+                </Alert>
               ) : null}
             </FormSection>
           </Box>
         </DialogContent>
-        <DialogActions sx={{ p: 4, pt: 1 }}>
+        <DialogActions sx={FORM_DIALOG_ACTIONS_SX}>
           <CancelButton onClick={() => setModalOpen(false)} />
-          <Button
-            variant="contained"
-            disableElevation
-            onClick={handleSave}
-            disabled={!form.name.trim() || !form.amount}
-            sx={{ px: 4, py: 1, borderRadius: 2, fontWeight: 800 }}
-          >
-            {editingId ? "Update Income" : "Add Income"}
+          <Button variant="contained" onClick={handleSave} disabled={!form.name.trim() || !form.amount}>
+            {editingId ? "Update income" : "Add income"}
           </Button>
         </DialogActions>
       </Dialog>
 
-      {/* ── Delete Confirmation ── */}
-      <Dialog
+      {/* ── Delete confirmation: the shared question every Delete asks. ── */}
+      <ConfirmDeleteDialog
         open={!!deleteId}
+        title={`Remove ${deleteLabel || "income"}?`}
+        description="This income source will be permanently removed."
+        confirmLabel="Remove"
+        onConfirm={handleDelete}
         onClose={() => setDeleteId(null)}
-        maxWidth="xs"
-        fullWidth
-        transitionDuration={{ enter: 225, exit: 0 }}
-        slotProps={{
-          paper: {
-            sx: { borderRadius: 3, bgcolor: "background.paper", backgroundImage: "none" },
-          },
-        }}
-      >
-        <DialogTitle sx={{ fontWeight: 800, pt: 3, px: 4 }}>
-          Remove Income?
-        </DialogTitle>
-        <DialogContent sx={{ px: 4 }}>
-          <Typography sx={{ color: "text.secondary" }}>
-            This income source will be permanently removed.
-          </Typography>
-        </DialogContent>
-        <DialogActions sx={{ p: 4, pt: 1, gap: 1 }}>
-          <CancelButton onClick={() => setDeleteId(null)} />
-          <Button
-            variant="contained"
-            color="error"
-            disableElevation
-            onClick={handleDelete}
-            sx={{ fontWeight: 800, borderRadius: 2 }}
-          >
-            Remove
-          </Button>
-        </DialogActions>
-      </Dialog>
-    </Box>
+      />
+    </Page>
   );
 };

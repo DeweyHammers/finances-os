@@ -5,15 +5,16 @@
  * components UNCHANGED (Dec 2026) so the phone app's Overview screen shows the
  * very same numbers and words:
  *
- *   computeCashFlow          ← CashFlowOverview   (income, expenses, surplus per pay week)
- *   resolvePeriodBills       ← BillsOverview      (the bill cards of a pay week)
- *   describeAllocatedBill    ← BillsOverview      (a card's "Due 5th" / "Split · Oct 4th" wording)
- *   computePersonalWeeks     ← PersonalOverview   (the personal cards of each pay week)
- *   personalCardSubtitle …   ← PersonalOverview   (their "Every week" / "Week 2" wording)
+ *   computeCashFlow          (income, expenses, surplus per pay week)
+ *   resolvePeriodBills       (the bill cards of a pay week)
+ *   describeAllocatedBill    (a card's "Due 5th" / "Split · Oct 4th" wording)
+ *   computePersonalWeeks     (the personal cards of each pay week)
+ *   personalCardSubtitle …   (their "Every week" / "Week 2" wording)
  *   billsMonthlyTotal, personalMonthlyTotal, yearlyCostsTotal, viewPayWeekCount,
- *   effectiveOverviewSettings ← OverviewPage     (the three summary tiles)
+ *   effectiveOverviewSettings (the three summary tiles)
  *
- * The desktop components call these and only draw; the phone
+ * `buildOverview` (overview-build.ts) puts them together for both apps. The
+ * desktop's board (components/dashboard/OverviewBoard.tsx) only draws; the phone
  * (phone/src/screens/overview/) calls them and draws its own layout. So a
  * rule changed here changes both apps — which is the point: there must never
  * be a second copy of this arithmetic.
@@ -27,6 +28,7 @@
  * personal split slices are CENTS.
  */
 import { getOrdinal } from "./date-utils";
+import { formatDollars, formatMoney } from "./cents";
 import {
   billAmountForMonth,
   billMonthKey,
@@ -483,7 +485,7 @@ export function describeAllocatedBill(
   const regularDollars = Number(bill.amount) || 0;
   const isTemporary = temporaryAmountCents !== undefined;
   const totalDollars = isTemporary ? temporaryAmountCents / 100 : regularDollars;
-  const temporaryNote = `Usually $${regularDollars.toFixed(2)}`;
+  const temporaryNote = `Usually ${formatDollars(regularDollars)}`;
   const cumulativeDollars = cumulativeCents / 100;
   // First-slice cards have cumulative === this-week's slice — the
   // card's headline amount already IS the saved number, so a
@@ -502,7 +504,7 @@ export function describeAllocatedBill(
     : isSplit
       ? isFirstSlice
         ? [`Split · ${dateChunk}`]
-        : [`Split · ${dateChunk}`, `Saved $${cumulativeDollars.toFixed(2)}`]
+        : [`Split · ${dateChunk}`, `Saved ${formatDollars(cumulativeDollars)}`]
       : isTemporary
         ? // Not split, temporary amount: say so, and what it usually is.
           [`Due ${dateChunk}`, temporaryNote]
@@ -512,12 +514,12 @@ export function describeAllocatedBill(
     (isPreSave
       ? // Saved ahead: the firing is in NEXT month's first pay
         // week, which has nothing earlier to level into.
-        `Total $${totalDollars.toFixed(2)} is due in ${nextMonthAbbr}'s first pay week — part of it is saved ahead from this month's pay weeks.`
+        `Total ${formatDollars(totalDollars)} is due in ${nextMonthAbbr}'s first pay week — part of it is saved ahead from this month's pay weeks.`
       : priorViewSavedCents > 0
-        ? `Total $${totalDollars.toFixed(2)} — $${(priorViewSavedCents / 100).toFixed(2)} was saved ahead in last month's pay weeks.`
-        : `Total $${totalDollars.toFixed(2)} auto-balanced across this month's pay weeks.`) +
+        ? `Total ${formatDollars(totalDollars)} — ${formatMoney(priorViewSavedCents)} was saved ahead in last month's pay weeks.`
+        : `Total ${formatDollars(totalDollars)} auto-balanced across this month's pay weeks.`) +
     // A split card has no room for the note on its face.
-    (isTemporary ? ` Temporary amount — usually $${regularDollars.toFixed(2)}.` : "");
+    (isTemporary ? ` Temporary amount — usually ${formatDollars(regularDollars)}.` : "");
 
   return {
     dateChunk,
@@ -729,5 +731,5 @@ export function personalCardSubtitle(bill: OverviewPersonal): string | undefined
 /** The line under a split personal's slice: "Split · $120.00/mo". */
 export function splitPersonalSubtitle(bill: OverviewPersonal): string {
   const monthly = Number(bill.amount) || 0;
-  return `Split · $${monthly.toFixed(2)}/mo`;
+  return `Split · ${formatDollars(monthly)}/mo`;
 }

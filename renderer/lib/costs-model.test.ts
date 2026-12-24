@@ -63,20 +63,20 @@ describe("billTemporaryAmountLine", () => {
 
 describe("personalSchedule", () => {
   it("names each cadence, the pay-week ones as chips", () => {
-    expect(personalSchedule({ splitAcrossWeeks: true, repeatWeekly: false, weekOfMonth: null, dueDate: 1 })).toEqual({ text: "Split Monthly", chip: true });
-    expect(personalSchedule({ splitAcrossWeeks: false, repeatWeekly: true, weekOfMonth: null, dueDate: 1 })).toEqual({ text: "Every Week", chip: true });
+    expect(personalSchedule({ splitAcrossWeeks: true, repeatWeekly: false, weekOfMonth: null, dueDate: 1 })).toEqual({ text: "Split monthly", chip: true });
+    expect(personalSchedule({ splitAcrossWeeks: false, repeatWeekly: true, weekOfMonth: null, dueDate: 1 })).toEqual({ text: "Every week", chip: true });
     expect(personalSchedule({ splitAcrossWeeks: false, repeatWeekly: false, weekOfMonth: 2, dueDate: 1 })).toEqual({ text: "Week 2", chip: true });
     expect(personalSchedule({ splitAcrossWeeks: false, repeatWeekly: false, weekOfMonth: null, dueDate: 5 })).toEqual({ text: "Due 5th", chip: false });
   });
 
   it("decides in the order split > weekly > pay week > day when a row carries several", () => {
-    expect(personalSchedule({ splitAcrossWeeks: true, repeatWeekly: true, weekOfMonth: 3, dueDate: 9 }).text).toBe("Split Monthly");
-    expect(personalSchedule({ repeatWeekly: true, weekOfMonth: 3, dueDate: 9 }).text).toBe("Every Week");
+    expect(personalSchedule({ splitAcrossWeeks: true, repeatWeekly: true, weekOfMonth: 3, dueDate: 9 }).text).toBe("Split monthly");
+    expect(personalSchedule({ repeatWeekly: true, weekOfMonth: 3, dueDate: 9 }).text).toBe("Every week");
     expect(personalSchedule({ weekOfMonth: 3, dueDate: 9 }).text).toBe("Week 3");
   });
 
   it("reads the database's 0 / 1 as no / yes", () => {
-    expect(personalSchedule({ splitAcrossWeeks: 0, repeatWeekly: 1, dueDate: 1 }).text).toBe("Every Week");
+    expect(personalSchedule({ splitAcrossWeeks: 0, repeatWeekly: 1, dueDate: 1 }).text).toBe("Every week");
     expect(personalSchedule({ splitAcrossWeeks: 0, repeatWeekly: 0, dueDate: 22 }).text).toBe("Due 22nd");
   });
 });

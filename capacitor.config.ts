@@ -28,7 +28,7 @@ const config: CapacitorConfig = {
     // The WebView's own colour until the page has painted: the app's canvas
     // (`background.default` of the theme, `@color/canvas` in the Android
     // project's colors.xml). Without it a start flashes white.
-    backgroundColor: "#0f172a",
+    backgroundColor: "#15161a",
   },
   plugins: {
     // Capacitor's built-in handling of the status bar and the navigation bar.

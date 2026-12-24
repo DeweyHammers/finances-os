@@ -201,14 +201,16 @@ describe("once the connection is set up", () => {
     expect(screen.queryByText("Removed Bank")).toBeNull();
 
     const [example, union] = cards;
-    expect(within(example).getByText("WORKING")).toBeTruthy();
+    // The state is a pill in sentence case (graphite redesign, Dec 23 2026; it was "WORKING").
+    expect(within(example).getByTestId("bank-state").textContent).toBe("Working");
     expect(within(example).getByText(/^Last checked .* no new transactions yet$/)).toBeTruthy();
     expect(within(example).getByText("Feeds Everyday")).toBeTruthy();
     expect(within(example).getByText("Choose where it goes")).toBeTruthy();
     expect(within(example).getByText(/checking · ••4821/i)).toBeTruthy();
     expect(within(example).queryByRole("button", { name: "Log in again" })).toBeNull();
 
-    expect(within(union).getByText("LOG IN AGAIN")).toBeTruthy();
+    // The pill and the button now say the same words, so the pill is found by its id.
+    expect(within(union).getByTestId("bank-state").textContent).toBe("Log in again");
     expect(within(union).getByText("Not imported")).toBeTruthy();
     expect(within(union).getByRole("button", { name: "Log in again" })).toBeTruthy();
   });
@@ -218,11 +220,11 @@ describe("once the connection is set up", () => {
     rows.BankSync = [{ ...EXAMPLE_BANK, lastCheckedAt: twoDaysAgo }];
     await show(READY);
     const card = screen.getByTestId("bank-card");
-    expect(within(card).getByText("NOT CHECKED")).toBeTruthy();
+    expect(within(card).getByTestId("bank-state").textContent).toBe("Not checked");
     expect(within(card).getByText(/Nothing has been checked for over a day\..*Settings → Bank/)).toBeTruthy();
     // It is not a login problem: no button for one.
     expect(within(card).queryByRole("button", { name: "Log in again" })).toBeNull();
-    expect(within(card).queryByText("WORKING")).toBeNull();
+    expect(within(card).queryByText("Working")).toBeNull();
   });
 
   it("the balance check on a tile: in step with the bank, or by how much the two differ", async () => {
@@ -241,14 +243,15 @@ describe("once the connection is set up", () => {
     ];
     const first = render(<BankPageWith status={READY} />);
     await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull());
-    expect(screen.getAllByTestId("tile-balance").map((el) => el.textContent)).toEqual(["✓ Balance matches your bank"]);
+    expect(screen.getAllByTestId("tile-balance").map((el) => el.textContent)).toEqual(["Balance matches your bank"]);
     first.unmount();
 
     // A purchase of $12.50 that the bank has and this ledger lost.
     rows.BankSync = [{ ...EXAMPLE_BANK, accounts: noted.replace("83580", "82330").replace("81240", "79990") }];
     __resetBankStatusForTests();
     await show(READY);
-    expect(screen.getByTestId("tile-balance").textContent).toBe("⚠ $12.50 more here than at your bank");
+    // The tick / warning in front of it is an icon now, not a character of the text.
+    expect(screen.getByTestId("tile-balance").textContent).toBe("$12.50 more here than at your bank");
     // A tile that feeds nothing (the savings account, undecided) says nothing about a balance.
     expect(screen.getAllByTestId("tile-balance")).toHaveLength(1);
   });

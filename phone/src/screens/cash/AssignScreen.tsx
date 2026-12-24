@@ -13,7 +13,7 @@
  *   [ Same as Corner Market → Groceries ]      ← one tap, when a rule is close
  *   Plan item   [ Pick where it goes      › ]  ← the transaction form's picker
  *   Payee       [ Corner Market Fuel        ]
- *   ┌ FROM NOW ON                       (on) ┐
+ *   ┌ From now on                       (on) ┐
  *   │ Corner Market Fuel → Gas               │
  *   │ Every payment to … goes to Gas by      │
  *   │ itself. You are not asked again.       │
@@ -41,7 +41,6 @@ import {
   Alert,
   Box,
   Button,
-  ButtonBase,
   Checkbox,
   CircularProgress,
   Dialog,
@@ -53,9 +52,8 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import NavigateNextIcon from "@mui/icons-material/NavigateNext";
-import TaskAltIcon from "@mui/icons-material/TaskAlt";
-import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
+import TaskAltIcon from "@mui/icons-material/TaskAltOutlined";
+import ReceiptLongIcon from "@mui/icons-material/ReceiptLongOutlined";
 import { useLocation, useNavigate, useParams } from "react-router";
 import {
   DROPPED_DELETE_NOTE,
@@ -68,10 +66,11 @@ import {
   type InboxEntry,
 } from "../../../../renderer/lib/bank-inbox";
 import { formatMoney } from "../../../../renderer/lib/cents";
-import { WARNING_AMBER } from "../../../../renderer/lib/constants";
 import { formatDate } from "../../../../renderer/lib/date-utils";
+import { HAIRLINE_BORDER, UI, moneySx } from "../../../../renderer/lib/ui";
 import { BankMarks } from "../../components/BankMarks";
 import { ConnectionGate, ScreenMessage, SkeletonRows } from "../../components/ConnectionGate";
+import { PickerField } from "../../components/PickerField";
 import { useToast } from "../../components/Toast";
 import { failureText } from "../../data/failure-text";
 import {
@@ -89,13 +88,10 @@ import {
 import { useWriter } from "../../data/queries";
 import { findPayeeByName } from "../../data/transaction-form";
 import { useInbox } from "../../data/use-inbox";
+import { bigButtonSx, phoneCardSx, pinnedBarSx, subSx } from "../../ui";
 import { useBackHandler } from "../../use-android-back";
 import { CategoryPicker } from "./CategoryPicker";
 import { useKeepFieldVisible } from "./use-keep-field-visible";
-
-const AMBER = WARNING_AMBER;
-const OUTFLOW = "#f43f5e";
-const INFLOW = "#3DBC83";
 
 export function AssignScreen() {
   const { transactionId = "" } = useParams();
@@ -205,36 +201,44 @@ export function AssignScreen() {
   const settle = (keep: boolean) => void run(() => settleDroppedRow(writer, entry, keep), keep ? "Not kept." : "Not deleted.");
 
   return (
-    <Box component="form" ref={setFormEl} noValidate onSubmit={(e) => (e.preventDefault(), save())} sx={{ display: "flex", flexDirection: "column", gap: 2, minHeight: "100%" }}>
+    <Box
+      component="form"
+      ref={setFormEl}
+      noValidate
+      onSubmit={(e) => (e.preventDefault(), save())}
+      // The transaction form's spacing: 18px between fields, a little room under the title bar.
+      sx={{ display: "flex", flexDirection: "column", gap: 2.25, pt: 1.25, minHeight: "100%" }}
+    >
       {/* What is being assigned: who, how much, when, where, and the bank's own line. */}
-      <Box data-testid="assign-summary" sx={{ bgcolor: "background.paper", borderRadius: 2, px: 2, py: 1.5 }}>
+      <Box data-testid="assign-summary" sx={{ ...phoneCardSx, px: 2.25, py: 2 }}>
         <Box sx={{ display: "flex", alignItems: "baseline", gap: 1.5 }}>
-          <Typography component="h2" sx={{ flex: 1, minWidth: 0, fontSize: "1.2rem", fontWeight: 800, overflowWrap: "anywhere" }}>
+          <Typography component="h2" sx={{ flex: 1, minWidth: 0, fontSize: "1.125rem", fontWeight: 600, overflowWrap: "anywhere" }}>
             {name}
           </Typography>
-          <Typography sx={{ fontSize: "1.2rem", fontWeight: 800, fontVariantNumeric: "tabular-nums", color: moneyIn ? INFLOW : OUTFLOW, flexShrink: 0 }}>
+          {/* Money out is the ordinary case and plain; money in is the one that is marked. */}
+          <Typography sx={{ ...moneySx, fontSize: "1.25rem", color: moneyIn ? UI.positive : UI.text, flexShrink: 0 }}>
             {moneyIn ? "+" : "-"}
             {formatMoney(entry.amountCents)}
           </Typography>
         </Box>
-        <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 1, rowGap: 0.5, mt: 0.5 }}>
-          <Typography sx={{ fontSize: "0.85rem", color: "text.secondary" }}>
+        <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 1, rowGap: 0.5, mt: 0.75 }}>
+          <Typography sx={{ ...subSx, mt: 0 }}>
             {formatDate(entry.row.date)} · {inbox.accountName(entry.row.accountId)}
           </Typography>
           <BankMarks row={entry.row} />
         </Box>
-        {entry.bankLine && <Typography sx={{ fontSize: "0.78rem", color: "text.disabled", overflowWrap: "anywhere", mt: 0.5 }}>{entry.bankLine}</Typography>}
+        {entry.bankLine && <Typography sx={{ fontSize: "0.75rem", color: UI.textMuted, overflowWrap: "anywhere", mt: 0.75 }}>{entry.bankLine}</Typography>}
       </Box>
 
       {dropped ? (
         <>
           {/* Nothing to assign: the bank took the purchase away after the user had edited the row. */}
-          <Typography sx={{ fontSize: "0.92rem", color: AMBER, lineHeight: 1.5, px: 0.5 }}>{DROPPED_NOTE}</Typography>
+          <Typography sx={{ fontSize: "0.875rem", color: UI.warning, lineHeight: 1.5, px: 0.5 }}>{DROPPED_NOTE}</Typography>
           <Box sx={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 1.5 }}>
-            <Button color="error" variant="outlined" disabled={busy} onClick={() => setConfirmingDelete(true)} sx={{ minHeight: 52, borderRadius: 2, fontWeight: 800, textTransform: "none", fontSize: "1rem" }}>
+            <Button color="error" variant="outlined" disabled={busy} onClick={() => setConfirmingDelete(true)} sx={bigButtonSx}>
               Delete
             </Button>
-            <Button variant="contained" disableElevation disabled={busy} onClick={() => settle(true)} sx={{ minHeight: 52, borderRadius: 2, fontWeight: 800, textTransform: "none", fontSize: "1rem" }}>
+            <Button variant="contained" disabled={busy} onClick={() => settle(true)} sx={bigButtonSx}>
               Keep
             </Button>
           </Box>
@@ -250,42 +254,26 @@ export function AssignScreen() {
                 disabled={busy}
                 onClick={acceptSuggestion}
                 data-testid="assign-suggestion"
-                sx={{ minHeight: 52, borderRadius: 2, fontWeight: 700, textTransform: "none", fontSize: "0.95rem", lineHeight: 1.3 }}
+                sx={{ ...bigButtonSx, fontWeight: 500, fontSize: "0.9375rem", lineHeight: 1.3 }}
               >
                 {entry.suggestion.label}
               </Button>
-              <Typography sx={{ mt: 0.75, px: 0.5, fontSize: "0.8rem", color: "text.secondary" }}>
+              <Typography sx={{ ...subSx, mt: 1, px: 0.5 }}>
                 {entry.suggestion.match === "close" ? `One tap, and ${name} is remembered with the same answer. Or choose below.` : "One tap uses the rule you already have. Or choose below."}
               </Typography>
             </Box>
           )}
 
           {/* The Plan item: the transaction form's own field and picker. */}
-          <ButtonBase
+          <PickerField
+            label="Plan item"
+            value={chosen ?? null}
+            placeholder="Pick where it goes"
+            valueColor={form.picked === INCOME_PICK ? UI.positive : undefined}
+            error={tried && !!problem}
             onClick={() => setPicking(true)}
-            aria-label="Plan item"
-            data-testid="plan-item-field"
-            sx={{
-              width: "100%",
-              minHeight: 56,
-              px: 1.75,
-              display: "flex",
-              alignItems: "center",
-              gap: 1,
-              textAlign: "left",
-              borderRadius: 1,
-              border: "1px solid",
-              borderColor: tried && problem ? OUTFLOW : "rgba(255, 255, 255, 0.23)",
-            }}
-          >
-            <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Typography sx={{ fontSize: "0.72rem", color: "text.secondary" }}>Plan item</Typography>
-              <Typography sx={{ fontSize: "1rem", fontWeight: chosen ? 600 : 500, color: chosen ? (form.picked === INCOME_PICK ? INFLOW : "text.primary") : AMBER, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                {chosen ?? "Pick where it goes"}
-              </Typography>
-            </Box>
-            <NavigateNextIcon sx={{ color: "text.secondary" }} />
-          </ButtonBase>
+            testId="plan-item-field"
+          />
 
           <Box>
             <TextField
@@ -296,17 +284,17 @@ export function AssignScreen() {
               placeholder={moneyIn ? "Who it came from (optional)" : "Who was paid (optional)"}
               slotProps={{ inputLabel: { shrink: true }, htmlInput: { "aria-label": "Payee", autoComplete: "off", autoCapitalize: "words" } }}
             />
-            {payeeHint && <Typography sx={{ mt: 0.75, fontSize: "0.8rem", color: "text.secondary" }}>{payeeHint}</Typography>}
+            {payeeHint && <Typography sx={{ ...subSx, mt: 1 }}>{payeeHint}</Typography>}
           </Box>
 
           {canLearn ? (
-            // One inset card, like the desktop's "FROM NOW ON" form section: heading and rule
-            // on the left, the switch at the right end, and under a hairline what the choice does.
-            <Box data-testid="from-now-on" sx={{ border: "1px solid rgba(148, 163, 184, 0.2)", borderRadius: 2, bgcolor: "rgba(15, 23, 42, 0.35)", overflow: "hidden" }}>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 1, px: 1.75, pt: 1.25, pb: 1 }}>
+            // One card, like the desktop's "From now on" form section: heading and rule on
+            // the left, the switch at the right end, and under a hairline what the choice does.
+            <Box data-testid="from-now-on" sx={phoneCardSx}>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1, pl: 2, pr: 1, py: 1.5 }}>
                 <Box sx={{ flex: 1, minWidth: 0 }}>
-                  <Typography sx={{ fontSize: "0.7rem", fontWeight: 800, letterSpacing: "0.08em", color: "text.secondary" }}>FROM NOW ON</Typography>
-                  <Typography sx={{ fontSize: "0.92rem", fontWeight: 600, overflowWrap: "anywhere" }}>{fromNowOnDescription(name, target)}</Typography>
+                  <Typography sx={{ fontSize: "0.9375rem", fontWeight: 600 }}>From now on</Typography>
+                  <Typography sx={{ ...subSx, overflowWrap: "anywhere" }}>{fromNowOnDescription(name, target)}</Typography>
                 </Box>
                 <Switch
                   checked={form.fromNowOn}
@@ -318,58 +306,42 @@ export function AssignScreen() {
               {/* The third kind of rule, only when the switch is off. */}
               {!form.fromNowOn && (
                 <FormControlLabel
-                  sx={{ mx: 0, px: 0.75, pb: 1, alignItems: "flex-start", display: "flex" }}
-                  control={<Checkbox checked={form.alwaysAsk} onChange={(e) => set({ alwaysAsk: e.target.checked })} sx={{ py: 0.5 }} />}
+                  sx={{ mx: 0, pl: 0.75, pr: 2, py: 0.75, alignItems: "flex-start", display: "flex", borderTop: HAIRLINE_BORDER }}
+                  control={<Checkbox checked={form.alwaysAsk} onChange={(e) => set({ alwaysAsk: e.target.checked })} />}
                   label={
-                    <Box sx={{ pt: 0.6 }}>
-                      <Typography sx={{ fontSize: "0.9rem", fontWeight: 600 }}>Always ask about {name}</Typography>
-                      <Typography sx={{ fontSize: "0.78rem", color: "text.secondary", lineHeight: 1.4 }}>For a shop where one name covers many envelopes.</Typography>
+                    <Box sx={{ pt: 1 }}>
+                      <Typography sx={{ fontSize: "0.9375rem", fontWeight: 500 }}>Always ask about {name}</Typography>
+                      <Typography sx={{ ...subSx, lineHeight: 1.4 }}>For a shop where one name covers many envelopes.</Typography>
                     </Box>
                   }
                 />
               )}
-              <Typography data-testid="assign-sentence" sx={{ px: 1.75, py: 1.1, fontSize: "0.82rem", color: "text.secondary", lineHeight: 1.45, borderTop: "1px solid rgba(148, 163, 184, 0.14)", bgcolor: "rgba(15, 23, 42, 0.35)" }}>
+              <Typography data-testid="assign-sentence" sx={{ ...subSx, mt: 0, px: 2, py: 1.5, lineHeight: 1.45, borderTop: HAIRLINE_BORDER }}>
                 {assignSentence({ name, moneyIn, remember, target, income: form.picked === INCOME_PICK })}
               </Typography>
             </Box>
           ) : (
-            <Typography sx={{ fontSize: "0.88rem", color: "text.secondary", lineHeight: 1.5, px: 0.5 }}>{NO_RULE_NOTE}</Typography>
+            <Typography sx={{ fontSize: "0.875rem", color: UI.textSecondary, lineHeight: 1.5, px: 0.5 }}>{NO_RULE_NOTE}</Typography>
           )}
         </>
       )}
 
       {error && (
-        <Alert severity="error" sx={{ borderRadius: 2 }} data-testid="assign-error">
+        <Alert severity="error" data-testid="assign-error">
           {error}
         </Alert>
       )}
 
       {/* Pinned to the bottom edge, above the keyboard when it is open — the transaction form's Save
-          bar, with the same negative `bottom` (a sticky element stops at the scrolling area's
-          padding, not at its edge; see TransactionScreen). A dropped row has its two buttons above. */}
+          bar (ui.ts → pinnedBarSx has the why of its margins). A dropped row has its two buttons above. */}
       {!dropped && (
-        <Box
-          ref={barRef}
-          sx={{
-            position: "sticky",
-            bottom: (theme) => `calc(-1 * ${theme.spacing(2)})`,
-            mt: "auto",
-            mx: -2,
-            mb: -2,
-            px: 2,
-            pt: 1.5,
-            pb: "calc(12px + env(safe-area-inset-bottom))",
-            bgcolor: "background.default",
-            borderTop: "1px solid rgba(148, 163, 184, 0.14)",
-            zIndex: 1,
-          }}
-        >
+        <Box ref={barRef} sx={pinnedBarSx}>
           {tried && problem && (
-            <Typography data-testid="assign-problem" sx={{ fontSize: "0.82rem", color: AMBER, mb: 1, textAlign: "center" }}>
+            <Typography data-testid="assign-problem" sx={{ fontSize: "0.8125rem", color: UI.warning, mb: 1, textAlign: "center" }}>
               {problem}
             </Typography>
           )}
-          <Button type="submit" variant="contained" disableElevation fullWidth disabled={busy} sx={{ minHeight: 52, borderRadius: 2, fontWeight: 800, fontSize: "1rem", textTransform: "none" }}>
+          <Button type="submit" variant="contained" fullWidth disabled={busy} sx={bigButtonSx}>
             {busy ? <CircularProgress size={22} sx={{ color: "inherit" }} /> : "Assign"}
           </Button>
         </Box>
@@ -399,24 +371,22 @@ export function AssignScreen() {
       />
 
       <Dialog open={confirmingDelete} onClose={() => !busy && setConfirmingDelete(false)} fullWidth maxWidth="xs">
-        <DialogTitle sx={{ fontWeight: 800, overflowWrap: "anywhere" }}>Delete {name}?</DialogTitle>
+        <DialogTitle sx={{ overflowWrap: "anywhere" }}>Delete {name}?</DialogTitle>
         <DialogContent>
-          <Typography sx={{ color: "text.secondary", fontSize: "0.95rem" }}>{DROPPED_DELETE_NOTE}</Typography>
+          <Typography sx={{ color: UI.textSecondary, fontSize: "0.9375rem" }}>{DROPPED_DELETE_NOTE}</Typography>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setConfirmingDelete(false)} disabled={busy} sx={{ minHeight: 44 }}>
+          <Button onClick={() => setConfirmingDelete(false)} disabled={busy}>
             Cancel
           </Button>
           <Button
             color="error"
             variant="contained"
-            disableElevation
             disabled={busy}
             onClick={() => {
               setConfirmingDelete(false);
               settle(false);
             }}
-            sx={{ minHeight: 44 }}
           >
             Delete
           </Button>

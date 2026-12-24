@@ -1,8 +1,8 @@
 <!--
-  The adaptive icon's background layer: the app's canvas colour.
+  The adaptive icon's background layer, as the generator wants a picture of it: the canvas colour. The finished icon uses the solid colour @color/ic_launcher_background instead (scripts/phone-assets.mjs).
   One of the phone app's icon / splash SOURCES (see phone/assets/README.md).
-  The drawing is the app's logo, resources/icon.svg, without its rounded tile.
+  Written by scripts/app-icon.mjs — change the drawing there, not here.
 -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024">
-  <rect width="512" height="512" fill="#0f172a" />
+  <rect width="512" height="512" fill="#15161a" />
 </svg>

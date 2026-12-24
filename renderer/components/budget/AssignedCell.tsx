@@ -78,7 +78,7 @@ export const AssignedCell = ({ cents, onCommit }: AssignedCellProps) => {
           sx: {
             textAlign: "right",
             fontVariantNumeric: "tabular-nums",
-            fontWeight: 700,
+            fontWeight: 600,
             color: "white",
             fontSize: "0.95rem",
           },

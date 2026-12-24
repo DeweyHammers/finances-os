@@ -12,16 +12,12 @@
 import { useState, useEffect } from "react";
 import {
   Dialog,
-  DialogTitle,
   DialogContent,
   DialogActions,
   Button,
   TextField,
-  Grid,
   Box,
   CircularProgress,
-  Divider,
-  Typography,
 } from "@mui/material";
 import {
   useOne,
@@ -36,6 +32,11 @@ import {
   buildBalanceAdjustment,
 } from "../../lib/budget-utils";
 import { CancelButton } from "../shared/CancelButton";
+import { DialogHeader } from "../shared/DialogHeader";
+import { FORM_DIALOG_ACTIONS_SX, FORM_DIALOG_BODY_SX, FORM_DIALOG_WIDTH, savingButtonSx } from "../shared/form-dialog";
+import { UI } from "../../lib/ui";
+
+const deletingButtonSx = { "&.Mui-disabled": { bgcolor: UI.negative, color: UI.onNegative } } as const;
 
 interface EditAccountModalProps {
   open: boolean;
@@ -163,152 +164,82 @@ export const EditAccountModal = ({
       onClose={handleClose}
       fullWidth
       maxWidth="sm"
-      slotProps={{
-        paper: {
-          sx: {
-            borderRadius: 3,
-            bgcolor: "background.paper",
-            backgroundImage: "none",
-          },
-        },
-      }}
+      slotProps={{ paper: { sx: { maxWidth: FORM_DIALOG_WIDTH } } }}
     >
-      <DialogTitle sx={{ fontWeight: 900, pt: 3, px: 4, fontSize: "1.5rem" }}>
-        Edit Account
-      </DialogTitle>
-      <DialogContent sx={{ px: 4, pb: 2 }}>
+      <DialogHeader onClose={handleClose}>Edit account</DialogHeader>
+      <DialogContent sx={{ px: 3 }}>
         {accountQuery.isLoading ? (
           <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}>
             <CircularProgress />
           </Box>
         ) : (
-          <Box
-            sx={{ display: "flex", flexDirection: "column", gap: 2, mt: 0.75 }}
-          >
-            <Typography
-              variant="overline"
-              sx={{ fontWeight: 800, color: "text.secondary" }}
-            >
-              Account Information
-            </Typography>
-            <Grid container spacing={2}>
-              <Grid size={{ xs: 12 }}>
-                <TextField
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  label="Account Nickname"
-                  fullWidth
-                  variant="outlined"
-                  slotProps={{ inputLabel: { shrink: true } }}
-                />
-              </Grid>
-              <Grid size={{ xs: 12 }}>
-                <TextField
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  label="Account Notes"
-                  fullWidth
-                  multiline
-                  minRows={2}
-                  variant="outlined"
-                  slotProps={{ inputLabel: { shrink: true } }}
-                />
-              </Grid>
-            </Grid>
-
-            <Divider />
-
-            <Grid container spacing={2}>
-              <Grid size={{ xs: 12 }}>
-                <TextField
-                  value={workingBalance}
-                  onChange={(e) => setWorkingBalance(e.target.value)}
-                  label="Working Balance"
-                  type="number"
-                  fullWidth
-                  variant="outlined"
-                  slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "decimal" } }}
-                  helperText="An adjustment transaction will be created automatically if you change this amount."
-                />
-              </Grid>
-            </Grid>
+          // Three plain fields, one under the other, like the New account
+          // form (the "Account Information" overline and the divider that
+          // split them into two groups are gone: three fields need no groups).
+          <Box sx={FORM_DIALOG_BODY_SX}>
+            <TextField
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              label="Account nickname"
+              fullWidth
+              variant="outlined"
+              slotProps={{ inputLabel: { shrink: true } }}
+            />
+            <TextField
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              label="Account notes"
+              fullWidth
+              multiline
+              minRows={2}
+              variant="outlined"
+              slotProps={{ inputLabel: { shrink: true } }}
+            />
+            <TextField
+              value={workingBalance}
+              onChange={(e) => setWorkingBalance(e.target.value)}
+              label="Working balance"
+              type="number"
+              fullWidth
+              variant="outlined"
+              slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "decimal" } }}
+              helperText="An adjustment transaction will be created automatically if you change this amount."
+            />
           </Box>
         )}
       </DialogContent>
-      <DialogActions
-        sx={{ p: 4, pt: 1, justifyContent: "space-between" }}
-      >
+      <DialogActions sx={FORM_DIALOG_ACTIONS_SX}>
         {/* Two-click delete confirmation: first click flips the button label
-            and reveals a red Delete button on the right side. Prevents a stray
-            click from wiping the account. */}
-        <Button
-          onClick={() => setConfirmDelete(true)}
-          color="error"
-          variant="outlined"
-          disabled={submitting}
-          sx={{ fontWeight: 700 }}
-        >
-          {confirmDelete ? "Click again to confirm delete" : "Close Account"}
+            and reveals a rose Delete button on the right side. Prevents a stray
+            click from wiping the account. `mr: auto` keeps this button at the
+            band's left end, away from Cancel and Save. */}
+        <Button onClick={() => setConfirmDelete(true)} color="error" variant="outlined" disabled={submitting} sx={{ mr: "auto" }}>
+          {confirmDelete ? "Click again to confirm delete" : "Close account"}
         </Button>
-        <Box sx={{ display: "flex", gap: 1 }}>
-          <CancelButton onClick={handleClose} disabled={submitting} />
-          {confirmDelete ? (
-            <Button
-              onClick={handleDelete}
-              variant="contained"
-              color="error"
-              disableElevation
-              disabled={submitting}
-              sx={{
-                px: 4,
-                py: 1,
-                borderRadius: 2,
-                fontWeight: 800,
-                position: "relative",
-                ...(submitting && {
-                  "&.Mui-disabled": {
-                    bgcolor: "error.main",
-                  },
-                }),
-              }}
-            >
-              Delete
-              {submitting && (
-                <CircularProgress
-                  size={16}
-                  sx={{ position: "absolute", right: 12, color: "inherit" }}
-                />
-              )}
-            </Button>
-          ) : (
-            <Button
-              onClick={handleSubmit}
-              variant="contained"
-              disableElevation
-              disabled={!name.trim() || submitting}
-              sx={{
-                px: 4,
-                py: 1,
-                borderRadius: 2,
-                fontWeight: 800,
-                position: "relative",
-                ...(submitting && {
-                  "&.Mui-disabled": {
-                    bgcolor: "primary.main",
-                  },
-                }),
-              }}
-            >
-              Save
-              {submitting && (
-                <CircularProgress
-                  size={16}
-                  sx={{ position: "absolute", right: 12, color: "inherit" }}
-                />
-              )}
-            </Button>
-          )}
-        </Box>
+        <CancelButton onClick={handleClose} disabled={submitting} />
+        {confirmDelete ? (
+          <Button
+            onClick={handleDelete}
+            variant="contained"
+            color="error"
+            disabled={submitting}
+            // While it works the button keeps its colour and shows a small spinner after its label.
+            sx={submitting ? deletingButtonSx : undefined}
+          >
+            Delete
+            {submitting && <CircularProgress size={14} sx={{ ml: 1, color: "inherit" }} />}
+          </Button>
+        ) : (
+          <Button
+            onClick={handleSubmit}
+            variant="contained"
+            disabled={!name.trim() || submitting}
+            sx={submitting ? savingButtonSx : undefined}
+          >
+            Save
+            {submitting && <CircularProgress size={14} sx={{ ml: 1, color: "inherit" }} />}
+          </Button>
+        )}
       </DialogActions>
     </Dialog>
   );

@@ -60,19 +60,22 @@ describe("the Costs tab", () => {
 
     const bills = sectionOf("bills");
     expect(bills).toHaveTextContent("Bills");
-    expect(within(bills).getByTestId("section-count")).toHaveTextContent("6 bills");
+    expect(within(bills).getByTestId("section-count")).toHaveAccessibleName("6 bills");
+    expect(within(bills).getByTestId("section-count")).toHaveTextContent(/^6$/);
     // November: the Internet at $40 and the Storage unit at $0.
     expect(within(bills).getByTestId("section-total")).toHaveTextContent("$1,050.00");
     expect(bills).toHaveTextContent("per month");
 
     const personal = sectionOf("personal");
-    expect(within(personal).getByTestId("section-count")).toHaveTextContent("3 expenses");
+    expect(within(personal).getByTestId("section-count")).toHaveAccessibleName("3 expenses");
+    expect(within(personal).getByTestId("section-count")).toHaveTextContent(/^3$/);
     expect(within(personal).getByTestId("section-total")).toHaveTextContent("$310.00");
     expect(personal).toHaveTextContent("per month");
 
     const yearly = sectionOf("yearly");
     expect(yearly).toHaveTextContent("Yearly costs");
-    expect(within(yearly).getByTestId("section-count")).toHaveTextContent("1 cost");
+    expect(within(yearly).getByTestId("section-count")).toHaveAccessibleName("1 cost");
+    expect(within(yearly).getByTestId("section-count")).toHaveTextContent(/^1$/);
     expect(within(yearly).getByTestId("section-total")).toHaveTextContent("$240.00");
     expect(yearly).toHaveTextContent("per year");
   });
@@ -115,16 +118,16 @@ describe("the Costs tab", () => {
   it("lists every personal expense with its amount and when it comes out", () => {
     render(<CostsScreen />);
     expect(rowsIn(sectionOf("personal"))).toEqual([
-      ["Gas", "$40.00", "Every Week"],
+      ["Gas", "$40.00", "Every week"],
       ["Haircut", "$30.00", "Week 2"],
-      ["Fun money", "$120.00", "Split Monthly"],
+      ["Fun money", "$120.00", "Split monthly"],
     ]);
   });
 
   it("explains that a weekly amount is counted once per pay week of the month", () => {
     render(<CostsScreen />);
     expect(within(sectionOf("personal")).getByTestId("section-note")).toHaveTextContent(
-      "An Every Week amount counts once per pay week — Nov 2026 has 4.",
+      "An every-week amount counts once per pay week — Nov 2026 has 4.",
     );
   });
 
@@ -153,7 +156,8 @@ describe("the Costs tab", () => {
       ["Car registration", "$1,240.00", "Mar 15"],
       ["Holiday gifts", "$300.00", "Dec 10"],
     ]);
-    expect(within(yearly).getByTestId("section-count")).toHaveTextContent("3 costs");
+    expect(within(yearly).getByTestId("section-count")).toHaveAccessibleName("3 costs");
+    expect(within(yearly).getByTestId("section-count")).toHaveTextContent(/^3$/);
     expect(within(yearly).getByTestId("section-total")).toHaveTextContent("$1,600.00");
   });
 
@@ -194,7 +198,8 @@ describe("the Costs tab — nothing to list", () => {
       expect(within(section).getByTestId("section-total")).toHaveTextContent("$0.00");
       expect(within(section).queryByTestId("cost-row")).toBeNull();
     }
-    expect(within(sectionOf("bills")).getByTestId("section-count")).toHaveTextContent("0 bills");
+    expect(within(sectionOf("bills")).getByTestId("section-count")).toHaveAccessibleName("0 bills");
+  expect(within(sectionOf("bills")).getByTestId("section-count")).toHaveTextContent(/^0$/);
   });
 
   it("shows only the empty list's words when the others have rows", () => {

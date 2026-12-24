@@ -30,19 +30,14 @@ export const SettingsDialog = () => {
             height: "min(calc(100vh - 96px), 820px)",
             maxWidth: "none",
             m: 0,
-            // The same surface as every other dialog; the tab column inside
-            // (SettingsPage, popup form) lays the darker band over it.
-            bgcolor: "background.paper",
-            backgroundImage: "none",
-            border: "1px solid rgba(129, 140, 248, 0.2)",
-            borderRadius: 2,
-            boxShadow: "0 24px 64px rgba(0, 0, 0, 0.6)",
+            // The surface, edge, corners and shadow are every dialog's (the
+            // theme's); the tab column inside (SettingsPage, popup form) lays
+            // the darker inset ground over its left part.
             display: "flex",
             flexDirection: "row",
             overflow: "hidden",
           },
         },
-        backdrop: { sx: { bgcolor: "rgba(2, 6, 23, 0.75)" } },
       }}
     >
       <SettingsPage tab={tab} onTabChange={setTab} onClose={closeSettings} />

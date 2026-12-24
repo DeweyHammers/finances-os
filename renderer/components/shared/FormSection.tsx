@@ -10,49 +10,65 @@
  * 25 2026). There the heading, the small print, the fields and the Add button
  * were loose pieces between the bill's own fields, which read as cramped and
  * unrelated; put into one card they read as one thing. The Income and
- * Personal forms had the same loose "CAPS HEADING + caption + controls"
- * groups, so the card moved here and they all use it — never hand-roll the
- * border / background of a form group again.
+ * Personal forms had the same loose "heading + caption + controls" groups, so
+ * the card moved here and they all use it — never hand-roll the border /
+ * background of a form group again.
  *
- * Presentation only: no state, no form logic. `FieldLabel` is the small caps
- * label above a control INSIDE a card (a control that has no floating label
- * of its own: a toggle group, a stepper).
+ * The look (graphite redesign, Dec 23 2026): the inset ground of lib/ui.ts
+ * (`insetSx`: a shade under the dialog's surface, a hairline, 12px corners),
+ * a 14px / 600 heading with a 13px grey description, 14px / 16px of padding.
+ * Headings are SENTENCE CASE: write them that way ("Pay schedule"). They were
+ * small caps until the redesign, and a caller that still passes an all-caps
+ * string is shown in sentence case anyway (`sentenceCase` below), so no card
+ * can shout.
+ *
+ * Presentation only: no state, no form logic. `FieldLabel` is the small label
+ * above a control INSIDE a card (a control that has no floating label of its
+ * own: a toggle group, a stepper).
  */
 
 import type { ReactNode } from "react";
 import { Box, Typography } from "@mui/material";
 import type { SxProps, Theme } from "@mui/material";
+import { HAIRLINE_BORDER, UI, insetSx } from "../../lib/ui";
 
-// One place for the card's three tones, all laid over the dialog's surface.
-const SECTION_BORDER = "1px solid rgba(255,255,255,0.1)";
-const SECTION_BG = "rgba(15, 23, 42, 0.28)";
-const SECTION_STRIP_BG = "rgba(15, 23, 42, 0.35)";
-const SECTION_STRIP_BORDER = "1px solid rgba(255,255,255,0.08)";
+/**
+ * "PAY SCHEDULE" → "Pay schedule". Only a string with no lower-case letter in
+ * it is touched (a heading written the old way); anything already in mixed
+ * case, and anything that is not a string, is returned as it is. Done here in
+ * code and not with CSS: there is no `text-transform` for sentence case.
+ */
+export const sentenceCase = (text: ReactNode): ReactNode => {
+  if (typeof text !== "string") return text;
+  if (text.length < 2 || /[a-z]/.test(text) || !/[A-Z]/.test(text)) return text;
+  const lower = text.toLowerCase();
+  return lower.charAt(0).toUpperCase() + lower.slice(1);
+};
 
-/** The small caps label above a control that has no label of its own. */
+/** The small label above a control that has no label of its own. */
 export const FieldLabel = ({ children }: { children: ReactNode }) => (
   <Typography
     component="span"
     sx={{
       display: "block",
-      mb: 0.5,
-      fontSize: "0.65rem",
-      fontWeight: 800,
-      letterSpacing: "0.8px",
-      color: "text.disabled",
+      mb: 0.75,
+      fontSize: "0.75rem",
+      fontWeight: 500,
+      lineHeight: 1.4,
+      color: UI.textSecondary,
     }}
   >
-    {children}
+    {sentenceCase(children)}
   </Typography>
 );
 
 interface FormSectionProps {
-  /** The heading, written in caps ("PAY SCHEDULE"). Leave out for a card that needs none. */
+  /** The heading, in sentence case ("Pay schedule"). Leave out for a card that needs none. */
   title?: ReactNode;
   /** One or two lines under the heading: what the section is for. */
   description?: ReactNode;
   /** A single control at the right of the heading, centred on it: the switch
-   * of a card that is nothing but one on / off choice ("PRIMARY INCOME"). */
+   * of a card that is nothing but one on / off choice ("Primary income"). */
   action?: ReactNode;
   /** The controls. */
   children?: ReactNode;
@@ -67,20 +83,19 @@ export const FormSection = ({ title, description, action, children, footer, body
   // With nothing under it, the heading is the whole card: close it off below too.
   const headerOnly = children == null;
   return (
-    <Box sx={{ borderRadius: 2, border: SECTION_BORDER, bgcolor: SECTION_BG, overflow: "hidden" }}>
+    <Box sx={{ ...insetSx, overflow: "hidden" }}>
       {hasHeader && (
         <Box sx={{ display: "flex", alignItems: "center", gap: 2, px: 2, pt: 1.75, pb: headerOnly ? 1.75 : 0 }}>
           <Box sx={{ flex: 1, minWidth: 0 }}>
             {title != null && (
-              <Typography
-                variant="caption"
-                sx={{ fontWeight: 800, color: "text.secondary", letterSpacing: 0.5, display: "block", mb: 0.25 }}
-              >
-                {title}
+              <Typography sx={{ display: "block", fontSize: "0.875rem", fontWeight: 600, lineHeight: 1.45, color: UI.text }}>
+                {sentenceCase(title)}
               </Typography>
             )}
             {description != null && (
-              <Typography variant="caption" sx={{ color: "text.disabled", display: "block", lineHeight: 1.5 }}>
+              <Typography
+                sx={{ display: "block", mt: title != null ? 0.25 : 0, fontSize: "0.8125rem", lineHeight: 1.45, color: UI.textSecondary }}
+              >
                 {description}
               </Typography>
             )}
@@ -89,7 +104,7 @@ export const FormSection = ({ title, description, action, children, footer, body
         </Box>
       )}
       {children != null && (
-        <Box sx={[{ px: 2, pt: hasHeader ? 1.75 : 2, pb: 2 }, ...(Array.isArray(bodySx) ? bodySx : [bodySx])]}>
+        <Box sx={[{ px: 2, pt: hasHeader ? 1.5 : 1.75, pb: 1.75 }, ...(Array.isArray(bodySx) ? bodySx : [bodySx])]}>
           {children}
         </Box>
       )}
@@ -102,8 +117,8 @@ export const FormSection = ({ title, description, action, children, footer, body
             gap: 2,
             px: 2,
             py: 1.5,
-            borderTop: SECTION_STRIP_BORDER,
-            bgcolor: SECTION_STRIP_BG,
+            // The strip is part of the card: the same ground, set off by one hairline.
+            borderTop: HAIRLINE_BORDER,
           }}
         >
           {footer}
@@ -115,7 +130,7 @@ export const FormSection = ({ title, description, action, children, footer, body
 
 /** The sentence in a section's strip (grows; the button beside it does not). */
 export const FormSectionNote = ({ children }: { children: ReactNode }) => (
-  <Typography sx={{ flex: "1 1 220px", minWidth: 0, fontSize: "0.82rem", color: "text.secondary", lineHeight: 1.45 }}>
+  <Typography sx={{ flex: "1 1 220px", minWidth: 0, fontSize: "0.8125rem", color: UI.textSecondary, lineHeight: 1.45 }}>
     {children}
   </Typography>
 );

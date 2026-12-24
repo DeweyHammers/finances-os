@@ -13,18 +13,18 @@
 import { useEffect, useState } from "react";
 import {
   Dialog,
-  DialogTitle,
   DialogContent,
   DialogActions,
   Button,
   TextField,
-  Grid,
   Box,
   CircularProgress,
 } from "@mui/material";
 import { useCreate } from "@refinedev/core";
 import { toCents } from "../../lib/cents";
 import { CancelButton } from "../shared/CancelButton";
+import { DialogHeader } from "../shared/DialogHeader";
+import { FORM_DIALOG_ACTIONS_SX, FORM_DIALOG_BODY_SX, FORM_DIALOG_WIDTH, savingButtonSx } from "../shared/form-dialog";
 
 interface AddAccountModalProps {
   open: boolean;
@@ -121,87 +121,54 @@ export const AddAccountModal = ({
       onClose={handleClose}
       fullWidth
       maxWidth="sm"
-      slotProps={{
-        paper: {
-          sx: {
-            borderRadius: 3,
-            bgcolor: "background.paper",
-            backgroundImage: "none",
-          },
-        },
-      }}
+      slotProps={{ paper: { sx: { maxWidth: FORM_DIALOG_WIDTH } } }}
     >
-      <DialogTitle sx={{ fontWeight: 900, pt: 3, px: 4, fontSize: "1.5rem" }}>
-        New Account
-      </DialogTitle>
-      <DialogContent sx={{ px: 4, pb: 2 }}>
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 2, mt: 0.75 }}>
-          <Grid container spacing={2}>
-            <Grid size={{ xs: 12 }}>
-              <TextField
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                label="Account Nickname"
-                fullWidth
-                autoFocus
-                variant="outlined"
-                slotProps={{ inputLabel: { shrink: true } }}
-              />
-            </Grid>
-            <Grid size={{ xs: 12 }}>
-              <TextField
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                label="Account Notes"
-                fullWidth
-                multiline
-                minRows={2}
-                variant="outlined"
-                slotProps={{ inputLabel: { shrink: true } }}
-              />
-            </Grid>
-            <Grid size={{ xs: 12 }}>
-              <TextField
-                value={workingBalance}
-                onChange={(e) => setWorkingBalance(e.target.value)}
-                label="Starting Balance"
-                type="number"
-                fullWidth
-                variant="outlined"
-                slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "decimal" } }}
-                helperText="Creates an initial adjustment transaction. Leave blank for $0."
-              />
-            </Grid>
-          </Grid>
+      <DialogHeader onClose={handleClose}>New account</DialogHeader>
+      <DialogContent sx={{ px: 3 }}>
+        <Box sx={FORM_DIALOG_BODY_SX}>
+          <TextField
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            label="Account nickname"
+            fullWidth
+            autoFocus
+            variant="outlined"
+            slotProps={{ inputLabel: { shrink: true } }}
+          />
+          <TextField
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            label="Account notes"
+            fullWidth
+            multiline
+            minRows={2}
+            variant="outlined"
+            slotProps={{ inputLabel: { shrink: true } }}
+          />
+          <TextField
+            value={workingBalance}
+            onChange={(e) => setWorkingBalance(e.target.value)}
+            label="Starting balance"
+            type="number"
+            fullWidth
+            variant="outlined"
+            slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "decimal" } }}
+            helperText="Creates an initial adjustment transaction. Leave blank for $0."
+          />
         </Box>
       </DialogContent>
-      <DialogActions sx={{ p: 4, pt: 1 }}>
+      <DialogActions sx={FORM_DIALOG_ACTIONS_SX}>
         <CancelButton onClick={handleClose} disabled={submitting} />
         <Button
           onClick={handleSubmit}
           variant="contained"
-          disableElevation
           disabled={!name.trim() || submitting}
-          sx={{
-            px: 4,
-            py: 1,
-            borderRadius: 2,
-            fontWeight: 800,
-            position: "relative",
-            ...(submitting && {
-              "&.Mui-disabled": {
-                bgcolor: "primary.main",
-              },
-            }),
-          }}
+          // While it saves the button stays filled (a disabled button is grey)
+          // and shows a small spinner after its label.
+          sx={submitting ? savingButtonSx : undefined}
         >
-          Save Account
-          {submitting && (
-            <CircularProgress
-              size={16}
-              sx={{ position: "absolute", right: 12, color: "inherit" }}
-            />
-          )}
+          Save account
+          {submitting && <CircularProgress size={14} sx={{ ml: 1, color: "inherit" }} />}
         </Button>
       </DialogActions>
     </Dialog>

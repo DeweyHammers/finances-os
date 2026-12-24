@@ -15,21 +15,22 @@
  */
 import { useMemo } from "react";
 import { Box, ButtonBase, Typography } from "@mui/material";
-import NavigateNextIcon from "@mui/icons-material/NavigateNext";
-import AccountBalanceWalletIcon from "@mui/icons-material/AccountBalanceWallet";
+import ArrowRightIcon from "@mui/icons-material/KeyboardArrowRight";
+import AccountBalanceWalletIcon from "@mui/icons-material/AccountBalanceWalletOutlined";
 import { useNavigate } from "react-router";
 import { waitingCountLabel } from "../../../../renderer/lib/bank-inbox";
 import { computeAccountBalance } from "../../../../renderer/lib/budget-utils";
 import { formatMoney } from "../../../../renderer/lib/cents";
-import { WARNING_AMBER } from "../../../../renderer/lib/constants";
+import { HAIRLINE_BORDER, UI } from "../../../../renderer/lib/ui";
 import { ScreenMessage, SkeletonRows } from "../../components/ConnectionGate";
 import { useAccounts, useTransactions } from "../../data/cash";
 import { openAccounts } from "../../data/transaction-form";
 import { useWaitingCounts } from "../../data/use-inbox";
+import { SCREEN_GAP, amountSx, chevronSx, countPillSx, nameSx, oneLineSx, phoneCardSx, phoneHeadSx, subSx } from "../../ui";
 import { InboxBlock } from "./InboxBlock";
 
-/** Red below zero, the normal text colour otherwise — a balance is not "good" or "bad" by itself. */
-export const balanceColor = (cents: number) => (cents < 0 ? "#f43f5e" : "text.primary");
+/** Rose below zero, the normal text colour otherwise — a balance is not "good" or "bad" by itself. */
+export const balanceColor = (cents: number) => (cents < 0 ? UI.negative : UI.text);
 
 export function AccountsScreen() {
   const navigate = useNavigate();
@@ -62,56 +63,44 @@ export function AccountsScreen() {
   const totalCents = rows.reduce((sum, row) => sum + row.balanceCents, 0);
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+    <Box sx={{ display: "flex", flexDirection: "column", gap: SCREEN_GAP }}>
       {/* What waits for a Plan item, of every account. Nothing at all when nothing waits. */}
       <InboxBlock />
 
-      {/* The total only says something with more than one account. */}
-      {rows.length > 1 && (
-        <Box sx={{ px: 0.5 }}>
-          <Typography sx={{ fontSize: "0.7rem", fontWeight: 700, letterSpacing: "0.08em", color: "text.secondary" }}>
-            ALL ACCOUNTS
-          </Typography>
-          <Typography data-testid="accounts-total" sx={{ fontSize: "1.9rem", fontWeight: 800, fontVariantNumeric: "tabular-nums", color: balanceColor(totalCents) }}>
-            {formatMoney(totalCents)}
-          </Typography>
+      <Box sx={phoneCardSx}>
+        <Box sx={phoneHeadSx}>
+          <span>Accounts</span>
+          {/* The total only says something with more than one account. */}
+          {rows.length > 1 && (
+            <Box component="span" data-testid="accounts-total" sx={{ fontVariantNumeric: "tabular-nums", color: balanceColor(totalCents) }}>
+              {formatMoney(totalCents)}
+            </Box>
+          )}
         </Box>
-      )}
-
-      <Box sx={{ bgcolor: "background.paper", borderRadius: 2, overflow: "hidden", "& > * + *": { borderTop: "1px solid rgba(148, 163, 184, 0.14)" } }}>
         {rows.map(({ account, balanceCents, count }) => {
           const waits = waiting.byAccount.get(account.id) ?? 0;
           return (
-          <ButtonBase
-            key={account.id}
-            data-testid="account-row"
-            onClick={() => navigate(`/cash/${account.id}`)}
-            sx={{ width: "100%", minHeight: 68, px: 2, py: 1.25, display: "flex", alignItems: "center", gap: 1.5, textAlign: "left" }}
-          >
-            <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Typography sx={{ fontSize: "1.02rem", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                {account.name}
-              </Typography>
-              <Typography sx={{ fontSize: "0.8rem", color: "text.secondary" }}>
-                {count === 1 ? "1 transaction" : `${count.toLocaleString()} transactions`}
-              </Typography>
-            </Box>
-            {/* How many of this account's transactions wait for a Plan item. */}
-            {waits > 0 && (
-              <Box
-                component="span"
-                data-testid="account-waiting"
-                aria-label={waitingCountLabel(waits)}
-                sx={{ px: 0.9, borderRadius: 999, bgcolor: `${WARNING_AMBER}2e`, color: WARNING_AMBER, fontSize: "0.75rem", fontWeight: 900, lineHeight: 1.7, fontVariantNumeric: "tabular-nums", flexShrink: 0 }}
-              >
-                {waits}
+            <ButtonBase
+              key={account.id}
+              data-testid="account-row"
+              onClick={() => navigate(`/cash/${account.id}`)}
+              sx={{ width: "100%", minHeight: 60, px: 2, py: 1.375, borderTop: HAIRLINE_BORDER, display: "flex", alignItems: "center", gap: 1, textAlign: "left" }}
+            >
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                  <Typography sx={{ ...nameSx, ...oneLineSx }}>{account.name}</Typography>
+                  {/* How many of this account's transactions wait for a Plan item. */}
+                  {waits > 0 && (
+                    <Box component="span" data-testid="account-waiting" aria-label={waitingCountLabel(waits)} sx={{ ...countPillSx("warning"), fontVariantNumeric: "tabular-nums" }}>
+                      {waits}
+                    </Box>
+                  )}
+                </Box>
+                <Typography sx={subSx}>{count === 1 ? "1 transaction" : `${count.toLocaleString()} transactions`}</Typography>
               </Box>
-            )}
-            <Typography sx={{ fontSize: "1.05rem", fontWeight: 800, fontVariantNumeric: "tabular-nums", color: balanceColor(balanceCents), whiteSpace: "nowrap" }}>
-              {formatMoney(balanceCents)}
-            </Typography>
-            <NavigateNextIcon sx={{ color: "text.secondary", flexShrink: 0 }} />
-          </ButtonBase>
+              <Typography sx={{ ...amountSx, color: balanceColor(balanceCents) }}>{formatMoney(balanceCents)}</Typography>
+              <ArrowRightIcon sx={{ ...chevronSx, mr: -0.5 }} />
+            </ButtonBase>
           );
         })}
       </Box>

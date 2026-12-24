@@ -6,8 +6,18 @@
  *   - the month picker (‹ November 2026 ›);
  *   - the three summary numbers as one row (Bills and Personal per month,
  *     Yearly costs per year) with the month's surplus under them;
- *   - the pay week that covers today, first and open;
- *   - the month's other pay weeks, one line each, a tap opens one.
+ *   - the month picture: one bar per pay week, in calendar order, the same
+ *     component as on the desktop (renderer/components/shared/PayWeekBars.tsx:
+ *     bills, personal items and what is left of each paycheck). The bar that
+ *     covers today reads "Now" and is the one picked when the tab opens; a tap
+ *     picks another;
+ *   - the picked pay week: what is left over, its bills, its personal items
+ *     (WeekCard.tsx).
+ *
+ * Until the graphite redesign (Dec 23 2026) every pay week was a card that
+ * opened and closed, today's first. One week at a time is the mock-up's
+ * layout: the screen is one week long instead of five cards long, and the
+ * week's left-over can be the biggest number on it.
  *
  * Deliberately NOT here: Optimize, the "plan is out of date" alert and the
  * surplus-target editor. The phone never changes the plan — it shows the one
@@ -22,10 +32,13 @@ import { Box, ButtonBase, IconButton, Typography } from "@mui/material";
 // and the phone keeps to the same pair so shared habits stay shared.
 import NavigateBeforeIcon from "@mui/icons-material/NavigateBefore";
 import NavigateNextIcon from "@mui/icons-material/NavigateNext";
-import AccountBalanceWalletIcon from "@mui/icons-material/AccountBalanceWallet";
-import CloudOffIcon from "@mui/icons-material/CloudOff";
+import AccountBalanceWalletIcon from "@mui/icons-material/AccountBalanceWalletOutlined";
+import CloudOffIcon from "@mui/icons-material/CloudOffOutlined";
+import { PayWeekBars, PayWeekLegend } from "../../../../renderer/components/shared/PayWeekBars";
+import { HAIRLINE_BORDER, UI, moneySx } from "../../../../renderer/lib/ui";
 import { ScreenMessage, SkeletonRows } from "../../components/ConnectionGate";
 import { shiftMonth, useOverview, useToday, type MonthRef, type OverviewModel } from "../../data/overview";
+import { SCREEN_GAP, phoneCardSx, subSx } from "../../ui";
 import { WeekCard, dollars } from "./WeekCard";
 
 const sameMonth = (a: MonthRef, b: MonthRef) => a.year === b.year && a.month === b.month;
@@ -56,38 +69,45 @@ function MonthPicker({
   const atHome = sameMonth(viewed, home);
   const hint = sameMonth(viewed, calendar) ? "Current month" : atHome ? "Current pay week" : "Tap for today";
 
-  const arrowSx = { width: 48, height: 48, color: "primary.light" };
+  const arrowSx = { width: 48, height: 48, color: UI.textSecondary };
   return (
-    <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", bgcolor: "background.paper", borderRadius: 2, px: 0.5 }}>
+    <Box sx={{ ...phoneCardSx, display: "flex", alignItems: "center", justifyContent: "space-between", px: 0.5 }}>
       <IconButton aria-label="Previous month" onClick={() => onChange(shiftMonth(viewed, -1))} sx={arrowSx}>
-        <NavigateBeforeIcon sx={{ fontSize: 28 }} />
+        <NavigateBeforeIcon sx={{ fontSize: 24 }} />
       </IconButton>
       <ButtonBase
         data-testid="month-label"
         aria-label={atHome ? monthName(viewed) : `${monthName(viewed)}. Back to today`}
         onClick={onHome}
         disabled={atHome}
-        sx={{ flex: 1, minHeight: 56, borderRadius: 1.5, display: "flex", flexDirection: "column", justifyContent: "center" }}
+        sx={{ flex: 1, minHeight: 56, borderRadius: UI.radius.control, display: "flex", flexDirection: "column", justifyContent: "center" }}
       >
-        <Typography sx={{ fontSize: "1.05rem", fontWeight: 800, lineHeight: 1.2 }}>{monthName(viewed)}</Typography>
-        <Typography sx={{ fontSize: "0.62rem", fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: atHome || sameMonth(viewed, calendar) ? "primary.light" : "text.secondary", mt: 0.25 }}>
+        <Typography sx={{ fontSize: "1rem", fontWeight: 600, lineHeight: 1.25 }}>{monthName(viewed)}</Typography>
+        {/* Bright while the month is where today is; grey when the line is an offer to go back there. */}
+        <Typography sx={{ fontSize: "0.75rem", fontWeight: 500, color: atHome || sameMonth(viewed, calendar) ? UI.text : UI.textSecondary, mt: 0.125 }}>
           {hint}
         </Typography>
       </ButtonBase>
       <IconButton aria-label="Next month" onClick={() => onChange(shiftMonth(viewed, 1))} sx={arrowSx}>
-        <NavigateNextIcon sx={{ fontSize: 28 }} />
+        <NavigateNextIcon sx={{ fontSize: 24 }} />
       </IconButton>
     </Box>
   );
 }
 
-/** One of the three summary numbers. The colours are the desktop tiles'. */
+/**
+ * One of the three summary numbers. The dot is the colour the thing has
+ * everywhere else (the month picture, the desktop's tiles).
+ */
 function SummaryNumber({ label, amount, per, color }: { label: string; amount: number; per: string; color: string }) {
   return (
-    <Box data-testid={`summary-${label.toLowerCase()}`} sx={{ flex: 1, minWidth: 0, textAlign: "center" }}>
-      <Typography sx={{ fontSize: "0.62rem", fontWeight: 800, letterSpacing: "0.1em", color: "text.secondary" }}>{label.toUpperCase()}</Typography>
-      <Typography sx={{ fontSize: "1rem", fontWeight: 800, color, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{dollars(amount)}</Typography>
-      <Typography sx={{ fontSize: "0.66rem", color: "text.secondary" }}>{per}</Typography>
+    <Box data-testid={`summary-${label.toLowerCase()}`} sx={{ minWidth: 0 }}>
+      <Typography sx={{ ...subSx, mt: 0, display: "flex", alignItems: "center", gap: 0.75 }}>
+        <Box component="span" sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: color, flexShrink: 0 }} />
+        {label}
+      </Typography>
+      <Typography sx={{ ...moneySx, fontSize: "1.0625rem", whiteSpace: "nowrap" }}>{dollars(amount)}</Typography>
+      <Typography sx={{ fontSize: "0.75rem", color: UI.textMuted }}>{per}</Typography>
     </Box>
   );
 }
@@ -96,15 +116,15 @@ function SummaryNumber({ label, amount, per, color }: { label: string; amount: n
 function Summary({ model }: { model: OverviewModel }) {
   const { totals, monthSurplus } = model;
   return (
-    <Box sx={{ bgcolor: "background.paper", borderRadius: 2, px: 1, pt: 1.5 }}>
-      <Box sx={{ display: "flex", gap: 0.5, pb: 1.5 }}>
-        <SummaryNumber label="Bills" amount={totals.billsMonthly} per="per month" color="#f43f5e" />
-        <SummaryNumber label="Personal" amount={totals.personalMonthly} per="per month" color="#818cf8" />
-        <SummaryNumber label="Yearly" amount={totals.yearly} per="per year" color="#3DBC83" />
+    <Box sx={phoneCardSx}>
+      <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 1, px: 2, py: 1.75 }}>
+        <SummaryNumber label="Bills" amount={totals.billsMonthly} per="per month" color={UI.bills} />
+        <SummaryNumber label="Personal" amount={totals.personalMonthly} per="per month" color={UI.personal} />
+        <SummaryNumber label="Yearly" amount={totals.yearly} per="per year" color={UI.yearly} />
       </Box>
-      <Box sx={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 2, px: 1, py: 1.25, borderTop: "1px solid rgba(148, 163, 184, 0.14)" }}>
-        <Typography sx={{ fontSize: "0.9rem", color: "text.secondary" }}>Surplus this month</Typography>
-        <Typography data-testid="month-surplus" sx={{ fontSize: "1.05rem", fontWeight: 800, color: monthSurplus < 0 ? "#f43f5e" : "#3DBC83", fontVariantNumeric: "tabular-nums" }}>
+      <Box sx={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 2, px: 2, py: 1.5, borderTop: HAIRLINE_BORDER }}>
+        <Typography sx={{ fontSize: "0.875rem", color: UI.textSecondary }}>Surplus this month</Typography>
+        <Typography data-testid="month-surplus" sx={{ ...moneySx, fontSize: "1rem", color: monthSurplus < 0 ? UI.negative : UI.accentText }}>
           {dollars(monthSurplus)}
         </Typography>
       </Box>
@@ -112,46 +132,14 @@ function Summary({ model }: { model: OverviewModel }) {
   );
 }
 
-/** The small caps line above a group of pay-week cards. */
-function SectionLabel({ children }: { children: string }) {
-  return (
-    <Typography sx={{ fontSize: "0.7rem", fontWeight: 700, letterSpacing: "0.08em", color: "text.secondary", px: 0.5, mt: 0.5, mb: -0.75 }}>
-      {children}
-    </Typography>
-  );
-}
-
-/** The pay weeks of the month: today's first and open, the rest in calendar order and closed. */
-function Weeks({ model }: { model: OverviewModel }) {
-  const { currentWeek, weeks, view } = model;
-  const others = weeks.filter((week) => week !== currentWeek);
-  // A card remembers whether it is open; the key makes that per month, so a
-  // week opened in November is not "still open" in December.
-  const keyOf = (periodKey: string) => `${view.monthKey}-${periodKey}`;
-  return (
-    <>
-      {currentWeek && (
-        <>
-          <SectionLabel>THIS PAY WEEK</SectionLabel>
-          <WeekCard key={keyOf(currentWeek.period.key)} week={currentWeek} defaultExpanded />
-        </>
-      )}
-      {others.length > 0 && (
-        <>
-          <SectionLabel>{currentWeek ? "OTHER PAY WEEKS" : "PAY WEEKS"}</SectionLabel>
-          {others.map((week) => (
-            <WeekCard key={keyOf(week.period.key)} week={week} />
-          ))}
-        </>
-      )}
-    </>
-  );
-}
-
 export function OverviewScreen() {
   const today = useToday();
   // The month the user picked; null = wherever today's pay week is.
   const [picked, setPicked] = useState<MonthRef | null>(null);
+  // The pay week the user picked, remembered WITH its month: a week picked in
+  // November is not "still picked" in December, which opens on its own
+  // current (or first) week again.
+  const [pickedWeek, setPickedWeek] = useState<{ monthKey: string; periodKey: string } | null>(null);
   const { loading, failed, noIncome, viewed, home, model } = useOverview(picked, today);
 
   if (failed) {
@@ -167,8 +155,12 @@ export function OverviewScreen() {
     );
   }
 
+  // The week on screen: the user's pick in this month, else the pay week that covers today, else the month's first.
+  const ownPick = model && pickedWeek && pickedWeek.monthKey === model.view.monthKey ? model.weeks.find((candidate) => candidate.period.key === pickedWeek.periodKey) : undefined;
+  const week = model ? (ownPick ?? model.currentWeek ?? model.weeks[0]) : undefined;
+
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+    <Box sx={{ display: "flex", flexDirection: "column", gap: SCREEN_GAP }}>
       {/* The picker stays up while a month's rows load, so the arrows can be tapped again right away. */}
       <MonthPicker viewed={viewed} home={home} today={today} onChange={setPicked} onHome={() => setPicked(null)} />
       {loading || !model ? (
@@ -176,7 +168,18 @@ export function OverviewScreen() {
       ) : (
         <>
           <Summary model={model} />
-          <Weeks model={model} />
+          {week && (
+            <>
+              <Box data-testid="month-picture" sx={{ ...phoneCardSx, p: 0.75 }}>
+                <PayWeekBars compact weeks={model.weeks} pickedKey={week.period.key} onPick={(periodKey) => setPickedWeek({ monthKey: model.view.monthKey, periodKey })} />
+                <Box sx={{ display: "flex", justifyContent: "center", pt: 1, pb: 0.75 }}>
+                  <PayWeekLegend />
+                </Box>
+              </Box>
+              {/* The key: a split bill's opened sentence belongs to the week it was opened in. */}
+              <WeekCard key={`${model.view.monthKey}-${week.period.key}`} week={week} />
+            </>
+          )}
         </>
       )}
     </Box>

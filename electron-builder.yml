@@ -19,7 +19,13 @@ extraResources:
 # and no in-app updater any more. `npm run build` still passes
 # `--publish never` so electron-builder never tries to publish on its own.
 win:
-  icon: resources/icon.ico
+  # The picture inside `Finances OS.exe`. It is the icon the app was INSTALLED
+  # with (the neon-blue shield), kept on purpose: `npm run deploy:prod` only
+  # swaps the JavaScript bundle and refuses a build whose exe differs from the
+  # installed one, and a new icon inside the exe is such a difference. The
+  # app's current icon is resources/icon.ico (scripts/app-icon.mjs); point this
+  # line at it when an installer is possible again. See CLAUDE.md → "App icon".
+  icon: resources/icon-installed-exe.ico
   target:
     - target: nsis
     - target: portable

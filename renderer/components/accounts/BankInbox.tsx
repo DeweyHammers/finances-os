@@ -4,13 +4,18 @@
  * BankInbox — the "Needs a category" block ABOVE an account's transaction
  * table (plans/bank-import.md → "The Bank page", last paragraph).
  *
- *   NEEDS A CATEGORY  2                    From your bank — assign once, …
+ *   Needs a category  2                    From your bank — assign once, …
  *   ──────────────────────────────────────────────────────────────────────
- *   Corner Market Fuel  BANK                $41.80
+ *   Corner Market Fuel  Bank
  *   Dec 15, 2026 · CORNER MARKET FUEL2409
- *                        [Same as Corner Market → Groceries]  [Assign]
+ *                [Same as Corner Market → Groceries]   −$41.80   [Assign]
  *   ──────────────────────────────────────────────────────────────────────
- *   Bright Pharmacy  BANK  PENDING          $12.49                [Assign]
+ *   Bright Pharmacy  Bank  Pending                     −$12.49   [Assign]
+ *
+ * THE LOOK (graphite redesign, Dec 23 2026): one card on the page's ordinary
+ * card ground with an AMBER hairline and an amber heading — amber is "needs
+ * you". Its rows are the app's list rows (a hairline between them, 14px above
+ * and below), money out is plain text with a minus and money in is mint.
  *
  * WHY A BLOCK AND NOT ROWS IN THE TABLE: the table is paged, searchable and
  * sortable, so rows pinned inside it would move or vanish with every sort and
@@ -33,7 +38,7 @@
  * left empty) is added first, the way the phone's form adds one on save.
  */
 import { useMemo, useState } from "react";
-import { Box, Button, Paper, Typography } from "@mui/material";
+import { Box, Button, Typography } from "@mui/material";
 import { useCreate, useInvalidate, useList } from "@refinedev/core";
 import { ConfirmDeleteDialog } from "../shared/ConfirmDeleteDialog";
 import { BankAssignDialog, type AssignDialogResult } from "./BankAssignDialog";
@@ -43,7 +48,7 @@ import { applyBatch, type BatchOperation } from "../../lib/batch-api";
 import { notifyLocalWrite } from "../../lib/use-connection-status";
 import { formatMoney } from "../../lib/cents";
 import { formatDate } from "../../lib/date-utils";
-import { TOOLTIP_AMBER } from "../../lib/tooltip-styles";
+import { UI, cardHeadSx, cardSx, pillSx, rowSx, subLineSx, thinScrollSx } from "../../lib/ui";
 import {
   DROPPED_DELETE_NOTE,
   DROPPED_NOTE,
@@ -70,11 +75,11 @@ interface BankInboxProps {
 // Shared with the page's own lists (CLAUDE.md → "Refine notifications").
 const quietList = { pagination: { mode: "off" as const }, successNotification: false as const, errorNotification: false as const };
 
-/** The amber of the app's "needs your attention" surfaces (the Plan's ⚠, the stale alert). */
-const AMBER = TOOLTIP_AMBER;
+/** A row's buttons are 36px: a little under the page's 40px, so three rows of them stay light. */
+const rowButtonSx = { minHeight: 36, flexShrink: 0 } as const;
 
-/** The small buttons of a row: one line, never broken mid-phrase. */
-const rowButtonSx = { fontWeight: 700, textTransform: "none", borderRadius: 1.5, whiteSpace: "nowrap", py: 0.4, minHeight: 0, fontSize: "0.8rem" } as const;
+/** One line that ends in "…" instead of wrapping. */
+const oneLineSx = { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const;
 
 export const BankInbox = ({ accountId, transactions, onToast }: BankInboxProps) => {
   const waiting = useMemo(() => inboxRows(transactions, accountId), [transactions, accountId]);
@@ -171,90 +176,62 @@ const BankInboxBlock = ({ waiting, onToast }: { waiting: readonly LedgerRow[]; o
   };
 
   return (
-    <Paper
+    <Box
       data-testid="bank-inbox"
       sx={{
-        mb: 2,
+        ...cardSx,
+        // The card's ground, with the amber of "needs you" as its edge.
+        borderColor: UI.warningBorder,
         flexShrink: 0,
-        bgcolor: "rgba(251, 191, 36, 0.035)",
-        backgroundImage: "none",
-        border: `1px solid ${AMBER}47`, // 28% of the amber
-        borderRadius: 2,
         overflow: "hidden",
         display: "flex",
         flexDirection: "column",
       }}
     >
-      {/* Header: what this is, and how many. */}
-      <Box
-        sx={{
-          display: "flex",
-          alignItems: "center",
-          flexWrap: "wrap",
-          columnGap: 1.5,
-          rowGap: 0.25,
-          px: 2,
-          py: 1,
-          borderBottom: `1px solid ${AMBER}29`,
-          bgcolor: "rgba(251, 191, 36, 0.05)",
-        }}
-      >
-        <Typography sx={{ fontSize: "0.72rem", fontWeight: 900, letterSpacing: 1, color: AMBER, whiteSpace: "nowrap" }}>NEEDS A CATEGORY</Typography>
-        <Box
-          component="span"
-          data-testid="bank-inbox-count"
-          sx={{ px: 0.9, borderRadius: 999, bgcolor: `${AMBER}2e`, color: AMBER, fontSize: "0.72rem", fontWeight: 900, lineHeight: 1.6, fontVariantNumeric: "tabular-nums" }}
-        >
-          {entries.length}
+      {/* Heading: what this is, and how many. */}
+      <Box sx={{ ...cardHeadSx, flexWrap: "wrap", rowGap: 0.5 }}>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, color: UI.warning, whiteSpace: "nowrap" }}>
+          Needs a category
+          <Box component="span" data-testid="bank-inbox-count" sx={pillSx("warning")}>
+            {entries.length}
+          </Box>
         </Box>
-        <Typography variant="caption" sx={{ color: "text.disabled", ml: { sm: "auto" } }}>
+        <Typography sx={{ fontSize: "0.8125rem", fontWeight: 400, color: UI.textSecondary }}>
           From your bank. Assign one and the app does it by itself from then on.
         </Typography>
       </Box>
 
       {/* The rows. Capped and scrolling, so a long list never pushes the table off the page. */}
-      <Box sx={{ maxHeight: "min(32vh, 280px)", overflowY: "auto" }}>
-        {entries.map((entry, index) => {
+      <Box sx={{ maxHeight: "min(32vh, 280px)", ...thinScrollSx }}>
+        {entries.map((entry) => {
           const busy = busyId === entry.row.id;
           const dropped = entry.kind === "dropped";
+          const moneyIn = entry.direction === "IN";
           return (
             <Box
               key={entry.row.id}
               data-testid="bank-inbox-row"
               sx={{
-                display: "flex",
-                alignItems: "center",
+                ...rowSx,
                 // Narrow windows: the amount and the buttons drop under the name as a whole.
                 flexWrap: "wrap",
-                columnGap: 2,
-                rowGap: 0.75,
-                px: 2,
-                py: 1,
-                borderTop: index === 0 ? "none" : "1px solid rgba(255,255,255,0.05)",
+                rowGap: 1,
                 opacity: busy ? 0.6 : 1,
               }}
             >
               {/* Who, when, and the bank's own line. */}
               <Box sx={{ flex: "1 1 240px", minWidth: 0 }}>
                 <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
-                  <Typography sx={{ fontWeight: 700, color: "white", fontSize: "0.95rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {entry.name}
-                  </Typography>
+                  <Typography sx={{ fontWeight: 500, color: UI.text, ...oneLineSx }}>{entry.name}</Typography>
                   <BankBadges row={entry.row} />
                 </Box>
-                <Typography variant="caption" sx={{ display: "block", color: "text.disabled", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                <Typography sx={{ ...subLineSx, ...oneLineSx }}>
                   {formatDate(entry.row.date)}
                   {entry.bankLine ? ` · ${entry.bankLine}` : ""}
                 </Typography>
-                {dropped && (
-                  <Typography variant="caption" sx={{ display: "block", color: AMBER, lineHeight: 1.4 }}>
-                    {DROPPED_NOTE}
-                  </Typography>
-                )}
+                {dropped && <Typography sx={{ ...subLineSx, color: UI.warning }}>{DROPPED_NOTE}</Typography>}
                 {!dropped && entry.ruleState === "ask" && (
-                  <Typography variant="caption" sx={{ display: "block", color: "text.secondary", lineHeight: 1.4 }}>
-                    {entry.rule?.merchantName ?? entry.name} always asks.
-                  </Typography>
+                  <Typography sx={subLineSx}>{entry.rule?.merchantName ?? entry.name} always asks.</Typography>
                 )}
               </Box>
 
@@ -262,34 +239,39 @@ const BankInboxBlock = ({ waiting, onToast }: { waiting: readonly LedgerRow[]; o
                   buttons of all rows line up in two columns: the second answer
                   when there is one (the suggestion, or Delete), the amount,
                   then the main button (Assign, or Keep). */}
-              <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1, ml: "auto", justifyContent: "flex-end" }}>
+              <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1.5, ml: "auto", justifyContent: "flex-end", minWidth: 0 }}>
                 {dropped ? (
-                  <Button size="small" color="error" disabled={!!busyId} onClick={() => setDeleting(entry)} sx={rowButtonSx}>
+                  <Button color="error" disabled={!!busyId} onClick={() => setDeleting(entry)} sx={rowButtonSx}>
                     Delete
                   </Button>
                 ) : (
                   entry.suggestion && (
-                    <Button size="small" variant="outlined" disabled={!!busyId} onClick={() => acceptSuggestion(entry)} sx={{ ...rowButtonSx, maxWidth: "100%" }}>
+                    <Button
+                      variant="outlined"
+                      disabled={!!busyId}
+                      onClick={() => acceptSuggestion(entry)}
+                      // A long rule name ends in "…" inside the button instead of pushing the row wider than the card.
+                      sx={{ ...rowButtonSx, flexShrink: 1, fontWeight: 500, maxWidth: "100%", display: "block", ...oneLineSx }}
+                    >
                       {entry.suggestion.label}
                     </Button>
                   )
                 )}
-                {/* The amount, coloured like the table's Outflow / Inflow columns. */}
-                <Typography
-                  sx={{ minWidth: 84, textAlign: "right", fontWeight: 700, color: entry.direction === "IN" ? "#3DBC83" : "#f43f5e", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}
-                >
-                  {entry.direction === "IN" ? "+" : ""}
+                {/* The amount, as the table under it writes money: out is plain
+                    (here with a minus, since the block has no Out / In columns
+                    to say which way it went), in is mint with a plus. The sign
+                    is its own element so the figure itself stays one text. */}
+                <Typography sx={{ minWidth: 84, textAlign: "right", fontSize: "0.9375rem", fontWeight: 700, color: moneyIn ? UI.positive : UI.text, whiteSpace: "nowrap" }}>
+                  <Box component="span">{moneyIn ? "+" : "\u2212"}</Box>
                   {formatMoney(entry.amountCents)}
                 </Typography>
                 {dropped ? (
-                  <Button size="small" variant="outlined" disabled={!!busyId} onClick={() => settleDropped(entry, true)} sx={{ ...rowButtonSx, minWidth: 76 }}>
+                  <Button variant="outlined" disabled={!!busyId} onClick={() => settleDropped(entry, true)} sx={{ ...rowButtonSx, minWidth: 84 }}>
                     Keep
                   </Button>
                 ) : (
                   <Button
-                    size="small"
                     variant="contained"
-                    disableElevation
                     disabled={!!busyId}
                     onClick={() => {
                       setDialogError(null);
@@ -297,7 +279,7 @@ const BankInboxBlock = ({ waiting, onToast }: { waiting: readonly LedgerRow[]; o
                     }}
                     // The amount is part of the name: two purchases at one shop are two buttons.
                     aria-label={`Assign ${entry.name} ${formatMoney(entry.amountCents)}`}
-                    sx={{ ...rowButtonSx, minWidth: 76 }}
+                    sx={{ ...rowButtonSx, minWidth: 84 }}
                   >
                     Assign
                   </Button>
@@ -332,6 +314,6 @@ const BankInboxBlock = ({ waiting, onToast }: { waiting: readonly LedgerRow[]; o
         }}
         onClose={() => setDeleting(null)}
       />
-    </Paper>
+    </Box>
   );
 };

@@ -13,6 +13,12 @@
  *             file is written first, see main/sandbox.ts). Confirmed first.
  *
  * Both reload the window on success (see SandboxContext).
+ *
+ * The look (graphite redesign, Dec 23 2026): a flat amber notice bar — the
+ * amber ground with a hairline of its own colour under it, no glow and no
+ * blur — and two ordinary buttons: Discard quiet, Keep filled in amber (the
+ * strip's own colour, so a page's light primary button stays the
+ * page's).
  */
 
 import { useState } from "react";
@@ -26,11 +32,13 @@ import {
   DialogTitle,
   Typography,
 } from "@mui/material";
-import ScienceIcon from "@mui/icons-material/Science";
+import ScienceIcon from "@mui/icons-material/ScienceOutlined";
+import { UI } from "../../lib/ui";
+import { CancelButton } from "../shared/CancelButton";
 import { useSandbox } from "./SandboxContext";
 
-/** Same amber as the Plan page's out-of-sync warning surfaces. */
-export const SANDBOX_AMBER = "#fbbf24";
+/** The amber of everything that needs the user (the design's one warning colour). */
+export const SANDBOX_AMBER = UI.warning;
 
 type Pending = "discard" | "keep" | null;
 
@@ -65,19 +73,18 @@ export const SandboxBanner = () => {
           alignItems: "center",
           flexWrap: "wrap",
           gap: 1.5,
-          px: 2,
-          py: 1,
-          bgcolor: "rgba(251, 191, 36, 0.12)",
-          borderBottom: `1px solid ${SANDBOX_AMBER}`,
-          backdropFilter: "blur(6px)",
+          // The page's own side padding from `md` up, so the words start
+          // where the page's title does.
+          px: { xs: 2, sm: 3, md: 5 },
+          py: 1.25,
+          bgcolor: UI.warningGround,
+          borderBottom: `1px solid ${UI.warningBorder}`,
         }}
       >
-        <ScienceIcon sx={{ color: SANDBOX_AMBER, fontSize: "1.2rem" }} />
+        <ScienceIcon sx={{ color: UI.warning, fontSize: 20, flexShrink: 0 }} />
         <Box sx={{ flex: 1, minWidth: 200 }}>
-          <Typography sx={{ fontWeight: 800, color: SANDBOX_AMBER, fontSize: "0.9rem", lineHeight: 1.2 }}>
-            Sandbox
-          </Typography>
-          <Typography sx={{ color: "#e2e8f0", fontSize: "0.8rem", opacity: 0.85 }}>
+          <Typography sx={{ fontWeight: 600, color: UI.warning, lineHeight: 1.3 }}>Sandbox</Typography>
+          <Typography sx={{ color: UI.text, fontSize: "0.8125rem" }}>
             {error
               ? `Sandbox action failed: ${error}`
               : "You're working on a copy. Nothing here touches your real data until you choose Keep."}
@@ -85,61 +92,28 @@ export const SandboxBanner = () => {
         </Box>
         {/* Grouped so a narrow window wraps both buttons together under the
             text instead of stranding Keep on its own line. */}
-        <Box sx={{ display: "flex", gap: 1.5, ml: "auto" }}>
-          <Button
-            size="small"
-            variant="outlined"
-            disabled={busy}
-            onClick={() => setPending("discard")}
-            sx={{
-              color: "#e2e8f0",
-              borderColor: "rgba(226, 232, 240, 0.4)",
-              fontWeight: 700,
-              textTransform: "none",
-              "&:hover": { borderColor: "#e2e8f0", bgcolor: "rgba(226, 232, 240, 0.08)" },
-            }}
-          >
+        <Box sx={{ display: "flex", gap: 1.25, ml: "auto" }}>
+          <Button variant="outlined" disabled={busy} onClick={() => setPending("discard")} sx={{ minHeight: 36 }}>
             Discard
           </Button>
-          <Button
-            size="small"
-            variant="contained"
-            disabled={busy}
-            onClick={() => setPending("keep")}
-            sx={{
-              bgcolor: SANDBOX_AMBER,
-              color: "#1e1b4b",
-              fontWeight: 800,
-              textTransform: "none",
-              "&:hover": { bgcolor: "#f59e0b" },
-            }}
-          >
+          <Button variant="contained" color="warning" disabled={busy} onClick={() => setPending("keep")} sx={{ minHeight: 36 }}>
             Keep
           </Button>
         </Box>
       </Box>
 
       <Dialog open={pending !== null} onClose={() => setPending(null)} fullWidth maxWidth="xs">
-        <DialogTitle sx={{ fontWeight: 800 }}>
-          {pending === "keep" ? "Keep the sandbox?" : "Discard the sandbox?"}
-        </DialogTitle>
+        <DialogTitle>{pending === "keep" ? "Keep the sandbox?" : "Discard the sandbox?"}</DialogTitle>
         <DialogContent>
-          <DialogContentText sx={{ color: "#cbd5e1" }}>
+          <DialogContentText>
             {pending === "keep"
               ? "Your real data will be replaced with everything you did in the sandbox. A backup of the current real data is saved first."
               : `Everything you did in the sandbox will be thrown away and the app will go back to your real data. ${addedText}`}
           </DialogContentText>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setPending(null)} sx={{ textTransform: "none" }}>
-            Cancel
-          </Button>
-          <Button
-            variant="contained"
-            onClick={confirm}
-            color={pending === "keep" ? "primary" : "error"}
-            sx={{ textTransform: "none", fontWeight: 700 }}
-          >
+          <CancelButton onClick={() => setPending(null)} />
+          <Button variant="contained" onClick={confirm} color={pending === "keep" ? "primary" : "error"}>
             {pending === "keep" ? "Keep changes" : "Discard changes"}
           </Button>
         </DialogActions>

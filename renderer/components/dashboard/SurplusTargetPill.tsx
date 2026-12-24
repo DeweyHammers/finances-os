@@ -2,7 +2,7 @@
 
 /**
  * SurplusTargetPill — READ-ONLY display of the weekly surplus target in the
- * Overview toolbar ($X /wk), next to Optimize and the month picker.
+ * Overview toolbar ($X /wk), between the month picker and Optimize.
  *
  * The pay-week cards are judged against this number, so it stays in view
  * here, but it is edited in ONE place only: Settings → Budget (user decision,
@@ -12,14 +12,13 @@
  * (DB column name kept for backward compat), default $300.
  */
 
-import { Box, Tooltip, Typography } from "@mui/material";
+import { Box, Button, Tooltip } from "@mui/material";
 import TrackChangesIcon from "@mui/icons-material/TrackChanges";
 import { useOne } from "@refinedev/core";
 import { fromCents } from "../../lib/cents";
 import { tooltipStyleProps, TooltipBody, TooltipTitle } from "../../lib/tooltip-styles";
+import { UI } from "../../lib/ui";
 import { useSettingsDialog } from "../settings/SettingsDialogContext";
-
-const ACCENT = "#818cf8";
 
 export const SurplusTargetPill = () => {
   const { openSettings } = useSettingsDialog();
@@ -37,79 +36,31 @@ export const SurplusTargetPill = () => {
 
   return (
     <Tooltip
-      {...tooltipStyleProps(ACCENT)}
+      {...tooltipStyleProps(UI.textMuted)}
       title={
         <>
-          <TooltipTitle color={ACCENT}>Surplus target</TooltipTitle>
+          <TooltipTitle color={UI.text}>Surplus target</TooltipTitle>
           <TooltipBody>
             The minimum each pay week must clear after bills and personal spending. Change it in Settings → Budget.
           </TooltipBody>
         </>
       }
     >
-      <Box
-        component="button"
+      {/* A toolbar button like the month picker beside it: neutral, 40px,
+          the target icon in grey. Read-only: it opens Settings → Budget,
+          the only place the target is changed. */}
+      <Button
+        variant="outlined"
         aria-label="Surplus target — change it in Settings"
         onClick={() => openSettings("budget")}
-        sx={{
-          all: "unset",
-          cursor: "pointer",
-          display: "flex",
-          alignItems: "center",
-          gap: 1,
-          px: 1,
-          py: 0.5,
-          borderRadius: 2,
-          bgcolor: "rgba(15, 23, 42, 0.5)",
-          border: "1px solid rgba(129, 140, 248, 0.15)",
-          transition: "border-color 120ms",
-          "&:hover": { borderColor: "rgba(129, 140, 248, 0.35)" },
-          "&:focus-visible": { outline: "2px solid rgba(129, 140, 248, 0.5)" },
-        }}
+        startIcon={<TrackChangesIcon sx={{ color: UI.textSecondary }} />}
+        sx={{ fontVariantNumeric: "tabular-nums" }}
       >
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            width: 40,
-            height: 40,
-            color: "rgba(129, 140, 248, 0.7)",
-          }}
-        >
-          <TrackChangesIcon sx={{ fontSize: 20 }} />
+        Surplus target ${fromCents(remoteCents).toLocaleString()}
+        <Box component="span" sx={{ color: "text.secondary", fontWeight: 500, ml: 0.5 }}>
+          /wk
         </Box>
-        <Box sx={{ minWidth: 110, textAlign: "center" }}>
-          <Typography
-            sx={{
-              fontWeight: 800,
-              color: "white",
-              fontSize: "0.95rem",
-              letterSpacing: 0.3,
-              lineHeight: 1.2,
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            ${fromCents(remoteCents).toLocaleString()}
-            <Box component="span" sx={{ color: "text.secondary", fontWeight: 600, ml: 0.5 }}>
-              /wk
-            </Box>
-          </Typography>
-          <Typography
-            sx={{
-              fontSize: "0.6rem",
-              fontWeight: 900,
-              letterSpacing: "1px",
-              textTransform: "uppercase",
-              color: "primary.light",
-              mt: 0.3,
-            }}
-          >
-            Surplus Target
-          </Typography>
-        </Box>
-        <Box sx={{ width: 40 }} />
-      </Box>
+      </Button>
     </Tooltip>
   );
 };
