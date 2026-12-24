@@ -19,7 +19,7 @@ interface PersonalEditProps {
 
 export const PersonalEdit = ({ modalProps }: PersonalEditProps) => {
   return (
-    <ResourceEditModal modalProps={modalProps} title="Personal Bill">
+    <ResourceEditModal modalProps={modalProps} title="Personal expense">
       <PersonalFormFields formProps={modalProps} />
     </ResourceEditModal>
   );

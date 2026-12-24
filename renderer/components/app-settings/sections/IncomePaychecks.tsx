@@ -7,7 +7,7 @@
  * Shows the income's paychecks from the current pay week onward as small
  * tiles ("Nov 18 – Nov 24 · $700.00"). Clicking one opens a dialog where that
  * ONE paycheck can be set to different hours / a different amount. The
- * current week (NOW) can be edited too — to correct it to what was really
+ * current week ("Now") can be edited too — to correct it to what was really
  * paid — but its dialog carries an amber warning: that paycheck is already
  * paid and the week's bills are locked, so the change only moves the week's
  * income and surplus on the Overview (user decision, Nov 10 2026: it was
@@ -41,30 +41,30 @@
 
 import { useMemo, useState } from "react";
 import {
+  Alert,
   Box,
   Button,
   ButtonBase,
   Dialog,
   DialogActions,
   DialogContent,
-  DialogTitle,
   TextField,
   Typography,
 } from "@mui/material";
-import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import { useCreate, useDelete, useUpdate } from "@refinedev/core";
 import { CancelButton } from "../../shared/CancelButton";
+import { DialogHeader } from "../../shared/DialogHeader";
+import { FORM_DIALOG_ACTIONS_SX } from "../../shared/form-dialog";
 import {
   findIncomeOverride,
   listIncomePaychecks,
   type IncomePaycheck,
 } from "../../../lib/pay-period-utils";
 import { estimatePaycheck, paycheckBasisOf } from "../../../lib/paycheck-estimate";
+import { HAIRLINE_BORDER, UI, insetSx, moneySx, pillSx, subLineSx } from "../../../lib/ui";
 
 /** How many paychecks are listed at first, and how many "Show more" adds. */
 const PAGE_SIZE = 8;
-/** Amber: the app's colour for "this differs from the plan's default" (tooltip-styles' TOOLTIP_AMBER). */
-const CUSTOM_COLOR = "#fbbf24";
 
 const money = (n: number) => `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** "Nov 18" */
@@ -178,28 +178,40 @@ export function IncomePaychecks({ income, overrides }: IncomePaychecksProps) {
   };
 
   return (
-    <Box sx={{ mt: 1.5, pt: 1.5, borderTop: "1px solid rgba(255,255,255,0.06)" }}>
-      <Box sx={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", columnGap: 1.5, mb: 1 }}>
-        <Typography
-          variant="caption"
-          sx={{ fontWeight: 800, color: "text.secondary", letterSpacing: 1, fontSize: "0.65rem", whiteSpace: "nowrap" }}
-        >
-          UPCOMING PAYCHECKS
-        </Typography>
-        <Typography variant="caption" sx={{ color: "text.disabled", fontSize: "0.7rem" }}>
-          Each paycheck pays for the hours worked the week before it. Click one to change its hours or
-          amount — only that paycheck changes.
+    // No frame of its own: the income's card (IncomesSection) gives this part
+    // its padding and the hairline above it.
+    <Box>
+      {/* The heading at the left, how it works in grey at the right; on a
+          narrow card the grey line drops under the heading. */}
+      <Box sx={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap", columnGap: 2, rowGap: 0.25, mb: 1.75 }}>
+        <Typography sx={{ fontSize: "0.875rem", fontWeight: 600, whiteSpace: "nowrap" }}>Upcoming paychecks</Typography>
+        <Typography sx={{ ...subLineSx, mt: 0 }}>
+          Click a week to record different hours or a different amount. Only that paycheck changes.
         </Typography>
       </Box>
 
-      {/* As many 148px+ tiles per row as fit; minmax(0, 1fr) keeps a long
-          label from widening its column (CLAUDE.md → "Responsive layout"). */}
-      <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(148px, 100%), 1fr))", gap: 1 }}>
+      {/* Four across on a wide window (the mock-up's: the first eight weeks
+          are two full rows); below that as many 180px+ tiles per row as fit.
+          minmax(0, 1fr) keeps a long label from widening its column
+          (CLAUDE.md → "Responsive layout"). */}
+      <Box
+        sx={{
+          display: "grid",
+          gridTemplateColumns: { xs: "repeat(auto-fill, minmax(min(180px, 100%), 1fr))", lg: "repeat(4, minmax(0, 1fr))" },
+          gap: 1.5,
+        }}
+      >
         {paychecks.map((p) => {
           const override = overrideFor(p);
           const paid = override ? Number(override.amount) : regularAmount;
           const shownHours = override ? (override.hours != null ? Number(override.hours) : null) : baseHours;
-          const accent = override ? CUSTOM_COLOR : p.isCurrent ? "#818cf8" : null;
+          // One tinted tile at most says "look here": amber for a week that
+          // is not the regular paycheck, a lifted grey for the week that is running.
+          const tone = override
+            ? { bg: UI.warningGround, border: UI.warningBorder }
+            : p.isCurrent
+              ? { bg: UI.pickedGround, border: UI.pickedBorder }
+              : { bg: UI.raised, border: UI.hairline };
           return (
             <ButtonBase
               key={p.payDate}
@@ -210,58 +222,42 @@ export function IncomePaychecks({ income, overrides }: IncomePaychecksProps) {
                 flexDirection: "column",
                 alignItems: "flex-start",
                 textAlign: "left",
-                px: 1.25,
-                py: 1,
-                borderRadius: 2,
-                border: `1px solid ${accent ? `${accent}66` : "rgba(255,255,255,0.08)"}`,
-                bgcolor: override ? "rgba(251,191,36,0.06)" : "rgba(15, 23, 42, 0.45)",
-                transition: "border-color 120ms, background-color 120ms",
-                "&:hover": { borderColor: accent ?? "rgba(129,140,248,0.5)", bgcolor: "rgba(129,140,248,0.08)" },
+                minWidth: 0,
+                px: 2,
+                py: 1.75,
+                borderRadius: UI.radius.card,
+                border: `1px solid ${tone.border}`,
+                bgcolor: tone.bg,
+                transition: "border-color 120ms",
+                "&:hover": { borderColor: override ? UI.warning : p.isCurrent ? UI.textMuted : UI.hairlineStrong },
+                "&.Mui-focusVisible": { outline: `2px solid ${UI.action}`, outlineOffset: 2 },
               }}
             >
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, width: "100%" }}>
-                <Typography
-                  sx={{ fontSize: "0.6rem", fontWeight: 800, letterSpacing: 0.8, color: "text.disabled", textTransform: "uppercase", whiteSpace: "nowrap" }}
-                >
-                  {p.start.toLocaleString("default", { month: "short" })} · Week {p.weekOfMonth}
+              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, width: "100%", minHeight: 24 }}>
+                <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600, whiteSpace: "nowrap" }}>
+                  {p.start.toLocaleString("default", { month: "short" })} · week {p.weekOfMonth}
                 </Typography>
-                {(p.isCurrent || override) && (
-                  <Box
-                    component="span"
-                    sx={{
-                      ml: "auto",
-                      px: 0.6,
-                      borderRadius: 1,
-                      fontSize: "0.55rem",
-                      fontWeight: 900,
-                      letterSpacing: 0.5,
-                      lineHeight: 1.6,
-                      whiteSpace: "nowrap",
-                      color: p.isCurrent ? "#818cf8" : CUSTOM_COLOR,
-                      bgcolor: p.isCurrent ? "rgba(129,140,248,0.16)" : "rgba(251,191,36,0.14)",
-                    }}
-                  >
-                    {/* The current week always says NOW; a custom amount on
-                        it still shows in amber below. Its dialog warns that
-                        the week is already under way. */}
-                    {p.isCurrent ? "NOW" : "CUSTOM"}
+                {/* The current week always says Now; a custom amount on it
+                    still shows as the amber tile. Its dialog warns that the
+                    week is already under way. */}
+                {p.isCurrent ? (
+                  <Box component="span" sx={pillSx("solid")}>Now</Box>
+                ) : override ? (
+                  <Box component="span" sx={pillSx("warning")}>Custom</Box>
+                ) : null}
+              </Box>
+              <Typography sx={{ ...subLineSx, whiteSpace: "nowrap" }}>{rangeLabel(p)}</Typography>
+              <Typography sx={{ ...moneySx, fontSize: "1.25rem", mt: 1, whiteSpace: "nowrap" }}>
+                {money(paid)}
+                {shownHours != null && (
+                  <Box component="span" sx={{ fontSize: "0.8125rem", fontWeight: 400, color: UI.textSecondary }}>
+                    {` · ${hoursText(shownHours)} hrs`}
                   </Box>
                 )}
-              </Box>
-              <Typography sx={{ fontSize: "0.8rem", fontWeight: 700, whiteSpace: "nowrap", mt: 0.25 }}>
-                {rangeLabel(p)}
-              </Typography>
-              <Typography sx={{ fontSize: "0.75rem", whiteSpace: "nowrap", color: "text.secondary" }}>
-                <Box component="span" sx={{ fontWeight: 800, color: override ? CUSTOM_COLOR : "success.light" }}>
-                  {money(paid)}
-                </Box>
-                {shownHours != null && ` · ${hoursText(shownHours)} hrs`}
               </Typography>
               {/* Which work week this paycheck is for — the dates the user
                   thinks in when their hours change. */}
-              <Typography sx={{ fontSize: "0.65rem", whiteSpace: "nowrap", color: "text.disabled", mt: 0.25 }}>
-                Worked {workLabel(p)}
-              </Typography>
+              <Typography sx={{ ...subLineSx, whiteSpace: "nowrap" }}>Worked {workLabel(p)}</Typography>
             </ButtonBase>
           );
         })}
@@ -269,20 +265,12 @@ export function IncomePaychecks({ income, overrides }: IncomePaychecksProps) {
 
       {/* Grow / shrink the list a page at a time. "Show fewer" appears only
           once the list is longer than the first page. */}
-      <Box sx={{ display: "flex", flexWrap: "wrap", columnGap: 1, mt: 0.75 }}>
-        <Button
-          size="small"
-          onClick={() => setCount((c) => c + PAGE_SIZE)}
-          sx={{ fontWeight: 700, textTransform: "none", fontSize: "0.75rem", color: "text.secondary", whiteSpace: "nowrap" }}
-        >
+      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, mt: 1.75 }}>
+        <Button variant="outlined" size="small" onClick={() => setCount((c) => c + PAGE_SIZE)}>
           Show more weeks
         </Button>
         {count > PAGE_SIZE && (
-          <Button
-            size="small"
-            onClick={() => setCount((c) => Math.max(PAGE_SIZE, c - PAGE_SIZE))}
-            sx={{ fontWeight: 700, textTransform: "none", fontSize: "0.75rem", color: "text.secondary", whiteSpace: "nowrap" }}
-          >
+          <Button variant="outlined" size="small" onClick={() => setCount((c) => Math.max(PAGE_SIZE, c - PAGE_SIZE))}>
             Show fewer weeks
           </Button>
         )}
@@ -295,114 +283,101 @@ export function IncomePaychecks({ income, overrides }: IncomePaychecksProps) {
         fullWidth
         maxWidth="xs"
         transitionDuration={{ enter: 225, exit: 0 }}
-        slotProps={{ paper: { sx: { borderRadius: 3, bgcolor: "background.paper", backgroundImage: "none" } } }}
       >
-        <DialogTitle sx={{ fontWeight: 900, pt: 3, px: 4, pb: 0.5, fontSize: "1.25rem" }}>
-          {editing ? rangeLabel(editing) : ""}
-        </DialogTitle>
-        <DialogContent sx={{ px: 4, pb: 2 }}>
-          {/* Spell out the two date ranges: when it is paid / which pay week
-              it is on the Overview, and which days' hours it pays for. */}
-          {editing && (
-            <Typography variant="body2" sx={{ mb: 0.75 }}>
-              Paid {shortDate(editing.start)}, for the hours worked{" "}
-              <Box component="span" sx={{ fontWeight: 800, whiteSpace: "nowrap" }}>{workLabel(editing)}</Box>.
-            </Typography>
-          )}
-          <Typography variant="body2" sx={{ color: "text.secondary", mb: 2.5 }}>
-            {income.name} · regular paycheck {money(regularAmount)}
-            {baseHours != null && ` for ${hoursText(baseHours)} hrs`}
-          </Typography>
-          {/* Editing the week that is running now: allowed (to record what
-              was really paid), but say plainly what it does and doesn't do. */}
-          {editing?.isCurrent && (
-            <Box
-              role="alert"
-              sx={{
-                display: "flex",
-                gap: 1,
-                mb: 2.5,
-                p: 1.5,
-                borderRadius: 2,
-                bgcolor: "rgba(251,191,36,0.08)",
-                border: "1px solid rgba(251,191,36,0.3)",
-              }}
-            >
-              <WarningAmberIcon sx={{ color: CUSTOM_COLOR, fontSize: 18, mt: 0.1, flexShrink: 0 }} />
-              <Typography variant="caption" sx={{ color: "warning.light", lineHeight: 1.5 }}>
-                <Box component="span" sx={{ fontWeight: 800 }}>This pay week is already under way.</Box>{" "}
-                Its paycheck has been paid and its bills stay where they are. Changing it only changes this
-                week&apos;s income and surplus on the Overview. Use it to match what you were really paid.
+        {/* Headed by the PAYDAY ("Paycheck on Nov 13"): that is the money the
+            dialog changes. The pay week and the work week are in the
+            sentence under it. */}
+        <DialogHeader onClose={() => setEditing(null)}>
+          {editing ? `Paycheck on ${shortDate(editing.start)}` : ""}
+        </DialogHeader>
+        <DialogContent sx={{ px: 3 }}>
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+            <Box>
+              {/* Spell out the two date ranges: when it is paid / which pay week
+                  it is on the Overview, and which days' hours it pays for. */}
+              {editing && (
+                <Typography sx={{ fontSize: "0.8125rem", color: UI.textSecondary, lineHeight: 1.5 }}>
+                  Paid {shortDate(editing.start)}, for the hours worked{" "}
+                  <Box component="span" sx={{ fontWeight: 600, color: UI.text, whiteSpace: "nowrap" }}>{workLabel(editing)}</Box>
+                  {" "}(pay week {rangeLabel(editing)}).
+                </Typography>
+              )}
+              <Typography sx={{ fontSize: "0.8125rem", color: UI.textSecondary, lineHeight: 1.5 }}>
+                {income.name} · regular paycheck {money(regularAmount)}
+                {baseHours != null && ` for ${hoursText(baseHours)} hrs`}
               </Typography>
             </Box>
-          )}
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
-            <TextField
-              label={editing ? `Hours worked ${workLabel(editing)}` : "Hours worked"}
-              type="number"
-              value={hours}
-              onChange={(e) => onHoursChange(e.target.value)}
-              // Select the current value on focus: the usual edit is "type
-              // the new hours", which then replaces it.
-              onFocus={(e) => e.target.select()}
-              error={!hoursValid}
-              fullWidth
-              autoFocus
-              helperText={
-                baseHours != null
-                  ? `Fills in the amount from your regular ${hoursText(baseHours)} hrs.`
-                  : "Optional. Set “Regular hours” on this income to have the amount filled in from the hours."
-              }
-              slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "decimal", min: 0, step: "any" } }}
-            />
+            {/* Editing the week that is running now: allowed (to record what
+                was really paid), but say plainly what it does and doesn't do.
+                The theme's amber notice. */}
+            {editing?.isCurrent && (
+              <Alert severity="warning" sx={{ fontSize: "0.8125rem", lineHeight: 1.5 }}>
+                <Box component="span" sx={{ fontWeight: 600 }}>This pay week is already under way.</Box>{" "}
+                Its paycheck has been paid and its bills stay where they are. Changing it only changes this
+                week&apos;s income and surplus on the Overview. Use it to match what you were really paid.
+              </Alert>
+            )}
+            {/* The two numbers side by side (the mock-up's "Paycheck"); a
+                phone-width dialog stacks them. `pt`: room for the labels
+                notched into the fields' top edge. */}
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", sm: "repeat(2, minmax(0, 1fr))" }, gap: 2, pt: 0.5 }}>
+              <TextField
+                // The dates the hours are for stand in the sentence above;
+                // two fields side by side have no room for them in a label.
+                label="Hours worked"
+                type="number"
+                value={hours}
+                onChange={(e) => onHoursChange(e.target.value)}
+                // Select the current value on focus: the usual edit is "type
+                // the new hours", which then replaces it.
+                onFocus={(e) => e.target.select()}
+                error={!hoursValid}
+                fullWidth
+                autoFocus
+                slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "decimal", min: 0, step: "any" } }}
+              />
+              <TextField
+                label="Paycheck"
+                type="number"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                error={!amountValid}
+                fullWidth
+                slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "decimal", min: 0, step: "any" } }}
+              />
+            </Box>
             {/* How the estimate for these hours comes about — the same lines
                 as a pay stub. Only when the income has taxes or flat
                 deductions entered (otherwise it is plain scaling). */}
             {breakdown && (
-              <Box
-                sx={{
-                  mt: -1,
-                  px: 1.5,
-                  py: 1,
-                  borderRadius: 2,
-                  bgcolor: "rgba(15, 23, 42, 0.5)",
-                  border: "1px solid rgba(129, 140, 248, 0.15)",
-                  fontVariantNumeric: "tabular-nums",
-                }}
-              >
+              <Box sx={{ ...insetSx, px: 2, py: 1.75, display: "grid", rowGap: 0.75, fontVariantNumeric: "tabular-nums" }}>
                 {[
-                  { label: "Gross pay", value: money(breakdown.gross), show: true },
-                  { label: "Taxes", value: `− ${money(breakdown.taxes)}`, show: (basis.taxes ?? 0) > 0 },
-                  { label: "Dues & fixed deductions", value: `− ${money(breakdown.flatDeductions)}`, show: (basis.flatDeductions ?? 0) > 0 },
+                  { label: `Gross for ${hoursText(hoursNumber ?? 0)} hours`, value: money(breakdown.gross), show: true },
+                  { label: "Taxes", value: `−${money(breakdown.taxes)}`, show: (basis.taxes ?? 0) > 0 },
+                  { label: "Dues and fixed deductions", value: `−${money(breakdown.flatDeductions)}`, show: (basis.flatDeductions ?? 0) > 0 },
                 ]
                   .filter((row) => row.show)
                   .map((row) => (
                     <Box key={row.label} sx={{ display: "flex", justifyContent: "space-between", gap: 2 }}>
-                      <Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>{row.label}</Typography>
-                      <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", whiteSpace: "nowrap" }}>{row.value}</Typography>
+                      <Typography sx={{ fontSize: "0.8125rem", color: UI.textSecondary }}>{row.label}</Typography>
+                      <Typography sx={{ fontSize: "0.8125rem", color: UI.textSecondary, whiteSpace: "nowrap" }}>{row.value}</Typography>
                     </Box>
                   ))}
-                <Box
-                  sx={{ display: "flex", justifyContent: "space-between", gap: 2, mt: 0.5, pt: 0.5, borderTop: "1px solid rgba(255,255,255,0.08)" }}
-                >
-                  <Typography sx={{ fontSize: "0.78rem", fontWeight: 800 }}>Take-home</Typography>
-                  <Typography sx={{ fontSize: "0.78rem", fontWeight: 800, color: "success.light", whiteSpace: "nowrap" }}>
+                <Box sx={{ display: "flex", justifyContent: "space-between", gap: 2, pt: 1, mt: 0.25, borderTop: HAIRLINE_BORDER }}>
+                  <Typography sx={{ fontSize: "0.875rem", fontWeight: 600 }}>Take-home</Typography>
+                  <Typography sx={{ fontSize: "0.875rem", fontWeight: 600, whiteSpace: "nowrap" }}>
                     {money(breakdown.takeHome)}
                   </Typography>
                 </Box>
               </Box>
             )}
-            <TextField
-              label={editing ? `Paycheck on ${shortDate(editing.start)}` : "Paycheck"}
-              type="number"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              error={!amountValid}
-              fullWidth
-              helperText="Your take-home for this paycheck. Correct it once you know the real number."
-              slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "decimal", min: 0, step: "any" } }}
-            />
-            <Typography variant="caption" sx={{ color: "text.disabled", lineHeight: 1.5 }}>
+            {/* What the two fields do, in one quiet paragraph (they were a
+                helper line under each field while the fields were stacked). */}
+            <Typography sx={{ fontSize: "0.75rem", color: UI.textMuted, lineHeight: 1.5 }}>
+              {baseHours != null
+                ? `The hours fill in the paycheck from your regular ${hoursText(baseHours)} hrs. `
+                : "Hours are optional. Set “Regular hours” on this income to have the paycheck filled in from them. "}
+              The paycheck is your take-home: correct it once you know the real number.{" "}
               {editing?.isCurrent
                 ? "Only this pay week changes. Nothing is re-planned: the week's bills are already set."
                 : "Only this pay week changes. The Overview re-plans its bills around this paycheck by itself."}
@@ -410,23 +385,14 @@ export function IncomePaychecks({ income, overrides }: IncomePaychecksProps) {
           </Box>
         </DialogContent>
         {/* Wraps on a phone: "Use regular amount" drops under the two main buttons. */}
-        <DialogActions sx={{ p: 4, pt: 1, gap: 1, flexWrap: "wrap" }}>
+        <DialogActions sx={FORM_DIALOG_ACTIONS_SX}>
           {editingOverride && (
-            <Button
-              onClick={removeOverride}
-              sx={{ mr: "auto", fontWeight: 700, textTransform: "none", color: "text.secondary", whiteSpace: "nowrap" }}
-            >
+            <Button variant="outlined" onClick={removeOverride} sx={{ mr: "auto" }}>
               Use regular amount
             </Button>
           )}
           <CancelButton onClick={() => setEditing(null)} />
-          <Button
-            variant="contained"
-            disableElevation
-            onClick={save}
-            disabled={!amountValid || !hoursValid}
-            sx={{ px: 4, py: 1, borderRadius: 2, fontWeight: 800 }}
-          >
+          <Button variant="contained" onClick={save} disabled={!amountValid || !hoursValid}>
             Save
           </Button>
         </DialogActions>

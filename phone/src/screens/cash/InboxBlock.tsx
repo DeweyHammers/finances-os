@@ -3,14 +3,17 @@
  * user, as a block at the top of a Cash screen (plans/bank-import.md → step 5
  * part 2).
  *
- *   NEEDS A CATEGORY  2
+ *   Needs a category  (2)
  *   ────────────────────────────────────────────
- *   Corner Market Fuel  BANK              -$41.80
- *   Dec 19 · CORNER MARKET FUEL2409      Assign ›
+ *   Corner Market Fuel  (Bank)          -$41.80 ›
+ *   Dec 19 · CORNER MARKET FUEL2409
  *   [     Same as Corner Market → Groceries     ]
  *   ────────────────────────────────────────────
- *   Bright Pharmacy  BANK  PENDING        -$12.49
- *   Dec 18 · BRIGHT PHARMACY #114        Assign ›
+ *   Bright Pharmacy  (Bank) (Pending)   -$12.49 ›
+ *   Dec 18 · BRIGHT PHARMACY #114
+ *
+ * It is the one amber card of the app: amber edge, amber heading, an amber
+ * count — "this needs you". Its rows are the ordinary rows of every list.
  *
  * WHERE IT IS SHOWN, AND WHY THERE. Twice, the same component:
  *
@@ -31,9 +34,9 @@
  * WHAT A ROW OFFERS — the desktop block's three things:
  *   - a tap on the row: the Assign screen (Plan item, payee, the "From now
  *     on" switch). The whole row is the button — two lines high, a thumb
- *     wide — and says so with "Assign ›" at its right end, instead of the
- *     desktop's small button, which on a phone would cost every row a third
- *     line;
+ *     wide — and says so with the arrow at its right end, instead of the
+ *     desktop's small Assign button, which on a phone would cost every row a
+ *     third line;
  *   - the one-tap answer when a rule of another name is close ("Same as
  *     Corner Market → Groceries"), as a button of its own under the row, the
  *     full width, so the Plan item it names is never cut off: it assigns the
@@ -46,29 +49,27 @@
  */
 import { useState } from "react";
 import { Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from "@mui/material";
-import NavigateNextIcon from "@mui/icons-material/NavigateNext";
+import ArrowRightIcon from "@mui/icons-material/KeyboardArrowRight";
 import { useNavigate } from "react-router";
 import { DROPPED_DELETE_NOTE, DROPPED_NOTE, waitingCountLabel, type InboxEntry } from "../../../../renderer/lib/bank-inbox";
 import { formatMoney } from "../../../../renderer/lib/cents";
-import { WARNING_AMBER } from "../../../../renderer/lib/constants";
 import { formatDate } from "../../../../renderer/lib/date-utils";
+import { HAIRLINE_BORDER, UI } from "../../../../renderer/lib/ui";
 import { BankMarks } from "../../components/BankMarks";
 import { useToast } from "../../components/Toast";
 import { failureText } from "../../data/failure-text";
 import { acceptInboxSuggestion, settleDroppedRow } from "../../data/inbox";
 import { useWriter } from "../../data/queries";
 import { useInbox } from "../../data/use-inbox";
+import { amountSx, chevronSx, countPillSx, nameSx, oneLineSx, phoneCardSx, subSx } from "../../ui";
 import { useBackHandler } from "../../use-android-back";
 import { useLastShown } from "../../use-last-shown";
 
-const AMBER = WARNING_AMBER;
-const OUTFLOW = "#f43f5e";
-const INFLOW = "#3DBC83";
 /** How many rows show before "Show all". */
 const FIRST_ROWS = 4;
 
 /** A row's buttons: a full touch target. */
-const rowButtonSx = { minHeight: 44, borderRadius: 2, fontWeight: 700, textTransform: "none", fontSize: "0.85rem", whiteSpace: "nowrap" } as const;
+const rowButtonSx = { minHeight: 44, fontWeight: 500, fontSize: "0.875rem", whiteSpace: "nowrap" } as const;
 
 interface InboxBlockProps {
   /** One account's waiting rows (its ledger); left out = every open account's (the Cash tab). */
@@ -125,76 +126,58 @@ export function InboxBlock({ accountId }: InboxBlockProps) {
   };
 
   return (
-    <Box
-      data-testid="inbox-block"
-      sx={{ bgcolor: "rgba(251, 191, 36, 0.04)", border: `1px solid ${AMBER}47`, borderRadius: 2, overflow: "hidden" }}
-    >
+    <Box data-testid="inbox-block" sx={{ ...phoneCardSx, borderColor: UI.warningBorder }}>
       {/* Header: what this is, and how many. */}
-      <Box sx={{ px: 2, pt: 1.25, pb: 1, bgcolor: "rgba(251, 191, 36, 0.05)", borderBottom: `1px solid ${AMBER}29` }}>
+      <Box sx={{ px: 2, pt: 1.75, pb: 1.5 }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <Typography sx={{ fontSize: "0.72rem", fontWeight: 900, letterSpacing: "0.08em", color: AMBER }}>NEEDS A CATEGORY</Typography>
-          <Box
-            component="span"
-            data-testid="inbox-count"
-            aria-label={waitingCountLabel(entries.length)}
-            sx={{ px: 0.9, borderRadius: 999, bgcolor: `${AMBER}2e`, color: AMBER, fontSize: "0.72rem", fontWeight: 900, lineHeight: 1.6, fontVariantNumeric: "tabular-nums" }}
-          >
+          <Typography sx={{ fontSize: "1rem", fontWeight: 600, color: UI.warning }}>Needs a category</Typography>
+          <Box component="span" data-testid="inbox-count" aria-label={waitingCountLabel(entries.length)} sx={{ ...countPillSx("warning"), fontVariantNumeric: "tabular-nums" }}>
             {entries.length}
           </Box>
         </Box>
-        <Typography sx={{ fontSize: "0.78rem", color: "text.secondary", mt: 0.25 }}>
-          From your bank. Assign one and the app does it by itself from then on.
-        </Typography>
+        <Typography sx={subSx}>From your bank. Assign one and the app does it by itself from then on.</Typography>
       </Box>
 
-      {shown.map((entry, index) => {
+      {shown.map((entry) => {
         const busy = busyId === entry.row.id;
         const dropped = entry.kind === "dropped";
         const moneyIn = entry.direction === "IN";
         const open = () => navigate(`/assign/${entry.row.id}`);
         return (
-          <Box key={entry.row.id} data-testid="inbox-row" sx={{ borderTop: index === 0 ? "none" : "1px solid rgba(148, 163, 184, 0.14)", opacity: busy ? 0.55 : 1 }}>
+          <Box key={entry.row.id} data-testid="inbox-row" sx={{ borderTop: HAIRLINE_BORDER, opacity: busy ? 0.55 : 1 }}>
             {/* Who, how much, when, and the bank's own line. The whole row is the button that opens the Assign screen. */}
             <ButtonBase
               onClick={open}
               disabled={!!busyId}
               // The amount is part of the name: two purchases at one shop are two buttons.
               aria-label={dropped ? `Decide about ${entry.name} ${formatMoney(entry.amountCents)}` : `Assign ${entry.name} ${formatMoney(entry.amountCents)}`}
-              sx={{ width: "100%", minHeight: 60, display: "block", textAlign: "left", px: 2, pt: 1.25, pb: dropped || entry.suggestion ? 0.75 : 1.25 }}
+              sx={{ width: "100%", minHeight: 60, display: "flex", alignItems: "center", gap: 1, textAlign: "left", px: 2, pt: 1.375, pb: dropped || entry.suggestion ? 1 : 1.375 }}
             >
-              <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                <Box sx={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 0.75 }}>
-                  <Typography sx={{ fontSize: "0.98rem", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{entry.name}</Typography>
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                  <Typography sx={{ ...nameSx, ...oneLineSx }}>{entry.name}</Typography>
                   <BankMarks row={entry.row} />
                 </Box>
-                <Typography sx={{ fontSize: "0.98rem", fontWeight: 800, fontVariantNumeric: "tabular-nums", color: moneyIn ? INFLOW : OUTFLOW, flexShrink: 0 }}>
-                  {moneyIn ? "+" : "-"}
-                  {formatMoney(entry.amountCents)}
-                </Typography>
-              </Box>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 0.25 }}>
-                <Typography sx={{ flex: 1, minWidth: 0, fontSize: "0.8rem", color: "text.secondary", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                <Typography sx={{ ...subSx, ...oneLineSx }}>
                   {formatDate(entry.row.date, "MMM d")}
                   {nameAccounts ? ` · ${inbox.accountName(entry.row.accountId)}` : ""}
                   {entry.bankLine ? ` · ${entry.bankLine}` : ""}
                 </Typography>
-                {/* What a tap does, in the app's action colour. A dropped row has its own two buttons below. */}
-                {!dropped && (
-                  <Typography component="span" sx={{ display: "inline-flex", alignItems: "center", flexShrink: 0, fontSize: "0.85rem", fontWeight: 800, color: "primary.light" }}>
-                    Assign
-                    <NavigateNextIcon sx={{ fontSize: 18, mr: -0.5 }} />
-                  </Typography>
-                )}
+                {dropped && <Typography sx={{ fontSize: "0.8125rem", color: UI.warning, lineHeight: 1.4, mt: 0.5 }}>{DROPPED_NOTE}</Typography>}
+                {!dropped && entry.ruleState === "ask" && <Typography sx={subSx}>{entry.rule?.merchantName ?? entry.name} always asks.</Typography>}
               </Box>
-              {dropped && <Typography sx={{ fontSize: "0.8rem", color: AMBER, lineHeight: 1.4, mt: 0.5 }}>{DROPPED_NOTE}</Typography>}
-              {!dropped && entry.ruleState === "ask" && (
-                <Typography sx={{ fontSize: "0.8rem", color: "text.secondary", mt: 0.25 }}>{entry.rule?.merchantName ?? entry.name} always asks.</Typography>
-              )}
+              {/* Money out is the ordinary case and plain; money in is the one that is marked. */}
+              <Typography sx={{ ...amountSx, color: moneyIn ? UI.positive : UI.text }}>
+                {moneyIn ? "+" : "-"}
+                {formatMoney(entry.amountCents)}
+              </Typography>
+              {/* The arrow says "a tap opens this". A dropped row has its own two buttons below. */}
+              {!dropped && <ArrowRightIcon sx={{ ...chevronSx, mr: -0.5 }} />}
             </ButtonBase>
 
             {/* The one-tap answer, the full width, so the Plan item it names is never cut off. */}
             {!dropped && entry.suggestion && (
-              <Box sx={{ px: 2, pb: 1.25 }}>
+              <Box sx={{ px: 2, pb: 1.5 }}>
                 <Button
                   variant="outlined"
                   fullWidth
@@ -210,7 +193,7 @@ export function InboxBlock({ accountId }: InboxBlockProps) {
 
             {/* A dropped row's two answers; the one that changes nothing else (Keep) is the last, at the right edge. */}
             {dropped && (
-              <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1, px: 2, pb: 1.25 }}>
+              <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1, px: 2, pb: 1.5 }}>
                 <Button color="error" disabled={!!busyId} onClick={() => setDeleting(entry)} sx={{ ...rowButtonSx, px: 2 }}>
                   Delete
                 </Button>
@@ -226,31 +209,27 @@ export function InboxBlock({ accountId }: InboxBlockProps) {
       {entries.length > FIRST_ROWS && (
         <ButtonBase
           onClick={() => setShowAll((all) => !all)}
-          sx={{ width: "100%", minHeight: 44, borderTop: `1px solid ${AMBER}29`, fontSize: "0.85rem", fontWeight: 700, color: AMBER }}
+          sx={{ width: "100%", minHeight: 48, borderTop: HAIRLINE_BORDER, fontSize: "0.875rem", fontWeight: 500, color: UI.textSecondary }}
         >
           {showAll ? "Show fewer" : `Show all ${entries.length}`}
         </ButtonBase>
       )}
 
       <Dialog open={deleting !== null} onClose={() => setDeleting(null)} fullWidth maxWidth="xs">
-        <DialogTitle sx={{ fontWeight: 800, overflowWrap: "anywhere" }}>Delete {deletingShown?.name ?? "this transaction"}?</DialogTitle>
+        <DialogTitle sx={{ overflowWrap: "anywhere" }}>Delete {deletingShown?.name ?? "this transaction"}?</DialogTitle>
         <DialogContent>
-          <Typography sx={{ color: "text.secondary", fontSize: "0.95rem" }}>{DROPPED_DELETE_NOTE}</Typography>
+          <Typography sx={{ color: UI.textSecondary, fontSize: "0.9375rem" }}>{DROPPED_DELETE_NOTE}</Typography>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setDeleting(null)} sx={{ minHeight: 44 }}>
-            Cancel
-          </Button>
+          <Button onClick={() => setDeleting(null)}>Cancel</Button>
           <Button
             color="error"
             variant="contained"
-            disableElevation
             onClick={() => {
               const entry = deleting;
               setDeleting(null);
               if (entry) void settleDropped(entry, false);
             }}
-            sx={{ minHeight: 44 }}
           >
             Delete
           </Button>

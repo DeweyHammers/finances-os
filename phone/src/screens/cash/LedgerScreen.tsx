@@ -2,9 +2,10 @@
  * LedgerScreen — one account's transactions, newest first (plans/phone-app.md
  * → "Screens" 3).
  *
- * Each row: the payee on the left with the category and memo under it, the
- * amount on the right (outflow red, inflow green) with the date under it.
- * A tap opens the row in the edit form.
+ * On top the account's balance, large, on a card of its own. Then each row:
+ * the payee on the left with the category and memo under it, the amount on
+ * the right (money out plain, money in mint with a "+") with the date under
+ * it. A tap opens the row in the edit form.
  *
  * Two kinds of rows are shown but not editable here, the same two the
  * desktop's ledger labels specially:
@@ -31,27 +32,26 @@
  */
 import { useMemo, useState } from "react";
 import { Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from "@mui/material";
-import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
-import SwapHorizIcon from "@mui/icons-material/SwapHoriz";
+import ReceiptLongIcon from "@mui/icons-material/ReceiptLongOutlined";
+import SwapHorizIcon from "@mui/icons-material/SwapHorizOutlined";
 import { useNavigate, useParams } from "react-router";
 import { isWaitingRow, waitingLabel } from "../../../../renderer/lib/bank-inbox";
 import type { LedgerRow } from "../../../../renderer/lib/bank-matching";
 import { computeAccountBalance } from "../../../../renderer/lib/budget-utils";
 import { formatMoney } from "../../../../renderer/lib/cents";
-import { WARNING_AMBER } from "../../../../renderer/lib/constants";
 import { formatDate } from "../../../../renderer/lib/date-utils";
+import { HAIRLINE_BORDER, UI, moneySx } from "../../../../renderer/lib/ui";
 import { BankMarks } from "../../components/BankMarks";
 import { ScreenMessage, SkeletonRows } from "../../components/ConnectionGate";
 import { useAccounts, useCategoryNames, usePayees, useTransactions } from "../../data/cash";
 import { rowKind, type RowKind, type TransactionRow } from "../../data/transaction-form";
+import { SCREEN_GAP, amountSx, nameSx, oneLineSx, phoneCardSx, subSx } from "../../ui";
 import { useBackHandler } from "../../use-android-back";
 import { useLastShown } from "../../use-last-shown";
 import { balanceColor } from "./AccountsScreen";
 import { InboxBlock } from "./InboxBlock";
 
 const PAGE = 60;
-const OUTFLOW = "#f43f5e";
-const INFLOW = "#3DBC83";
 
 /** What a row shows, worked out once per row. */
 interface LedgerLine {
@@ -129,12 +129,10 @@ export function LedgerScreen() {
   const balanceCents = computeAccountBalance(lines.map((line) => line.txn));
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      <Box sx={{ px: 0.5 }}>
-        <Typography sx={{ fontSize: "0.7rem", fontWeight: 700, letterSpacing: "0.08em", color: "text.secondary" }}>
-          BALANCE
-        </Typography>
-        <Typography data-testid="ledger-balance" sx={{ fontSize: "1.9rem", fontWeight: 800, fontVariantNumeric: "tabular-nums", color: balanceColor(balanceCents) }}>
+    <Box sx={{ display: "flex", flexDirection: "column", gap: SCREEN_GAP }}>
+      <Box sx={{ ...phoneCardSx, px: 2.25, py: 2 }}>
+        <Typography sx={{ fontSize: "0.875rem", color: UI.textSecondary }}>Balance</Typography>
+        <Typography data-testid="ledger-balance" sx={{ ...moneySx, fontSize: "2rem", letterSpacing: "-0.02em", lineHeight: 1.2, mt: 0.25, color: balanceColor(balanceCents) }}>
           {formatMoney(balanceCents)}
         </Typography>
       </Box>
@@ -145,7 +143,7 @@ export function LedgerScreen() {
       {lines.length === 0 ? (
         <ScreenMessage icon={<ReceiptLongIcon />} title="No transactions yet" text="Tap + to add the first one." />
       ) : (
-        <Box sx={{ bgcolor: "background.paper", borderRadius: 2, overflow: "hidden", "& > * + *": { borderTop: "1px solid rgba(148, 163, 184, 0.14)" } }}>
+        <Box sx={{ ...phoneCardSx, "& > * + *": { borderTop: HAIRLINE_BORDER } }}>
           {lines.slice(0, shown).map(({ txn, kind, title, category, categoryDeleted, waits, titleFromBank }) => {
             const out = txn.outflowCents > 0;
             const cents = out ? txn.outflowCents : txn.inflowCents;
@@ -155,35 +153,33 @@ export function LedgerScreen() {
                 data-testid="ledger-row"
                 // A waiting row is answered (Assign), not edited; the two kinds the phone does not edit explain why.
                 onClick={() => (waits ? navigate(`/assign/${txn.id}`) : kind === "normal" ? navigate(`/transaction/${txn.id}`) : setNotEditable(kind))}
-                sx={{ width: "100%", minHeight: 64, px: 2, py: 1.1, display: "flex", alignItems: "flex-start", gap: 1.5, textAlign: "left" }}
+                sx={{ width: "100%", minHeight: 60, px: 2, py: 1.375, display: "flex", alignItems: "flex-start", gap: 1.5, textAlign: "left" }}
               >
                 <Box sx={{ flex: 1, minWidth: 0 }}>
                   {/* The name, cut with an ellipsis when long; the bank's marks beside it are never cut. */}
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
-                    <Typography sx={{ fontSize: "0.98rem", fontWeight: 700, display: "flex", alignItems: "center", gap: 0.5, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", color: title === "No payee" || titleFromBank ? "text.secondary" : "text.primary" }}>
-                      {kind === "transfer" && <SwapHorizIcon sx={{ fontSize: 18, color: "text.secondary" }} />}
-                      {title}
-                    </Typography>
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
+                    {kind === "transfer" && <SwapHorizIcon sx={{ fontSize: 18, color: UI.textMuted, flexShrink: 0, mr: -0.5 }} />}
+                    <Typography sx={{ ...nameSx, ...oneLineSx, color: title === "No payee" || titleFromBank ? UI.textSecondary : UI.text }}>{title}</Typography>
                     <BankMarks row={txn as unknown as LedgerRow} />
                   </Box>
                   {category && (
-                    <Typography data-testid={waits ? "ledger-waits" : undefined} sx={{ fontSize: "0.82rem", color: waits ? WARNING_AMBER : categoryDeleted ? "text.disabled" : "text.secondary", fontStyle: categoryDeleted ? "italic" : "normal", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    <Typography
+                      data-testid={waits ? "ledger-waits" : undefined}
+                      sx={{ ...subSx, ...oneLineSx, color: waits ? UI.warning : categoryDeleted ? UI.textMuted : UI.textSecondary, fontStyle: categoryDeleted ? "italic" : "normal" }}
+                    >
                       {category}
                       {categoryDeleted ? " (deleted)" : ""}
                     </Typography>
                   )}
-                  {txn.memo && (
-                    <Typography sx={{ fontSize: "0.8rem", color: "text.secondary", opacity: 0.8, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                      {txn.memo}
-                    </Typography>
-                  )}
+                  {txn.memo && <Typography sx={{ ...subSx, ...oneLineSx, mt: 0, color: UI.textMuted }}>{txn.memo}</Typography>}
                 </Box>
                 <Box sx={{ textAlign: "right", flexShrink: 0 }}>
-                  <Typography sx={{ fontSize: "0.98rem", fontWeight: 800, fontVariantNumeric: "tabular-nums", color: out ? OUTFLOW : INFLOW }}>
+                  {/* Money out is the ordinary case and plain; money in is the one that is marked. */}
+                  <Typography sx={{ ...amountSx, lineHeight: 1.4, color: out ? UI.text : UI.positive }}>
                     {out ? "-" : "+"}
                     {formatMoney(cents)}
                   </Typography>
-                  <Typography sx={{ fontSize: "0.8rem", color: "text.secondary" }}>{formatDate(txn.date, "MMM d")}</Typography>
+                  <Typography sx={subSx}>{formatDate(txn.date, "MMM d")}</Typography>
                 </Box>
               </ButtonBase>
             );
@@ -192,24 +188,22 @@ export function LedgerScreen() {
       )}
 
       {lines.length > shown && (
-        <Button variant="outlined" onClick={() => setShown((n) => n + PAGE)} sx={{ minHeight: 48, borderRadius: 2 }}>
+        <Button variant="outlined" onClick={() => setShown((n) => n + PAGE)} sx={{ minHeight: 48 }}>
           Show older ({(lines.length - shown).toLocaleString()} more)
         </Button>
       )}
 
       <Dialog open={notEditable !== null} onClose={() => setNotEditable(null)} fullWidth maxWidth="xs">
-        <DialogTitle sx={{ fontWeight: 800 }}>{explained === "transfer" ? "A transfer" : "A balance adjustment"}</DialogTitle>
+        <DialogTitle>{explained === "transfer" ? "A transfer" : "A balance adjustment"}</DialogTitle>
         <DialogContent>
-          <Typography sx={{ color: "text.secondary", fontSize: "0.95rem" }}>
+          <Typography sx={{ color: UI.textSecondary, fontSize: "0.9375rem" }}>
             {explained === "transfer"
               ? "This is one side of a transfer between two accounts. Change or delete it in the desktop app, where both sides can be kept in step."
               : "This row was made when the account's balance was set in the desktop app. It can be changed there."}
           </Typography>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setNotEditable(null)} sx={{ minHeight: 44 }}>
-            OK
-          </Button>
+          <Button onClick={() => setNotEditable(null)}>OK</Button>
         </DialogActions>
       </Dialog>
     </Box>

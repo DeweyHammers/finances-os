@@ -1035,7 +1035,7 @@ describe("computeIncomePerPeriodCents", () => {
   });
 
   // Parity guard: the exact loop that used to be inlined in OverviewPage /
-  // BudgetPage / PersonalOverview, run against the helper over 3 years of
+  // BudgetPage / the Overview, run against the helper over 3 years of
   // real pay-period grids for weekly and bi-weekly users.
   it("matches the original inline loop across 36 months", () => {
     const legacy = (sources: any[], ps: { startDay: number; endDay: number }[], y: number, m: number, defPayDay: number, defCycle: string) => {

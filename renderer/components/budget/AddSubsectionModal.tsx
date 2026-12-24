@@ -11,7 +11,6 @@
 import { useState, useEffect } from "react";
 import {
   Dialog,
-  DialogTitle,
   DialogContent,
   DialogActions,
   Button,
@@ -21,6 +20,8 @@ import {
 } from "@mui/material";
 import { useCreate } from "@refinedev/core";
 import { CancelButton } from "../shared/CancelButton";
+import { DialogHeader } from "../shared/DialogHeader";
+import { FORM_DIALOG_ACTIONS_SX, FORM_DIALOG_WIDTH, savingButtonSx } from "../shared/form-dialog";
 
 interface AddSubsectionModalProps {
   open: boolean;
@@ -76,67 +77,37 @@ export const AddSubsectionModal = ({
       open={open}
       onClose={handleClose}
       fullWidth
-      maxWidth="xs"
-      slotProps={{
-        paper: {
-          sx: {
-            borderRadius: 3,
-            bgcolor: "background.paper",
-            backgroundImage: "none",
-          },
-        },
-      }}
+      maxWidth="sm"
+      slotProps={{ paper: { sx: { maxWidth: FORM_DIALOG_WIDTH } } }}
     >
-      <DialogTitle sx={{ fontWeight: 900 }}>New Subsection</DialogTitle>
-      <DialogContent>
-        {groupName && (
-          <Typography
-            sx={{
-              fontSize: "0.8rem",
-              color: "text.secondary",
-              fontWeight: 700,
-              mb: 1,
-            }}
-          >
-            Inside <strong>{groupName}</strong>
-          </Typography>
-        )}
+      <DialogHeader onClose={handleClose}>New subsection</DialogHeader>
+      <DialogContent sx={{ px: 3 }}>
         <TextField
           autoFocus
           value={name}
           onChange={(e) => setName(e.target.value)}
-          label="Subsection Name"
+          label="Subsection name"
           fullWidth
           variant="outlined"
           slotProps={{ inputLabel: { shrink: true } }}
-          sx={{ mt: 1 }}
         />
+        {groupName && (
+          <Typography sx={{ mt: 2, fontSize: "0.8125rem", color: "text.secondary" }}>
+            In the group {groupName}. Drag items into it once it is there.
+          </Typography>
+        )}
       </DialogContent>
-      <DialogActions sx={{ p: 3, pt: 1 }}>
+      <DialogActions sx={FORM_DIALOG_ACTIONS_SX}>
         <CancelButton onClick={handleClose} disabled={submitting} />
         <Button
           variant="contained"
-          disableElevation
           onClick={handleSubmit}
           disabled={!name.trim() || submitting}
-          sx={{
-            fontWeight: 800,
-            borderRadius: 2,
-            position: "relative",
-            ...(submitting && {
-              "&.Mui-disabled": {
-                bgcolor: "primary.main",
-              },
-            }),
-          }}
+          // Stays filled while it saves (a disabled button is grey).
+          sx={submitting ? savingButtonSx : undefined}
         >
-          Add
-          {submitting && (
-            <CircularProgress
-              size={16}
-              sx={{ position: "absolute", right: 12, color: "inherit" }}
-            />
-          )}
+          Add subsection
+          {submitting && <CircularProgress size={14} sx={{ ml: 1, color: "inherit" }} />}
         </Button>
       </DialogActions>
     </Dialog>

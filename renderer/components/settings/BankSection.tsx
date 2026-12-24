@@ -48,23 +48,26 @@
  * "Forget" removes the address and key from this PC. It does not disconnect a
  * bank — that is the Bank page's Remove — and says so.
  *
+ * LAYOUT (graphite redesign, Dec 23 2026): the rows are gathered into cards
+ * (SettingsRows.tsx → RowGroup) — the set-up (the state, the cloud job, the
+ * connector's keys), how it imports, and phone notifications. A notice that
+ * is about one row (a refused key, the missing cloud database) lies under
+ * that row inside its card; the two that are about the whole tab stand above
+ * the cards.
+ *
  * The state is shared with the Bank page (lib/use-bank-status.ts), which is
  * usually open right behind this popup: saving here changes it at once.
  */
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, IconButton, InputAdornment, Switch, TextField, ToggleButton, ToggleButtonGroup } from "@mui/material";
-import VisibilityIcon from "@mui/icons-material/Visibility";
-import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
-import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import LinkIcon from "@mui/icons-material/Link";
-import LinkOffIcon from "@mui/icons-material/LinkOff";
-import VpnKeyIcon from "@mui/icons-material/VpnKey";
-import NotificationsActiveIcon from "@mui/icons-material/NotificationsActive";
-import UploadFileIcon from "@mui/icons-material/UploadFile";
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, IconButton, InputAdornment, Switch, TextField, ToggleButton, ToggleButtonGroup } from "@mui/material";
+import VisibilityIcon from "@mui/icons-material/VisibilityOutlined";
+import VisibilityOffIcon from "@mui/icons-material/VisibilityOffOutlined";
+import OpenInNewIcon from "@mui/icons-material/OpenInNewOutlined";
+import { pillSx } from "../../lib/ui";
 import { BANK_ASK_CHOICES, describePushTest, fetchBankJobFacts, forgetBankJob, handDatabaseToJob, saveBankJobSettings, saveConnectorKeys, savePushKey, sendTestPush, setUpBankJob, type BankJobFacts, type BankJobSettings } from "../../lib/bank-api";
 import { useBankStatus } from "../../lib/use-bank-status";
 import { CancelButton } from "../shared/CancelButton";
-import { Row } from "./SettingsRows";
+import { Row, RowGroup, RowNote, rowButtonSx, rowCodeStyle, rowDangerButtonSx, rowLinkStyle } from "./SettingsRows";
 
 interface BankSectionProps {
   /** The docs site, for the "Step-by-step guide" link. */
@@ -74,8 +77,7 @@ interface BankSectionProps {
   onOpenBankPage: () => void;
 }
 
-const button = { size: "small" as const, sx: { fontWeight: 800, borderRadius: 2, whiteSpace: "nowrap" } };
-const code = { fontSize: "0.78rem", color: "#cbd5e1" } as const;
+const code = rowCodeStyle;
 
 /** A password field with the show / hide eye — the same control as the sync token's. */
 const SecretField = ({
@@ -280,8 +282,8 @@ export const BankSection = ({ docsUrl, toast, onOpenBankPage }: BankSectionProps
   const guide = guideHref && (
     <>
       {" "}
-      <a href={guideHref} target="_blank" rel="noreferrer" style={{ color: "#818cf8" }}>
-        Step-by-step guide <OpenInNewIcon sx={{ fontSize: 12, verticalAlign: "middle" }} />
+      <a href={guideHref} target="_blank" rel="noreferrer" style={rowLinkStyle}>
+        Step-by-step guide <OpenInNewIcon sx={{ fontSize: 13, verticalAlign: "middle" }} />
       </a>
     </>
   );
@@ -293,304 +295,312 @@ export const BankSection = ({ docsUrl, toast, onOpenBankPage }: BankSectionProps
 
   return (
     <>
-      <Row
-        label="Bank import"
-        description={
-          ready
-            ? "Set up. Your banks, their accounts and the rules are on the Bank page."
-            : configured
-              ? "Your cloud job is connected. The bank connector's keys are still missing."
-              : "Not set up. Transactions can come in from your bank by themselves, through a small cloud job and a bank connector account that both belong to you (both free)."
-        }
-      >
-        <Chip
-          label={ready ? "Set up" : configured ? "Keys missing" : "Not set up"}
-          size="small"
-          variant={configured ? "filled" : "outlined"}
-          sx={{
-            fontWeight: 800,
-            ...(ready ? { bgcolor: "rgba(61,188,131,0.15)", color: "#3DBC83" } : configured ? { bgcolor: "rgba(251,191,36,0.15)", color: "#fbbf24" } : {}),
-          }}
-        />
-        <Button {...button} variant="outlined" onClick={onOpenBankPage}>
-          Open the Bank page
-        </Button>
-      </Row>
-
-      {statusError && !status && (
-        <Alert severity="error" sx={{ my: 1.5, borderRadius: 2 }}>
-          The bank settings could not be read: {statusError}
-        </Alert>
-      )}
+      {/* About the whole tab, so above the cards. */}
+      {statusError && !status && <Alert severity="error">The bank settings could not be read: {statusError}</Alert>}
       {/* Said plainly wherever the made-up job answers (the demo app): nothing typed here goes anywhere. */}
       {status?.standIn && (
-        <Alert severity="info" sx={{ my: 1.5, borderRadius: 2 }} data-testid="bank-standin-note">
+        <Alert severity="info" data-testid="bank-standin-note">
           Demo: a made-up cloud job answers here. Any address and key work, the banks are invented, and nothing leaves
           this PC.
         </Alert>
       )}
 
-      {/* ── 1. The cloud job ── */}
-      {!configured ? (
+      {/* ── The set-up: its state, the cloud job, the connector's keys ── */}
+      <RowGroup>
         <Row
-          label="Your cloud job"
+          label="Bank import"
           description={
-            <>
-              The small program in your own cloud account that reads your bank while this PC is off. Paste its address
-              and its key (the job shows its key once, on its own page). The key is stored encrypted on this PC, never
-              inside the database, and is not shown again. Connecting also hands the job your cloud database's address
-              and token, so it can write what it imports.
-              {guide}
-            </>
+            ready
+              ? "Set up. Your banks, their accounts and the rules are on the Bank page."
+              : configured
+                ? "Your cloud job is connected. The bank connector's keys are still missing."
+                : "Not set up. Transactions can come in from your bank by themselves, through a small cloud job and a bank connector account that both belong to you (both free)."
           }
         >
-          <TextField
-            size="small"
-            label="Job address"
-            // No example address on purpose: a made-up one could be somebody's
-            // real host, and the next thing typed beside it is a key.
-            placeholder="https://…"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            disabled={busy !== null}
-            slotProps={{ htmlInput: { spellCheck: false, autoCapitalize: "none", "data-testid": "bank-job-url" } }}
-            sx={{ width: { xs: "100%", sm: 300 } }}
-          />
-          <SecretField label="Job key" value={key} onChange={setKey} disabled={busy !== null} onEnter={connectJob} testId="bank-job-key" width={200} />
-          <Button {...button} variant="contained" disableElevation startIcon={<LinkIcon />} onClick={connectJob} disabled={busy !== null || !url.trim() || !key.trim()}>
-            {busy === "job" ? "Checking…" : "Connect"}
+          {/* Mint once it is set up, amber while a half is missing, grey before. */}
+          <Box component="span" sx={pillSx(ready ? "accent" : configured ? "warning" : "neutral")}>
+            {ready ? "Set up" : configured ? "Keys missing" : "Not set up"}
+          </Box>
+          <Button variant="outlined" onClick={onOpenBankPage} sx={rowButtonSx}>
+            Open the Bank page
           </Button>
         </Row>
-      ) : (
-        <Row
-          label="Your cloud job"
-          description={
-            <>
-              Connected to <code style={code}>{status?.jobUrl}</code>. Its key is stored encrypted on this PC.
-              {status?.databaseHandedOver && " The job also holds your cloud database's address and token, so it can write what it imports."}{" "}
-              Forgetting it removes the address and key from this PC only: banks that are connected stay connected and
-              keep importing. To disconnect a bank, remove it on the Bank page.
-            </>
-          }
-        >
-          <Button {...button} variant="outlined" color="warning" startIcon={<LinkOffIcon />} onClick={() => setConfirmForget(true)} disabled={busy !== null}>
-            Forget this job
-          </Button>
-        </Row>
-      )}
-      {/* Outside the Row: its description is a <p>, and an Alert is a <div>. */}
-      {!configured && jobError && (
-        <Alert severity="error" sx={{ my: 1.5, borderRadius: 2 }} onClose={() => setJobError(null)}>
-          {jobError}
-        </Alert>
-      )}
 
-      {/* The cloud database the job writes to: said only while something is missing. */}
-      {configured && !status?.standIn && !status?.databaseHandedOver && (
-        <Alert
-          severity="warning"
-          sx={{ my: 1.5, borderRadius: 2 }}
-          data-testid="bank-database-note"
-          action={
-            status?.syncConfigured ? (
-              <Button color="inherit" size="small" sx={{ fontWeight: 800, whiteSpace: "nowrap" }} onClick={handOver} disabled={busy !== null}>
-                {busy === "database" ? "Handing over…" : "Hand it over"}
-              </Button>
-            ) : undefined
-          }
-        >
-          {status?.syncConfigured
-            ? "Your cloud job does not have your cloud database yet (or its address or token changed). It writes what it imports there."
-            : "The bank import writes into your cloud database, so that your phone and this PC both see it. Turn on sync first: Settings → Phone & sync."}
-          {databaseError ? ` ${databaseError}` : ""}
-        </Alert>
-      )}
-
-      {/* ── 2. The connector's keys (only once there is a job to hand them to) ── */}
-      {configured && (
-        <Row
-          label="Your bank connector's keys"
-          description={
-            ready && !replacing ? (
-              <>Handed to your cloud job on {keysSavedOn}. They are kept by the job, not on this PC.</>
-            ) : (
+        {/* ── 1. The cloud job ── */}
+        {!configured ? (
+          <Row
+            stacked
+            label="Your cloud job"
+            description={
               <>
-                The two keys of your own bank connector account (its client id and its secret). They are handed to your
-                cloud job, which keeps them; this PC does not store them.
+                The small program in your own cloud account that reads your bank while this PC is off. Paste its address
+                and its key (the job shows its key once, on its own page). The key is stored encrypted on this PC, never
+                inside the database, and is not shown again. Connecting also hands the job your cloud database&apos;s
+                address and token, so it can write what it imports.
                 {guide}
               </>
-            )
-          }
-        >
-          {ready && !replacing ? (
-            <Button {...button} variant="outlined" startIcon={<VpnKeyIcon />} onClick={() => setReplacing(true)} disabled={busy !== null}>
-              Replace the keys
-            </Button>
-          ) : (
-            <>
-              <TextField
-                size="small"
-                label="Client id"
-                value={clientId}
-                onChange={(e) => setClientId(e.target.value)}
-                disabled={busy !== null}
-                autoComplete="off"
-                slotProps={{ htmlInput: { spellCheck: false, autoCapitalize: "none", autoComplete: "off", "data-testid": "bank-client-id" } }}
-                sx={{ width: { xs: "100%", sm: 220 } }}
-              />
-              <SecretField label="Secret" value={secret} onChange={setSecret} disabled={busy !== null} onEnter={saveKeys} testId="bank-client-secret" width={200} />
-              <Button {...button} variant="contained" disableElevation startIcon={<VpnKeyIcon />} onClick={saveKeys} disabled={busy !== null || !clientId.trim() || !secret.trim()}>
-                {busy === "keys" ? "Sending…" : "Save"}
-              </Button>
-              {replacing && (
-                <CancelButton
-                  size="small"
-                  onClick={() => {
-                    setReplacing(false);
-                    setClientId("");
-                    setSecret("");
-                    setKeysError(null);
-                  }}
-                />
-              )}
-            </>
-          )}
-        </Row>
-      )}
-      {configured && keysError && (
-        <Alert severity="error" sx={{ my: 1.5, borderRadius: 2 }} onClose={() => setKeysError(null)}>
-          {keysError}
-        </Alert>
-      )}
-
-      {/* ── 3. How it imports (only once a bank can be added) ── */}
-      {ready && (
-        <>
-          <Row
-            label="Rules assign by themselves"
-            description={
-              facts?.settings.suggestOnly === false
-                ? "On. A transaction from a merchant you have assigned before goes to its Plan item by itself."
-                : "Off — the careful start. Every imported transaction waits in the inbox; where a rule knows the answer it is offered as one click. Turn this on once the suggestions have been right for a while."
             }
           >
-            <Switch
-              checked={facts ? !facts.settings.suggestOnly : false}
-              disabled={!facts || busy !== null}
-              onChange={(_, on) => changeSettings({ suggestOnly: !on }, on ? "From now on, rules assign by themselves." : "From now on, rules only suggest.")}
-              slotProps={{ input: { role: "switch", "aria-label": "Rules assign by themselves" } }}
-            />
-          </Row>
-          <Row
-            label="Check the bank every"
-            description={
-              facts?.settings.askMinutes === 0
-                ? "Your cloud job is not asking for your bank to be read. New purchases only arrive when the bank connector reads your bank by itself, which it may rarely do. Pick a time to have it asked again."
-                : "How often your cloud job asks for your bank to be read. Banks and connectors limit how often they can be asked: if yours starts refusing, pick a longer pause. \"Don't ask\" stops the requests; new purchases then only arrive when the connector reads your bank by itself, which it may rarely do."
-            }
-          >
-            <ToggleButtonGroup
-              exclusive
+            <TextField
               size="small"
-              value={facts?.settings.askMinutes ?? null}
-              disabled={!facts || busy !== null}
-              onChange={(_, minutes: number | null) => {
-                if (minutes === null || minutes === facts?.settings.askMinutes) return;
-                const label = BANK_ASK_CHOICES.find((c) => c.minutes === minutes)?.label ?? "";
-                void changeSettings({ askMinutes: minutes }, minutes === 0 ? "Your cloud job no longer asks for your bank to be read." : `Your cloud job now asks every ${label}.`);
-              }}
-              aria-label="Check the bank every"
-            >
-              {BANK_ASK_CHOICES.map((choice) => (
-                <ToggleButton key={choice.minutes} value={choice.minutes} sx={{ px: 1.25, fontWeight: 700, textTransform: "none", whiteSpace: "nowrap" }}>
-                  {choice.label}
-                </ToggleButton>
-              ))}
-            </ToggleButtonGroup>
+              label="Job address"
+              // No example address on purpose: a made-up one could be somebody's
+              // real host, and the next thing typed beside it is a key.
+              placeholder="https://…"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              disabled={busy !== null}
+              slotProps={{ htmlInput: { spellCheck: false, autoCapitalize: "none", "data-testid": "bank-job-url" } }}
+              sx={{ width: { xs: "100%", sm: 300 } }}
+            />
+            <SecretField label="Job key" value={key} onChange={setKey} disabled={busy !== null} onEnter={connectJob} testId="bank-job-key" width={200} />
+            {/* Beside the fields, so as tall as they are (40px). */}
+            <Button variant="contained" onClick={connectJob} disabled={busy !== null || !url.trim() || !key.trim()}>
+              {busy === "job" ? "Checking…" : "Connect"}
+            </Button>
           </Row>
-          {factsError && (
-            <Alert severity="warning" sx={{ my: 1.5, borderRadius: 2 }} data-testid="bank-facts-error">
-              Your cloud job could not be asked how it is set: {factsError}
-            </Alert>
-          )}
-          {facts && facts.schemaVersion !== null && !facts.database && (
-            <Alert severity="warning" sx={{ my: 1.5, borderRadius: 2 }}>
-              Your cloud job says it has no cloud database. Use "Hand it over" above, or set the job up again.
-            </Alert>
-          )}
-
-          {/* ── 4. Phone notifications ── */}
+        ) : (
           <Row
-            label="Phone notifications"
+            label="Your cloud job"
             description={
-              pushSavedOn ? (
-                <>
-                  Your push project's key was handed to your cloud job on {pushSavedOn}. It is kept by the job, not on this
-                  PC. Each phone is switched on in the phone app (Settings → Notifications), where you also choose what it
-                  tells you.
-                </>
+              <>
+                Connected to <code style={code}>{status?.jobUrl}</code>. Its key is stored encrypted on this PC.
+                {status?.databaseHandedOver && " The job also holds your cloud database's address and token, so it can write what it imports."}{" "}
+                Forgetting it removes the address and key from this PC only: banks that are connected stay connected and
+                keep importing. To disconnect a bank, remove it on the Bank page.
+              </>
+            }
+          >
+            <Button variant="outlined" onClick={() => setConfirmForget(true)} disabled={busy !== null} sx={rowDangerButtonSx}>
+              Forget this job
+            </Button>
+          </Row>
+        )}
+        {/* Under the row it is about (a row's description is a <p>, and an Alert is a <div>). */}
+        {!configured && jobError && (
+          <RowNote>
+            <Alert severity="error" onClose={() => setJobError(null)}>
+              {jobError}
+            </Alert>
+          </RowNote>
+        )}
+
+        {/* The cloud database the job writes to: said only while something is missing. */}
+        {configured && !status?.standIn && !status?.databaseHandedOver && (
+          <RowNote>
+            <Alert
+              severity="warning"
+              data-testid="bank-database-note"
+              action={
+                status?.syncConfigured ? (
+                  <Button color="inherit" size="small" onClick={handOver} disabled={busy !== null}>
+                    {busy === "database" ? "Handing over…" : "Hand it over"}
+                  </Button>
+                ) : undefined
+              }
+            >
+              {status?.syncConfigured
+                ? "Your cloud job does not have your cloud database yet (or its address or token changed). It writes what it imports there."
+                : "The bank import writes into your cloud database, so that your phone and this PC both see it. Turn on sync first: Settings → Phone & sync."}
+              {databaseError ? ` ${databaseError}` : ""}
+            </Alert>
+          </RowNote>
+        )}
+
+        {/* ── 2. The connector's keys (only once there is a job to hand them to) ── */}
+        {configured && (
+          <Row
+            // The two fields and Save go under the words; the one button of a finished set-up stays beside them.
+            stacked={!(ready && !replacing)}
+            label="Your bank connector's keys"
+            description={
+              ready && !replacing ? (
+                <>Handed to your cloud job on {keysSavedOn}. They are kept by the job, not on this PC.</>
               ) : (
                 <>
-                  Optional. Your cloud job can tell your phone the moment your bank shows a new transaction. It sends
-                  through a push project that belongs to you (Firebase, free): in it, open Project settings → Service
-                  accounts → Generate new private key, then pick the file it downloads. The file is handed to your cloud
-                  job, which keeps it; this PC does not store it.
+                  The two keys of your own bank connector account (its client id and its secret). They are handed to your
+                  cloud job, which keeps them; this PC does not store them.
                   {guide}
                 </>
               )
             }
           >
-            {/* Picked, not typed: the key is a file. Hidden, and opened by the button beside it. */}
-            <input
-              ref={pushFileInput}
-              type="file"
-              accept=".json,application/json"
-              hidden
-              data-testid="bank-push-key-file"
-              onChange={(e) => void pickPushKey(e.target.files?.[0])}
-            />
-            {pushSavedOn && (
-              <Button {...button} variant="contained" disableElevation startIcon={<NotificationsActiveIcon />} onClick={testPush} disabled={busy !== null || jobTooOld}>
-                {busy === "pushTest" ? "Sending…" : "Send a test"}
+            {ready && !replacing ? (
+              <Button variant="outlined" onClick={() => setReplacing(true)} disabled={busy !== null} sx={rowButtonSx}>
+                Replace the keys
               </Button>
+            ) : (
+              <>
+                <TextField
+                  size="small"
+                  label="Client id"
+                  value={clientId}
+                  onChange={(e) => setClientId(e.target.value)}
+                  disabled={busy !== null}
+                  autoComplete="off"
+                  slotProps={{ htmlInput: { spellCheck: false, autoCapitalize: "none", autoComplete: "off", "data-testid": "bank-client-id" } }}
+                  sx={{ width: { xs: "100%", sm: 220 } }}
+                />
+                <SecretField label="Secret" value={secret} onChange={setSecret} disabled={busy !== null} onEnter={saveKeys} testId="bank-client-secret" width={200} />
+                <Button variant="contained" onClick={saveKeys} disabled={busy !== null || !clientId.trim() || !secret.trim()}>
+                  {busy === "keys" ? "Sending…" : "Save"}
+                </Button>
+                {replacing && (
+                  <CancelButton
+                    onClick={() => {
+                      setReplacing(false);
+                      setClientId("");
+                      setSecret("");
+                      setKeysError(null);
+                    }}
+                  />
+                )}
+              </>
             )}
-            <Button
-              {...button}
-              variant={pushSavedOn ? "outlined" : "contained"}
-              disableElevation
-              startIcon={<UploadFileIcon />}
-              onClick={() => pushFileInput.current?.click()}
-              disabled={busy !== null || jobTooOld}
-            >
-              {busy === "push" ? "Checking…" : pushSavedOn ? "Replace the key file" : "Choose the key file"}
-            </Button>
           </Row>
-          {jobTooOld && (
-            <Alert severity="warning" sx={{ my: 1.5, borderRadius: 2 }} data-testid="bank-job-too-old">
-              Your cloud job is from before it could send notifications. Deploy it again (npm run bank-job:deploy); it
-              keeps its key, its settings and your banks.
+        )}
+        {configured && keysError && (
+          <RowNote>
+            <Alert severity="error" onClose={() => setKeysError(null)}>
+              {keysError}
             </Alert>
-          )}
-          {pushError && (
-            <Alert severity="error" sx={{ my: 1.5, borderRadius: 2 }} onClose={() => setPushError(null)}>
-              {pushError}
-            </Alert>
-          )}
+          </RowNote>
+        )}
+      </RowGroup>
+
+      {/* ── 3. How it imports (only once a bank can be added) ── */}
+      {ready && (
+        <>
+          <RowGroup>
+            <Row
+              label="Rules assign by themselves"
+              description={
+                facts?.settings.suggestOnly === false
+                  ? "On. A transaction from a merchant you have assigned before goes to its Plan item by itself."
+                  : "Off — the careful start. Every imported transaction waits in the inbox; where a rule knows the answer it is offered as one click. Turn this on once the suggestions have been right for a while."
+              }
+            >
+              <Switch
+                checked={facts ? !facts.settings.suggestOnly : false}
+                disabled={!facts || busy !== null}
+                onChange={(_, on) => changeSettings({ suggestOnly: !on }, on ? "From now on, rules assign by themselves." : "From now on, rules only suggest.")}
+                slotProps={{ input: { role: "switch", "aria-label": "Rules assign by themselves" } }}
+              />
+            </Row>
+            <Row
+              label="Check the bank every"
+              description={
+                facts?.settings.askMinutes === 0
+                  ? "Your cloud job is not asking for your bank to be read. New purchases only arrive when the bank connector reads your bank by itself, which it may rarely do. Pick a time to have it asked again."
+                  : "How often your cloud job asks for your bank to be read. Banks and connectors limit how often they can be asked: if yours starts refusing, pick a longer pause. \"Don't ask\" stops the requests; new purchases then only arrive when the connector reads your bank by itself, which it may rarely do."
+              }
+            >
+              <ToggleButtonGroup
+                exclusive
+                size="small"
+                value={facts?.settings.askMinutes ?? null}
+                disabled={!facts || busy !== null}
+                onChange={(_, minutes: number | null) => {
+                  if (minutes === null || minutes === facts?.settings.askMinutes) return;
+                  const label = BANK_ASK_CHOICES.find((c) => c.minutes === minutes)?.label ?? "";
+                  void changeSettings({ askMinutes: minutes }, minutes === 0 ? "Your cloud job no longer asks for your bank to be read." : `Your cloud job now asks every ${label}.`);
+                }}
+                aria-label="Check the bank every"
+              >
+                {BANK_ASK_CHOICES.map((choice) => (
+                  // 36px high like a row's button; the label never breaks.
+                  <ToggleButton key={choice.minutes} value={choice.minutes} sx={{ height: 36, px: 1.5, whiteSpace: "nowrap" }}>
+                    {choice.label}
+                  </ToggleButton>
+                ))}
+              </ToggleButtonGroup>
+            </Row>
+            {factsError && (
+              <RowNote>
+                <Alert severity="warning" data-testid="bank-facts-error">
+                  Your cloud job could not be asked how it is set: {factsError}
+                </Alert>
+              </RowNote>
+            )}
+            {facts && facts.schemaVersion !== null && !facts.database && (
+              <RowNote>
+                <Alert severity="warning">Your cloud job says it has no cloud database. Use "Hand it over" above, or set the job up again.</Alert>
+              </RowNote>
+            )}
+          </RowGroup>
+
+          {/* ── 4. Phone notifications ── */}
+          <RowGroup>
+            <Row
+              label="Phone notifications"
+              description={
+                pushSavedOn ? (
+                  <>
+                    Your push project's key was handed to your cloud job on {pushSavedOn}. It is kept by the job, not on this
+                    PC. Each phone is switched on in the phone app (Settings → Notifications), where you also choose what it
+                    tells you.
+                  </>
+                ) : (
+                  <>
+                    Optional. Your cloud job can tell your phone the moment your bank shows a new transaction. It sends
+                    through a push project that belongs to you (Firebase, free): in it, open Project settings → Service
+                    accounts → Generate new private key, then pick the file it downloads. The file is handed to your cloud
+                    job, which keeps it; this PC does not store it.
+                    {guide}
+                  </>
+                )
+              }
+            >
+              {/* Picked, not typed: the key is a file. Hidden, and opened by the button beside it. */}
+              <input
+                ref={pushFileInput}
+                type="file"
+                accept=".json,application/json"
+                hidden
+                data-testid="bank-push-key-file"
+                onChange={(e) => void pickPushKey(e.target.files?.[0])}
+              />
+              {pushSavedOn && (
+                <Button variant="outlined" onClick={testPush} disabled={busy !== null || jobTooOld} sx={rowButtonSx}>
+                  {busy === "pushTest" ? "Sending…" : "Send a test"}
+                </Button>
+              )}
+              {/* The one thing to do in this row while there is no key; a quiet second button once there is. */}
+              <Button variant={pushSavedOn ? "outlined" : "contained"} onClick={() => pushFileInput.current?.click()} disabled={busy !== null || jobTooOld} sx={rowButtonSx}>
+                {busy === "push" ? "Checking…" : pushSavedOn ? "Replace the key file" : "Choose the key file"}
+              </Button>
+            </Row>
+            {jobTooOld && (
+              <RowNote>
+                <Alert severity="warning" data-testid="bank-job-too-old">
+                  Your cloud job is from before it could send notifications. Deploy it again (npm run bank-job:deploy); it
+                  keeps its key, its settings and your banks.
+                </Alert>
+              </RowNote>
+            )}
+            {pushError && (
+              <RowNote>
+                <Alert severity="error" onClose={() => setPushError(null)}>
+                  {pushError}
+                </Alert>
+              </RowNote>
+            )}
+          </RowGroup>
         </>
       )}
 
       {/* ── Forget: confirm ── */}
-      <Dialog open={confirmForget} onClose={() => setConfirmForget(false)} maxWidth="xs" fullWidth slotProps={{ paper: { sx: { borderRadius: 2, bgcolor: "background.paper", backgroundImage: "none" } } }}>
-        <DialogTitle sx={{ fontWeight: 800, fontSize: "1.2rem", pb: 1 }}>Forget this cloud job?</DialogTitle>
-        <DialogContent sx={{ pb: 2 }}>
-          <DialogContentText sx={{ color: "text.secondary", fontSize: "0.9rem" }}>
+      <Dialog open={confirmForget} onClose={() => setConfirmForget(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>Forget this cloud job?</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
             Its address and key are removed from this PC. Banks that are connected stay connected and keep importing —
             this PC just cannot add, remove or re-log a bank until the job is set up here again.
           </DialogContentText>
         </DialogContent>
-        <DialogActions sx={{ px: 3, gap: 1 }}>
-          <CancelButton onClick={() => setConfirmForget(false)} size="small" />
-          <Button onClick={forget} variant="contained" color="warning" size="small" disableElevation sx={{ px: 2, borderRadius: 1.5, fontWeight: 700, textTransform: "none" }}>
+        <DialogActions>
+          <CancelButton onClick={() => setConfirmForget(false)} />
+          <Button onClick={forget} variant="contained" color="error">
             Forget
           </Button>
         </DialogActions>

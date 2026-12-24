@@ -13,12 +13,16 @@
  * Step 1 is two things typed in Settings → Bank (the cloud job's address and
  * key, then the bank connector's keys). When only the first is done the step
  * says so, so the user knows what is still missing.
+ *
+ * The look (graphite redesign, Dec 23 2026): one card, the two steps as its
+ * rows with a hairline between them. The step that can be done has its number
+ * on a light disc and the page's one filled button; the one that cannot yet is grey.
  */
 import { Box, Button, Typography } from "@mui/material";
-import SettingsIcon from "@mui/icons-material/Settings";
-import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import CheckIcon from "@mui/icons-material/Check";
+import OpenInNewIcon from "@mui/icons-material/OpenInNewOutlined";
+import CheckIcon from "@mui/icons-material/CheckOutlined";
 import type { BankStatus } from "../../lib/bank-api";
+import { HAIRLINE_BORDER, UI, cardSx } from "../../lib/ui";
 
 interface BankSetupStepsProps {
   status: BankStatus | null;
@@ -39,45 +43,41 @@ const StepNumber = ({ n, done, dimmed }: { n: number; done?: boolean; dimmed?: b
       display: "flex",
       alignItems: "center",
       justifyContent: "center",
-      fontWeight: 900,
-      fontSize: "0.9rem",
-      color: done ? "#3DBC83" : dimmed ? "text.disabled" : "primary.light",
-      bgcolor: done ? "rgba(61,188,131,0.12)" : dimmed ? "rgba(255,255,255,0.04)" : "rgba(129, 140, 248, 0.15)",
-      border: `1px solid ${done ? "rgba(61,188,131,0.35)" : dimmed ? "rgba(255,255,255,0.08)" : "rgba(129, 140, 248, 0.35)"}`,
+      fontWeight: 600,
+      fontSize: "0.875rem",
+      // The step to do now has a light disc; one that waits is grey.
+      color: dimmed ? UI.textMuted : UI.onAction,
+      bgcolor: dimmed ? UI.neutral : UI.action,
     }}
   >
     {done ? <CheckIcon sx={{ fontSize: 18 }} /> : n}
   </Box>
 );
 
+/** A step's row: the number, then its words. */
+const stepRowSx = { display: "flex", gap: 2, px: 3, py: 2.75, alignItems: "flex-start" } as const;
+/** A step's explanation: never wider than a comfortable line. */
+const stepTextSx = { mt: 0.5, maxWidth: 720, lineHeight: 1.6 } as const;
+
 export const BankSetupSteps = ({ status, onOpenSettings, guideHref }: BankSetupStepsProps) => {
   // The job's address and key are in, the connector's keys are not.
   const halfWay = !!status?.configured && !status.ready;
   return (
-    <Box
-      data-testid="bank-setup-steps"
-      sx={{
-        display: "flex",
-        flexDirection: "column",
-        gap: 0,
-        borderRadius: 2,
-        border: "1px solid rgba(255,255,255,0.08)",
-        bgcolor: "rgba(255,255,255,0.02)",
-        overflow: "hidden",
-      }}
-    >
+    <Box data-testid="bank-setup-steps" sx={{ ...cardSx, display: "flex", flexDirection: "column", overflow: "hidden" }}>
       {/* ── Step 1 ── */}
-      <Box sx={{ display: "flex", gap: 2, p: 2.5, alignItems: "flex-start" }}>
+      <Box sx={stepRowSx}>
         <StepNumber n={1} />
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography sx={{ fontWeight: 800, fontSize: "1rem", color: "white" }}>Set up the connection</Typography>
-          <Typography variant="body2" sx={{ color: "text.secondary", mt: 0.5, maxWidth: 720, lineHeight: 1.6 }}>
+          <Typography component="h2" sx={{ m: 0, fontWeight: 600, fontSize: "1rem", color: UI.text }}>
+            Set up the connection
+          </Typography>
+          <Typography sx={{ ...stepTextSx, color: UI.textSecondary }}>
             Your bank is read by a small cloud job that belongs to you, so transactions keep arriving while this PC is
             off. Tell this app where your job is, then give the job the keys of your bank connector. Both are typed
             once, in Settings.
           </Typography>
           {halfWay && (
-            <Typography variant="body2" sx={{ color: "#fbbf24", mt: 1, fontWeight: 700 }}>
+            <Typography sx={{ color: UI.warning, mt: 1, fontWeight: 500 }}>
               {/* Which half is missing: the connector's keys, or the cloud database the job writes to. */}
               {!status?.connectorKeysSavedAt
                 ? "Your cloud job is connected. The bank connector's keys are still missing."
@@ -87,14 +87,8 @@ export const BankSetupSteps = ({ status, onOpenSettings, guideHref }: BankSetupS
             </Typography>
           )}
           {/* The button and the guide link wrap as two whole pieces on a phone. */}
-          <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 2.5, rowGap: 1, mt: 1.75 }}>
-            <Button
-              variant="contained"
-              disableElevation
-              startIcon={<SettingsIcon />}
-              onClick={onOpenSettings}
-              sx={{ fontWeight: 800, borderRadius: 2, px: 2.5, whiteSpace: "nowrap" }}
-            >
+          <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 2.5, rowGap: 1, mt: 2 }}>
+            <Button variant="contained" onClick={onOpenSettings}>
               {halfWay ? "Finish in Settings" : "Open Settings"}
             </Button>
             {guideHref && (
@@ -103,9 +97,9 @@ export const BankSetupSteps = ({ status, onOpenSettings, guideHref }: BankSetupS
                 href={guideHref}
                 target="_blank"
                 rel="noreferrer"
-                sx={{ color: "primary.light", fontSize: "0.85rem", fontWeight: 700, textDecoration: "none", whiteSpace: "nowrap", "&:hover": { textDecoration: "underline" } }}
+                sx={{ color: UI.text, fontWeight: 600, whiteSpace: "nowrap" }}
               >
-                Step-by-step guide <OpenInNewIcon sx={{ fontSize: 13, verticalAlign: "middle" }} />
+                Step-by-step guide <OpenInNewIcon sx={{ fontSize: 14, verticalAlign: "middle" }} />
               </Typography>
             )}
           </Box>
@@ -113,11 +107,13 @@ export const BankSetupSteps = ({ status, onOpenSettings, guideHref }: BankSetupS
       </Box>
 
       {/* ── Step 2: shown, but not yet possible ── */}
-      <Box sx={{ display: "flex", gap: 2, p: 2.5, alignItems: "flex-start", borderTop: "1px solid rgba(255,255,255,0.06)" }}>
+      <Box sx={{ ...stepRowSx, borderTop: HAIRLINE_BORDER }}>
         <StepNumber n={2} dimmed />
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography sx={{ fontWeight: 800, fontSize: "1rem", color: "text.secondary" }}>Add a bank</Typography>
-          <Typography variant="body2" sx={{ color: "text.disabled", mt: 0.5, maxWidth: 720, lineHeight: 1.6 }}>
+          <Typography component="h2" sx={{ m: 0, fontWeight: 600, fontSize: "1rem", color: UI.textSecondary }}>
+            Add a bank
+          </Typography>
+          <Typography sx={{ ...stepTextSx, color: UI.textMuted }}>
             You log in on your bank&apos;s own page, then say which of its accounts feeds which account here. The button
             for it appears on this page once step 1 is done.
           </Typography>

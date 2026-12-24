@@ -5,20 +5,24 @@
  *
  * Renders YearlyCost records (things like annual insurance, subscriptions
  * renewing once/year) grouped by their `month` field, each group sorted
- * chronologically. Pink accent (#ec4899) distinguishes yearly items from
- * monthly bills / personal in the Overview.
+ * chronologically. Green (YEARLY_GREEN) is the yearly colour everywhere: this
+ * section's icon, the summary tile at the top of the Overview, the Yearly
+ * Costs page and the phone's Costs tab. Until the Dec 2026 UI pass the month
+ * headings and cards here were pink (#ec4899), which is also pay week 2's
+ * colour one section up, so the section read as two unrelated things.
  *
  * Read-only. Props: `yearlyCosts` (raw list) and `months` (localized month
  * names supplied by the parent — makes it locale-swappable without
  * duplicating month arrays here).
  */
 
-import { Box, Typography } from "@mui/material";
-import { SummarySection } from "./SummarySection";
-import { DashboardCard } from "./DashboardCard";
-import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
+import { Fragment } from "react";
+import { Box } from "@mui/material";
+import CalendarMonthIcon from "@mui/icons-material/CalendarMonthOutlined";
 import { useRouter } from "next/navigation";
 import { EmptyState } from "../shared/EmptyState";
+import { formatDollars } from "../../lib/cents";
+import { UI, cardHeadSx, rowSx, subLineSx } from "../../lib/ui";
 
 interface YearlyCost {
   id: string;
@@ -55,80 +59,68 @@ export const YearlyOverview: React.FC<YearlyOverviewProps> = ({
       .map(([m, data]) => [months[Number(m) - 1], data]),
   );
 
+  const yearTotal = yearlyCosts.reduce((sum, cost) => sum + (Number(cost.amount) || 0), 0);
+
+  // Drawn as the inside of a card (the Overview's "Yearly costs" view gives
+  // it the card and the scrolling): a heading with the year's total, then
+  // each month that has a cost as a grey band with its rows under it.
   return (
-    <SummarySection
-      title="Yearly Costs"
-      icon={<CalendarMonthIcon />}
-      iconAccent="#3DBC83"
-    >
-      <Box sx={{ width: "100%" }}>
-        {Object.keys(groupedYearly).length > 0 ? (
-          Object.entries(groupedYearly).map(
-            ([monthName, data]: [string, any]) => (
-              <Box key={monthName} sx={{ mb: 3 }}>
-                <Box
-                  sx={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    mb: 1.5,
-                    px: 1,
-                    borderBottom: "1px solid rgba(236, 72, 153, 0.2)",
-                  }}
-                >
-                  <Typography
-                    variant="caption"
-                    sx={{
-                      fontWeight: 900,
-                      color: "#ec4899",
-                      textTransform: "uppercase",
-                      letterSpacing: "1.5px",
-                    }}
-                  >
-                    {monthName}
-                  </Typography>
-                  <Typography
-                    variant="caption"
-                    sx={{ fontWeight: 800, color: "text.secondary", whiteSpace: "nowrap" }}
-                  >
-                    TOTAL:{" "}
-                    <span style={{ color: "white" }}>
-                      ${data.total.toLocaleString(undefined, {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}
-                    </span>
-                  </Typography>
+    <Box>
+      <Box sx={cardHeadSx}>
+        <span>Yearly costs</span>
+        <span>{formatDollars(yearTotal)}</span>
+      </Box>
+      {Object.keys(groupedYearly).length > 0 ? (
+        Object.entries(groupedYearly).map(([monthName, data]: [string, any]) => (
+          <Fragment key={monthName}>
+            <Box
+              sx={{
+                display: "flex",
+                justifyContent: "space-between",
+                gap: 1,
+                px: 2.5,
+                py: 1.375,
+                fontWeight: 600,
+                fontSize: "0.8125rem",
+                color: UI.textSecondary,
+                bgcolor: UI.raised,
+                borderTop: `1px solid ${UI.hairline}`,
+              }}
+            >
+              <span>{monthName}</span>
+              <span>{formatDollars(data.total)}</span>
+            </Box>
+            {data.costs.map((cost: any) => (
+              <Box key={cost.id} sx={rowSx}>
+                <Box sx={{ minWidth: 0 }}>
+                  <Box component="span" sx={{ display: "block", fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {cost.name}
+                  </Box>
+                  <Box component="span" sx={subLineSx}>
+                    {monthName} {cost.day}
+                  </Box>
                 </Box>
-                <Box
-                  sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}
-                >
-                  {data.costs.map((cost: any) => (
-                    <DashboardCard
-                      key={cost.id}
-                      name={cost.name}
-                      amount={cost.amount}
-                      subtitle={`${monthName} ${cost.day}`}
-                      color="#ec4899"
-                    />
-                  ))}
+                <Box component="b" sx={{ fontWeight: 600, fontSize: "0.9375rem", flexShrink: 0 }}>
+                  {formatDollars(cost.amount)}
                 </Box>
               </Box>
-            ),
-          )
-        ) : (
-          // First-run card (shared EmptyState) linking to the Yearly Costs page.
+            ))}
+          </Fragment>
+        ))
+      ) : (
+        // First-run card (shared EmptyState) linking to the Yearly Costs page.
+        <Box sx={{ p: 2.5, borderTop: `1px solid ${UI.hairline}` }}>
           <EmptyState
             icon={<CalendarMonthIcon />}
-            accent="#3DBC83"
+            accent={UI.textSecondary}
             title="No yearly costs yet"
             description="Annual expenses like registrations, memberships and gifts show up here, laid out by the month they're due."
-            actionLabel="Add a Yearly Cost"
+            actionLabel="Add a yearly cost"
             onAction={() => router.push("/YearlyCosts")}
             compact
           />
-        )}
-      </Box>
-    </SummarySection>
+        </Box>
+      )}
+    </Box>
   );
 };

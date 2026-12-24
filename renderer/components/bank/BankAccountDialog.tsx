@@ -12,15 +12,19 @@
  * (lib/bank-connections.ts → mappingOperations) — `Account.bankAccountId` is
  * unique in the database, so the order of those writes matters and lives in
  * one tested place, not here.
+ *
+ * The look (graphite redesign, Dec 23 2026): the theme's dialog (title and
+ * button bands), and each answer a row of the list — its radio, its name and
+ * a grey line under it — with a hairline between two answers.
  */
 import { useEffect, useState } from "react";
 import {
+  Alert,
   Box,
   Button,
   Dialog,
   DialogActions,
   DialogContent,
-  DialogTitle,
   FormControlLabel,
   Radio,
   RadioGroup,
@@ -28,6 +32,9 @@ import {
   Typography,
 } from "@mui/material";
 import { CancelButton } from "../shared/CancelButton";
+import { DialogHeader } from "../shared/DialogHeader";
+import { FORM_DIALOG_WIDTH } from "../shared/form-dialog";
+import { HAIRLINE_BORDER, UI, subLineSx } from "../../lib/ui";
 import {
   bankAccountLabel,
   parseBankAccounts,
@@ -87,28 +94,25 @@ export const BankAccountDialog = ({ tile, connection, connections, appAccounts, 
     else onSave({ kind: "account", accountId: value });
   };
 
+  // One answer: the radio at the top left of its words, a hairline above
+  // every answer but the first.
   const optionSx = {
     alignItems: "flex-start",
     mx: 0,
-    py: 0.25,
-    "& .MuiRadio-root": { py: 0.5 },
-    "& .MuiFormControlLabel-label": { pt: 0.5, minWidth: 0 },
+    py: 1.25,
+    borderTop: HAIRLINE_BORDER,
+    "&:first-of-type": { borderTop: 0 },
+    "& .MuiRadio-root": { p: 0, mt: "1px", mr: 1.5 },
+    "& .MuiFormControlLabel-label": { minWidth: 0 },
   } as const;
+  const optionNameSx = { fontWeight: 500 } as const;
+  const optionNoteSx = { ...subLineSx, color: UI.textSecondary } as const;
 
   return (
-    <Dialog
-      open={!!tile}
-      onClose={onClose}
-      fullWidth
-      maxWidth="xs"
-      transitionDuration={{ enter: 225, exit: 0 }}
-      slotProps={{ paper: { sx: { borderRadius: 3, bgcolor: "background.paper", backgroundImage: "none" } } }}
-    >
-      <DialogTitle sx={{ fontWeight: 900, pt: 3, px: 4, pb: 0.5, fontSize: "1.25rem" }}>
-        {tile ? bankAccountLabel(tile.account) : ""}
-      </DialogTitle>
-      <DialogContent sx={{ px: 4, pb: 2 }}>
-        <Typography variant="body2" sx={{ color: "text.secondary", mb: 2 }}>
+    <Dialog open={!!tile} onClose={onClose} fullWidth maxWidth="sm" slotProps={{ paper: { sx: { maxWidth: FORM_DIALOG_WIDTH } } }} transitionDuration={{ enter: 225, exit: 0 }}>
+      <DialogHeader onClose={onClose}>{tile ? bankAccountLabel(tile.account) : ""}</DialogHeader>
+      <DialogContent>
+        <Typography sx={{ color: UI.textSecondary, mb: 1 }}>
           {connection?.bankName}
           {tile?.account.subtype ? ` · ${tile.account.subtype}` : ""}. Where do its transactions go?
         </Typography>
@@ -127,9 +131,9 @@ export const BankAccountDialog = ({ tile, connection, connections, appAccounts, 
                 sx={optionSx}
                 label={
                   <Box>
-                    <Typography sx={{ fontSize: "0.9rem", fontWeight: 700 }}>{account.name}</Typography>
+                    <Typography sx={optionNameSx}>{account.name}</Typography>
                     {takenBy && (
-                      <Typography variant="caption" sx={{ color: "text.disabled", display: "block" }}>
+                      <Typography sx={optionNoteSx}>
                         Fed by {takenBy} now
                       </Typography>
                     )}
@@ -144,8 +148,8 @@ export const BankAccountDialog = ({ tile, connection, connections, appAccounts, 
             sx={optionSx}
             label={
               <Box>
-                <Typography sx={{ fontSize: "0.9rem", fontWeight: 700 }}>A new account</Typography>
-                <Typography variant="caption" sx={{ color: "text.disabled", display: "block" }}>
+                <Typography sx={optionNameSx}>A new account</Typography>
+                <Typography sx={optionNoteSx}>
                   Added to Cash in the sidebar. It starts with no balance.
                 </Typography>
               </Box>
@@ -159,10 +163,10 @@ export const BankAccountDialog = ({ tile, connection, connections, appAccounts, 
               onKeyDown={(e) => {
                 if (e.key === "Enter") save();
               }}
-              size="small"
               fullWidth
               autoFocus
-              sx={{ mt: 1, mb: 1 }}
+              // Under "A new account", in line with its words; no hairline of its own.
+              sx={{ mt: 0.5, mb: 1.5 }}
               slotProps={{ inputLabel: { shrink: true } }}
             />
           )}
@@ -172,8 +176,8 @@ export const BankAccountDialog = ({ tile, connection, connections, appAccounts, 
             sx={optionSx}
             label={
               <Box>
-                <Typography sx={{ fontSize: "0.9rem", fontWeight: 700 }}>Don&apos;t import</Typography>
-                <Typography variant="caption" sx={{ color: "text.disabled", display: "block" }}>
+                <Typography sx={optionNameSx}>Don&apos;t import</Typography>
+                <Typography sx={optionNoteSx}>
                   Nothing from this bank account comes into the app.
                 </Typography>
               </Box>
@@ -181,19 +185,19 @@ export const BankAccountDialog = ({ tile, connection, connections, appAccounts, 
           />
         </RadioGroup>
 
-        <Typography variant="caption" sx={{ color: "text.disabled", display: "block", mt: 2, lineHeight: 1.5 }}>
+        <Typography sx={{ ...subLineSx, color: UI.textMuted, mt: 1.5, lineHeight: 1.5 }}>
           Transactions that are already in the app stay where they are. Only what the bank reports from now on follows
           this choice.
         </Typography>
         {error && (
-          <Typography role="alert" variant="body2" sx={{ color: "error.light", mt: 1.5 }}>
+          <Alert severity="error" sx={{ mt: 2 }}>
             {error}
-          </Typography>
+          </Alert>
         )}
       </DialogContent>
-      <DialogActions sx={{ p: 4, pt: 1, gap: 1 }}>
+      <DialogActions>
         <CancelButton onClick={onClose} />
-        <Button variant="contained" disableElevation onClick={save} disabled={!canSave} sx={{ px: 4, py: 1, borderRadius: 2, fontWeight: 800 }}>
+        <Button variant="contained" onClick={save} disabled={!canSave}>
           {saving ? "Saving…" : "Save"}
         </Button>
       </DialogActions>

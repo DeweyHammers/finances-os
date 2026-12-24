@@ -5,18 +5,19 @@
  * transaction its Plan item, and by default teach the app to do the same from
  * now on (plans/bank-import.md → "How a rule is learned").
  *
- *   Corner Market Fuel
- *   Dec 15, 2026 · $41.80 out · BANK
- *   CORNER MARKET FUEL2409
+ *   Assign                                    ×
  *   ─────────────────────────────────────────────
- *   Plan item   [ Gas                     $60.00 ]   ← the transaction form's picker
+ *   ┌ Corner Market Fuel  Bank          −$41.80 ┐   ← what is being assigned
+ *   │ Dec 15, 2026 · CORNER MARKET FUEL2409     │
+ *   └───────────────────────────────────────────┘
+ *   Plan item   [ Gas           $60.00 available ]   ← the transaction form's picker
  *   Payee       [ Corner Market Fuel            ]
- *   ┌ FROM NOW ON                          (on) ┐
+ *   ┌ From now on                          (on) ┐
  *   │ Corner Market Fuel → Gas                  │
  *   │ Every payment to Corner Market Fuel goes  │
  *   │ to Gas by itself. You are not asked again.│
  *   └───────────────────────────────────────────┘
- *                               Cancel   [Assign]
+ *                              [Cancel]  [Assign]
  *
  * THE SWITCH is on by default: assigning creates the rule. Off is "just this
  * once"; with it off a checkbox offers the third kind of rule, "always ask" —
@@ -41,7 +42,6 @@ import {
   Dialog,
   DialogActions,
   DialogContent,
-  DialogTitle,
   FormControlLabel,
   MenuItem,
   Switch,
@@ -49,10 +49,14 @@ import {
   Typography,
 } from "@mui/material";
 import { CancelButton } from "../shared/CancelButton";
+import { DialogHeader } from "../shared/DialogHeader";
+import { FORM_DIALOG_ACTIONS_SX, FORM_DIALOG_BODY_SX, FORM_DIALOG_WIDTH } from "../shared/form-dialog";
 import { FormSection, FormSectionNote } from "../shared/FormSection";
 import { PayeeAutocomplete } from "../payees/PayeeAutocomplete";
 import { BankBadges } from "./BankBadges";
-import { categoryMenuItems, categoryMenuPaperSx } from "./CategoryMenuItems";
+import { AvailableAmount, categoryMenuItems, categoryMenuPaperSx } from "./CategoryMenuItems";
+import { payeeFieldSx } from "./TransactionFormFields";
+import { UI, insetSx, moneySx, subLineSx } from "../../lib/ui";
 import { formatMoney } from "../../lib/cents";
 import { formatDate } from "../../lib/date-utils";
 import type { CategoryPickerSection } from "../../lib/category-picker";
@@ -138,31 +142,44 @@ export const BankAssignDialog = ({ entry, payeeDefault, grouped, availableByItem
       open
       onClose={saving ? undefined : onClose}
       fullWidth
-      maxWidth="xs"
+      maxWidth="sm"
       transitionDuration={{ enter: 225, exit: 0 }}
-      slotProps={{ paper: { sx: { borderRadius: 3, bgcolor: "background.paper", backgroundImage: "none" } } }}
+      slotProps={{ paper: { sx: { maxWidth: FORM_DIALOG_WIDTH } } }}
     >
-      <DialogTitle sx={{ fontWeight: 900, pt: 3, px: 4, pb: 0.5, fontSize: "1.25rem", overflowWrap: "anywhere" }}>{name}</DialogTitle>
-      <DialogContent sx={{ px: 4, pb: 2 }}>
-        {/* What is being assigned: day, amount and direction, and the bank's own line. */}
-        <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 1, rowGap: 0.5, mb: 0.5 }}>
-          <Typography variant="body2" sx={{ color: "text.secondary" }}>
-            {formatDate(entry.row.date)} ·{" "}
-            <Box component="span" sx={{ fontWeight: 800, color: moneyIn ? "#3DBC83" : "#f43f5e", fontVariantNumeric: "tabular-nums" }}>
+      <DialogHeader onClose={saving ? undefined : onClose}>Assign</DialogHeader>
+      <DialogContent sx={{ px: 3 }}>
+        {/* Fields and cards sit 16px apart (CLAUDE.md → "Form sections are cards"). */}
+        <Box sx={FORM_DIALOG_BODY_SX}>
+          {/* What is being assigned, as one inset card: who and the marks,
+              the day and the bank's own line under them, the amount at the
+              right — the inbox row the dialog was opened from, once more. */}
+          <Box sx={{ ...insetSx, px: 2, py: 1.75, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 2 }}>
+            <Box sx={{ minWidth: 0 }}>
+              <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 1, rowGap: 0.5 }}>
+                {/* A heading: the dialog is about this name ("Assign" alone says only what it does). */}
+                <Typography component="h3" sx={{ m: 0, fontSize: "0.875rem", fontWeight: 600, color: UI.text, overflowWrap: "anywhere" }}>
+                  {name}
+                </Typography>
+                <BankBadges row={entry.row} />
+              </Box>
+              <Typography sx={{ ...subLineSx, overflowWrap: "anywhere" }}>
+                {formatDate(entry.row.date)}
+                {entry.bankLine && (
+                  <>
+                    {" · "}
+                    <Box component="span">{entry.bankLine}</Box>
+                  </>
+                )}
+              </Typography>
+            </Box>
+            {/* Money out is plain with a minus, money in mint with a plus; the
+                sign is its own element so the figure stays one text. */}
+            <Typography sx={{ ...moneySx, fontSize: "1rem", color: moneyIn ? UI.positive : UI.text, whiteSpace: "nowrap", flexShrink: 0 }}>
+              <Box component="span">{moneyIn ? "+" : "\u2212"}</Box>
               {formatMoney(entry.amountCents)}
-            </Box>{" "}
-            {moneyIn ? "in" : "out"}
-          </Typography>
-          <BankBadges row={entry.row} />
-        </Box>
-        {entry.bankLine && (
-          <Typography variant="caption" sx={{ display: "block", color: "text.disabled", overflowWrap: "anywhere", lineHeight: 1.4 }}>
-            {entry.bankLine}
-          </Typography>
-        )}
+            </Typography>
+          </Box>
 
-        {/* Fields and the card sit 16px apart (CLAUDE.md → "Form sections are cards"). */}
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 2, mt: 2.5 }}>
           <TextField
             select
             fullWidth
@@ -176,9 +193,19 @@ export const BankAssignDialog = ({ entry, payeeDefault, grouped, availableByItem
                 displayEmpty: true,
                 renderValue: (v) => {
                   const value = v as string;
-                  if (!value) return <Box component="span" sx={{ color: "text.disabled" }}>Pick where it goes</Box>;
+                  if (!value) return <Box component="span" sx={{ color: UI.textMuted }}>Pick where it goes</Box>;
                   if (value === INCOME_VALUE) return INCOME_CHOICE_LABEL;
-                  return itemName(value) ?? "";
+                  // The picked item with what its envelope has left, as the open list shows it.
+                  return (
+                    // my: the pill is a little taller than a line of text and
+                    // would make this field taller than the payee's.
+                    <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1.5, minWidth: 0, my: "-2px" }}>
+                      <Box component="span" sx={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {itemName(value) ?? ""}
+                      </Box>
+                      {availableByItemId.has(value) && <AvailableAmount cents={availableByItemId.get(value) ?? 0} suffix="available" />}
+                    </Box>
+                  );
                 },
                 MenuProps: { slotProps: { paper: { sx: categoryMenuPaperSx } } },
               },
@@ -186,17 +213,17 @@ export const BankAssignDialog = ({ entry, payeeDefault, grouped, availableByItem
           >
             {/* Only money coming in can be a paycheck. */}
             {moneyIn && (
-              <MenuItem value={INCOME_VALUE} sx={{ py: 1, px: 2, "&:hover": { bgcolor: "rgba(61, 188, 131, 0.08)" } }}>
-                <Typography sx={{ color: "#3DBC83", fontWeight: 700, fontSize: "0.9rem" }}>{INCOME_CHOICE_LABEL}</Typography>
+              <MenuItem value={INCOME_VALUE} sx={{ py: 0.75, mt: 0.75 }}>
+                <Typography sx={{ color: UI.accentText, fontWeight: 600 }}>{INCOME_CHOICE_LABEL}</Typography>
               </MenuItem>
             )}
             {categoryMenuItems({ grouped, availableByItemId, resolveItemLabel })}
           </TextField>
 
-          <Box>
-            <PayeeAutocomplete value={payeeId} onChange={setPayeeId} onCreatingChange={setCreatingPayee} />
+          <Box sx={payeeFieldSx}>
+            <PayeeAutocomplete value={payeeId} onChange={setPayeeId} onCreatingChange={setCreatingPayee} size="medium" />
             {!payeeId && payeeDefault.newName && (
-              <Typography variant="caption" sx={{ display: "block", color: "text.disabled", mt: 0.5, lineHeight: 1.4 }}>
+              <Typography sx={{ display: "block", fontSize: "0.75rem", color: UI.textSecondary, mt: 0.75, ml: "2px", lineHeight: 1.4 }}>
                 Leave it empty and &ldquo;{payeeDefault.newName}&rdquo; is added as a new payee.
               </Typography>
             )}
@@ -204,7 +231,7 @@ export const BankAssignDialog = ({ entry, payeeDefault, grouped, availableByItem
 
           {canLearn ? (
             <FormSection
-              title="FROM NOW ON"
+              title="From now on"
               description={fromNowOnDescription(name, target)}
               action={
                 <Switch
@@ -223,39 +250,36 @@ export const BankAssignDialog = ({ entry, payeeDefault, grouped, availableByItem
                   control={<Checkbox size="small" checked={alwaysAsk} onChange={(e) => setAlwaysAsk(e.target.checked)} sx={{ py: 0.25 }} />}
                   label={
                     <Box>
-                      <Typography sx={{ fontSize: "0.85rem", fontWeight: 600 }}>Always ask about {name}</Typography>
-                      <Typography variant="caption" sx={{ color: "text.disabled", display: "block", lineHeight: 1.4 }}>
-                        For a shop where one name covers many envelopes.
-                      </Typography>
+                      <Typography sx={{ fontSize: "0.875rem", fontWeight: 500 }}>Always ask about {name}</Typography>
+                      <Typography sx={{ ...subLineSx, mt: 0 }}>For a shop where one name covers many envelopes.</Typography>
                     </Box>
                   }
                 />
               ) : undefined}
             </FormSection>
           ) : (
-            <Typography variant="body2" sx={{ color: "text.secondary", lineHeight: 1.5 }}>
-              {NO_RULE_NOTE}
-            </Typography>
+            <Typography sx={{ fontSize: "0.8125rem", color: UI.textSecondary, lineHeight: 1.5 }}>{NO_RULE_NOTE}</Typography>
           )}
         </Box>
 
         {error && (
-          <Typography role="alert" variant="body2" sx={{ color: "error.light", mt: 1.5 }}>
+          <Typography role="alert" sx={{ fontSize: "0.8125rem", color: UI.negative, mt: 2 }}>
             {error}
           </Typography>
         )}
       </DialogContent>
-      <DialogActions sx={{ p: 4, pt: 1, gap: 1 }}>
+      <DialogActions sx={FORM_DIALOG_ACTIONS_SX}>
         <CancelButton onClick={onClose} disabled={saving} />
         <Button
           variant="contained"
-          disableElevation
           onClick={save}
           disabled={!canSave}
-          sx={{ px: 4, py: 1, borderRadius: 2, fontWeight: 800, position: "relative", ...(saving && { "&.Mui-disabled": { bgcolor: "primary.main" } }) }}
+          // While it saves the button stays filled (a disabled button is grey)
+          // and shows a small spinner after its label.
+          sx={saving ? { "&.Mui-disabled": { bgcolor: UI.action, color: UI.onAction } } : undefined}
         >
           Assign
-          {saving && <CircularProgress size={16} sx={{ position: "absolute", right: 12, color: "inherit" }} />}
+          {saving && <CircularProgress size={14} sx={{ ml: 1, color: "inherit" }} />}
         </Button>
       </DialogActions>
     </Dialog>

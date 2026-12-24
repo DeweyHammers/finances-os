@@ -15,7 +15,6 @@
 import { useState, useMemo, useEffect } from "react";
 import {
   Dialog,
-  DialogTitle,
   DialogContent,
   DialogActions,
   Button,
@@ -31,7 +30,10 @@ import {
 import { useList, useCreate } from "@refinedev/core";
 import { getCycleColor } from "../../lib/cycle-utils";
 import { getOrdinal } from "../../lib/date-utils";
+import { formatDollars } from "../../lib/cents";
 import { CancelButton } from "../shared/CancelButton";
+import { DialogHeader } from "../shared/DialogHeader";
+import { FORM_DIALOG_ACTIONS_SX, FORM_DIALOG_WIDTH, savingButtonSx } from "../shared/form-dialog";
 
 interface AddItemModalProps {
   open: boolean;
@@ -114,7 +116,7 @@ export const AddItemModal = ({
         return {
           groupId,
           sortOrder: nextSortOrder,
-          name: `${bill.name} ($${Number(bill.amount).toFixed(2)} - ${bill.dueDate}${getOrdinal(bill.dueDate)})`,
+          name: `${bill.name} (${formatDollars(bill.amount)} - ${bill.dueDate}${getOrdinal(bill.dueDate)})`,
           sourceType: "BILL",
           sourceBillId: bill.id,
           sourcePersonalName: null,
@@ -185,44 +187,34 @@ export const AddItemModal = ({
       onClose={handleClose}
       fullWidth
       maxWidth="sm"
-      slotProps={{
-        paper: {
-          sx: {
-            borderRadius: 3,
-            bgcolor: "background.paper",
-            backgroundImage: "none",
-          },
-        },
-      }}
+      slotProps={{ paper: { sx: { maxWidth: FORM_DIALOG_WIDTH } } }}
     >
-      <DialogTitle sx={{ fontWeight: 900, pt: 3, px: 4 }}>
-        New Budget Item
-      </DialogTitle>
-      <DialogContent sx={{ px: 4, pb: 2 }}>
+      <DialogHeader onClose={handleClose}>New item</DialogHeader>
+      <DialogContent sx={{ px: 3 }}>
         <Tabs
           value={mode}
           onChange={(_, v) => setMode(v as Mode)}
-          sx={{ mb: 3, mt: 1 }}
+          sx={{ mb: 3, mt: -1 }}
         >
-          <Tab value="CUSTOM" label="Custom" sx={{ fontWeight: 700 }} />
-          <Tab value="BILL" label="From Bills" sx={{ fontWeight: 700 }} />
+          <Tab value="CUSTOM" label="Custom" />
+          <Tab value="BILL" label="From bills" />
           <Tab
             value="PERSONAL_NAME"
-            label="From Personal"
-            sx={{ fontWeight: 700 }}
+            label="From personal"
+            sx={{ fontWeight: 600 }}
           />
         </Tabs>
 
         {mode === "BILL" && (
           <Autocomplete
             options={bills}
-            getOptionLabel={(b) => `${b.name} ($${Number(b.amount).toFixed(2)} - ${b.dueDate})`}
+            getOptionLabel={(b) => `${b.name} (${formatDollars(b.amount)} - ${b.dueDate})`}
             value={bills.find((b) => b.id === selectedBillId) || null}
             onChange={(_, v) => setSelectedBillId(v?.id || null)}
             renderInput={(params) => (
               <TextField
                 {...params}
-                label="Pick a Bill"
+                label="Bill"
                 slotProps={{
                   ...(params as any).slotProps,
                   inputLabel: { shrink: true },
@@ -241,7 +233,7 @@ export const AddItemModal = ({
               renderInput={(params) => (
                 <TextField
                   {...params}
-                  label="Pick a Personal item"
+                  label="Personal expense"
                   slotProps={{
                     ...(params as any).slotProps,
                     inputLabel: { shrink: true },
@@ -253,7 +245,7 @@ export const AddItemModal = ({
               <Box>
                 <Typography
                   variant="caption"
-                  sx={{ color: "text.secondary", fontWeight: 700 }}
+                  sx={{ color: "text.secondary", fontWeight: 600 }}
                 >
                   Will fund this much per cycle:
                 </Typography>
@@ -263,11 +255,11 @@ export const AddItemModal = ({
                     return (
                       <Chip
                         key={p.id}
-                        label={`${p.withdrawalCycle} $${Number(p.amount).toFixed(2)}`}
+                        label={`${p.withdrawalCycle} ${formatDollars(p.amount)}`}
                         sx={{
                           bgcolor: `${c}20`,
                           color: c,
-                          fontWeight: 800,
+                          fontWeight: 700,
                           border: `1px solid ${c}40`,
                         }}
                       />
@@ -292,32 +284,17 @@ export const AddItemModal = ({
           </Box>
         )}
       </DialogContent>
-      <DialogActions sx={{ p: 4, pt: 1 }}>
+      <DialogActions sx={FORM_DIALOG_ACTIONS_SX}>
         <CancelButton onClick={handleClose} disabled={submitting} />
         <Button
           variant="contained"
-          disableElevation
           onClick={handleSubmit}
           disabled={!canSubmit || submitting}
-          sx={{
-            fontWeight: 800,
-            borderRadius: 2,
-            px: 4,
-            position: "relative",
-            ...(submitting && {
-              "&.Mui-disabled": {
-                bgcolor: "primary.main",
-              },
-            }),
-          }}
+          // Stays filled while it saves (a disabled button is grey).
+          sx={submitting ? savingButtonSx : undefined}
         >
-          Add Item
-          {submitting && (
-            <CircularProgress
-              size={16}
-              sx={{ position: "absolute", right: 12, color: "inherit" }}
-            />
-          )}
+          Add item
+          {submitting && <CircularProgress size={14} sx={{ ml: 1, color: "inherit" }} />}
         </Button>
       </DialogActions>
     </Dialog>

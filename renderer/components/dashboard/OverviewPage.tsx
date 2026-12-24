@@ -33,34 +33,31 @@ import {
 import {
   Box,
   CircularProgress,
-  Typography,
   Button,
   IconButton,
   Snackbar,
   Alert,
   Fade,
 } from "@mui/material";
-import AccountBalanceWalletIcon from "@mui/icons-material/AccountBalanceWallet";
+import AccountBalanceWalletIcon from "@mui/icons-material/AccountBalanceWalletOutlined";
 import NavigateBeforeIcon from "@mui/icons-material/NavigateBefore";
 import NavigateNextIcon from "@mui/icons-material/NavigateNext";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import AutoFixHighIcon from "@mui/icons-material/AutoFixHigh";
-import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
-import PersonIcon from "@mui/icons-material/Person";
-import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
-import { BillsOverview } from "./BillsOverview";
-import { PersonalOverview } from "./PersonalOverview";
 import { YearlyOverview } from "./YearlyOverview";
-import { CashFlowOverview } from "./CashFlowOverview";
+import { OverviewBoard, OVERVIEW_FILL } from "./OverviewBoard";
 import { SurplusTargetPill } from "./SurplusTargetPill";
+import { Page } from "../shared/Page";
+import { UI, cardSx } from "../../lib/ui";
+import { buildOverview } from "../../lib/overview-build";
+import { MONTHS } from "../../lib/constants";
+import { formatDollars } from "../../lib/cents";
 import { SHORT_MONTHS } from "../../lib/constants";
 import { useRouter } from "next/navigation";
-import { BillSplitRecord } from "../../lib/pay-period-utils";
 // The three summary tiles' totals and the settings the sections read (shared
 // with the phone app's Overview screen).
 import {
   billsMonthlyTotal,
-  effectiveOverviewSettings,
   personalMonthlyTotal,
   viewPayWeekCount,
   yearlyCostsTotal,
@@ -109,6 +106,7 @@ export function OverviewPage() {
   // recomputes the full next-36-months window starting from `today`.
   const [viewYear, setViewYear] = useState(today.getFullYear());
   const [viewMonth, setViewMonth] = useState(today.getMonth());
+  const isCurrentMonthView = viewYear === today.getFullYear() && viewMonth === today.getMonth();
   const [isOptimizing, setIsOptimizing] = useState(false);
 
   // Stale-data alert banner. Persisted to localStorage so it survives page
@@ -216,20 +214,6 @@ export function OverviewPage() {
   const primaryIncome = incomes.find((i) => i.isPrimary) as any | undefined;
   const splitRowsRaw = (splitsQuery.data?.data as any[]) || [];
 
-  // Normalize BillSplit rows to the strict-typed shape used downstream by
-  // the dashboard components and the balance algorithm. Prisma returns
-  // Decimal/BigInt-ish values through Refine — coerce everything to
-  // string/number here so consumers don't have to defensively re-cast.
-  const splits: BillSplitRecord[] = useMemo(() => {
-    return splitRowsRaw.map((r) => ({
-      billId: String(r.billId),
-      monthKey: String(r.monthKey),
-      weekIndex: Number(r.weekIndex),
-      amountCents: Number(r.amountCents),
-      occurrenceCoord: Number(r.occurrenceCoord ?? 0),
-    }));
-  }, [splitRowsRaw]);
-
   // Minimum weekly surplus target (cents). Default $300 if unset.
   // DB column is `wifeWeeklyTargetCents` for backward compat with earlier
   // installs — the field is user-facing as "Surplus Target".
@@ -242,8 +226,8 @@ export function OverviewPage() {
   //     costs in the VIEWED month (a temporary amount there counts instead
   //     of the regular one).
   //   - Personal: monthly obligation = one-shot amounts + repeatWeekly items
-  //     scaled by the CURRENT view's pay-week count (matches PersonalOverview's
-  //     header total so the top-of-page number and the section header agree).
+  //     scaled by the CURRENT view's pay-week count (the same count
+  //     the pay weeks below add up to).
   //   - Yearly:   raw annual total = sum of YearlyCost amounts. Left in yearly
   //     units so the label ("YEAR") tells the user this is annual, not monthly.
   // The arithmetic is in lib/overview-model.ts (moved there unchanged in Dec
@@ -407,7 +391,7 @@ export function OverviewPage() {
   ) {
     return (
       <Box sx={{ display: "flex", justifyContent: "center", p: 8 }}>
-        <CircularProgress size={60} thickness={4} />
+        <CircularProgress size={36} thickness={4} />
       </Box>
     );
   }
@@ -427,211 +411,170 @@ export function OverviewPage() {
     year: "numeric",
   });
 
+  // The yearly costs list: the "Yearly costs" view of the board, and the one
+  // thing the page can still show before an income exists.
+  const yearlySection = <YearlyOverview yearlyCosts={yearlyCosts} months={SHORT_MONTHS} />;
+
   // ── Empty state ──
   // If the user hasn't added a primary income source we can't compute pay
-  // periods at all, so show a friendly CTA to Settings instead of a broken
-  // dashboard. Yearly overview still renders — it doesn't depend on income.
+  // periods at all, so show a friendly CTA to the Income page instead of a
+  // broken dashboard. The yearly costs still render — they don't depend on income.
   if (!primaryIncome) {
     return (
-      <Box sx={{ p: 4, display: "flex", flexDirection: "column", gap: 4 }}>
+      <Page title="Overview" maxWidth={1280}>
         <Box
           sx={{
+            ...cardSx,
             display: "flex",
             flexDirection: "column",
             alignItems: "center",
             justifyContent: "center",
-            py: 10,
-            gap: 3,
-            border: "1px dashed rgba(255,255,255,0.1)",
-            borderRadius: 4,
+            textAlign: "center",
+            px: 3,
+            py: 8,
+            gap: 2,
           }}
         >
-          <Box
-            sx={{
-              p: 2,
-              borderRadius: 3,
-              bgcolor: "rgba(129,140,248,0.1)",
-              border: "1px solid rgba(129,140,248,0.2)",
-            }}
-          >
-            <AccountBalanceWalletIcon sx={{ fontSize: "2.5rem", color: "primary.light" }} />
-          </Box>
-          <Box sx={{ textAlign: "center" }}>
-            <Typography variant="h5" sx={{ fontWeight: 800, mb: 1 }}>
-              No Income Added Yet
-            </Typography>
-            <Typography variant="body2" sx={{ color: "text.secondary", maxWidth: 380 }}>
+          <AccountBalanceWalletIcon sx={{ fontSize: 36, color: UI.textSecondary }} />
+          <Box>
+            <Box sx={{ fontSize: "1.25rem", fontWeight: 600, mb: 0.75 }}>No income added yet</Box>
+            <Box sx={{ color: UI.textSecondary, maxWidth: 420 }}>
               Add a primary income source on the Income page so the Overview can show your cash flow, bill schedule, and allowance.
-            </Typography>
+            </Box>
           </Box>
           {/* Income lives at /Income (the old /Settings route no longer exists
               and this button used to land on a 404). */}
-          <Button
-            variant="contained"
-            disableElevation
-            onClick={() => router.push("/Income")}
-            sx={{ fontWeight: 800, borderRadius: 2, px: 4 }}
-          >
+          <Button variant="contained" onClick={() => router.push("/Income")}>
             Go to Income
           </Button>
         </Box>
-        <YearlyOverview yearlyCosts={yearlyCosts} months={SHORT_MONTHS} />
-      </Box>
+        <Box sx={{ ...cardSx, overflow: "hidden" }}>{yearlySection}</Box>
+      </Page>
     );
   }
 
-  // Merge the primary income's pay cadence into `settings` so downstream
-  // components (BillsOverview, CashFlowOverview, PersonalOverview) can
-  // treat pay cycle as a settings prop even though it actually lives on
-  // the Income record now. Legacy: paymentCycle/payDay/w2Amount used to
-  // live on AppSettings; these props preserve that surface.
-  const effectiveSettings = effectiveOverviewSettings(settings, primaryIncome);
+  // Everything the board draws, pay week by pay week. `buildOverview` merges
+  // the primary income's pay cadence into the settings itself
+  // (effectiveOverviewSettings) and runs the shared model; the BillSplit rows
+  // keep their `occurrenceCoord` (see CLAUDE.md → "Plan-page mapping invariant").
+  const model = buildOverview(
+    {
+      settings,
+      incomes,
+      incomeOverrides,
+      bills,
+      billOverrides,
+      personals: personalBills,
+      yearlyCosts,
+      splitRows: splitRowsRaw,
+    },
+    { year: viewYear, month: viewMonth },
+    today,
+  );
+
+  // The three totals of the page. Each is also the way to its list.
+  const summaryTiles = [
+    { key: "bills", label: "Bills", amount: summaryBillsMonthly, per: "a month", color: UI.bills, href: "/Bill" },
+    { key: "personal", label: "Personal", amount: summaryPersonalMonthly, per: "a month", color: UI.personal, href: "/Personal" },
+    { key: "yearly", label: "Yearly costs", amount: summaryYearlyTotal, per: "a year", color: UI.yearly, href: "/YearlyCosts" },
+  ];
 
   return (
-    // Page gutters + section gaps tighten below `md` (the sider breakpoint) so
-    // a narrow window spends its width on content, not padding.
-    <Box
-      sx={{
-        p: { xs: 2, md: 4 },
-        display: "flex",
-        flexDirection: "column",
-        gap: { xs: 4, md: 6 },
-      }}
-    >
-
-      {/* ── Page title ── */}
-      <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-        <Box
-          sx={{
-            display: "flex",
-            p: 1,
-            borderRadius: 2,
-            bgcolor: "primary.main",
-            boxShadow: "0 0 20px rgba(129, 140, 248, 0.4)",
-            flexShrink: 0,
-          }}
-        >
-          <AccountBalanceWalletIcon sx={{ color: "white", fontSize: "1.8rem" }} />
-        </Box>
-        <Typography
-          variant="h4"
-          sx={{
-            fontWeight: 900,
-            letterSpacing: "-1px",
-            color: "white",
-            // Smaller title on phones so it stays on one or two lines.
-            fontSize: { xs: "1.6rem", sm: "2.125rem" },
-          }}
-        >
-          Cash Flow &amp; Allowance
-        </Typography>
-      </Box>
-
-      {/* ── High-overview totals ──
-          Three tiles: monthly Bills, monthly Personal, yearly YearlyCost totals.
-          Purely informational — at-a-glance "how much am I committing to?"
-          reference points that stay visible while scrolling through the more
-          detailed sections below. */}
-      <Box
-        sx={{
-          display: "grid",
-          // As many 280px+ tiles per row as fit: three on a wide window, two
-          // or one as it narrows. auto-fit instead of a fixed breakpoint so
-          // the tiles never squash below the width their amounts need
-          // (icon + "$1,048.02 / month" needs ~280px; at 200px the unit
-          // broke into "/" and "month" on separate lines). min(…, 100%)
-          // keeps a single column narrower than 280px from overflowing.
-          gridTemplateColumns: "repeat(auto-fit, minmax(min(280px, 100%), 1fr))",
-          gap: 2,
-        }}
-      >
-        {[
-          {
-            label: "Bills",
-            amount: summaryBillsMonthly,
-            unit: "/ month",
-            icon: <ReceiptLongIcon sx={{ fontSize: 20, color: "white" }} />,
-            accent: "#f43f5e",
-          },
-          {
-            label: "Personal",
-            amount: summaryPersonalMonthly,
-            unit: "/ month",
-            icon: <PersonIcon sx={{ fontSize: 20, color: "white" }} />,
-            accent: "#818cf8",
-          },
-          {
-            label: "Yearly Costs",
-            amount: summaryYearlyTotal,
-            unit: "/ year",
-            icon: <CalendarMonthIcon sx={{ fontSize: 20, color: "white" }} />,
-            accent: "#3DBC83",
-          },
-        ].map((tile) => (
+    <Page
+      title="Overview"
+      // The page stands still (and its lists scroll inside their cards) only
+      // in a window with room for that; see OVERVIEW_FILL.
+      fill={OVERVIEW_FILL}
+      maxWidth={1480}
+      actions={
+        <>
+          {/* The month: one bordered control, arrows either side of the name. */}
           <Box
-            key={tile.label}
             sx={{
-              display: "flex",
+              display: "inline-flex",
               alignItems: "center",
-              gap: 2,
-              px: 2.5,
-              py: 2,
-              borderRadius: 3,
-              bgcolor: "rgba(30, 41, 59, 0.55)",
-              border: `1px solid ${tile.accent}26`,
+              height: 40,
+              px: 0.5,
+              borderRadius: UI.radius.control,
+              border: `1px solid ${UI.hairlineStrong}`,
+              bgcolor: UI.surface,
             }}
           >
+            <IconButton aria-label="Previous month" onClick={prevMonth} size="small" sx={{ width: 32, height: 32 }}>
+              <NavigateBeforeIcon sx={{ fontSize: 20 }} />
+            </IconButton>
+            {/* The calendar month of today is bright, any other month grey
+                (the old picker wrote "Current Month" under it), so a look at
+                another month reads as such. */}
             <Box
+              title={isCurrentMonthView ? "The current month" : undefined}
               sx={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                width: 40,
-                height: 40,
-                borderRadius: 2,
-                bgcolor: tile.accent,
-                boxShadow: `0 0 15px ${tile.accent}55`,
-                flexShrink: 0,
+                px: 1.5,
+                minWidth: 132,
+                textAlign: "center",
+                fontWeight: 600,
+                whiteSpace: "nowrap",
+                color: isCurrentMonthView ? UI.text : UI.textSecondary,
               }}
             >
-              {tile.icon}
+              {monthLabel}
             </Box>
-            <Box sx={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
-              <Typography
-                variant="caption"
-                sx={{
-                  color: "text.secondary",
-                  fontWeight: 800,
-                  letterSpacing: "1px",
-                  textTransform: "uppercase",
-                  fontSize: "0.68rem",
-                  lineHeight: 1.2,
-                }}
-              >
-                {tile.label}
-              </Typography>
-              {/* flexWrap + nowrap: if a very large amount still can't share the
-                  line with its unit, the whole "/ month" drops under the
-                  amount as one piece instead of splitting mid-phrase. */}
-              <Box sx={{ display: "flex", alignItems: "baseline", gap: 0.75, flexWrap: "wrap" }}>
-                <Typography
-                  variant="h5"
-                  sx={{
-                    fontWeight: 900,
-                    color: "white",
-                    fontVariantNumeric: "tabular-nums",
-                    lineHeight: 1.2,
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  ${tile.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </Typography>
-                <Typography
-                  variant="caption"
-                  sx={{ color: "text.disabled", fontWeight: 600, fontSize: "0.7rem", whiteSpace: "nowrap" }}
-                >
-                  {tile.unit}
-                </Typography>
+            <IconButton aria-label="Next month" onClick={nextMonth} size="small" sx={{ width: 32, height: 32 }}>
+              <NavigateNextIcon sx={{ fontSize: 20 }} />
+            </IconButton>
+          </Box>
+          <SurplusTargetPill />
+          {/* Always there: a manual re-plan. In day-to-day use the plan keeps
+              itself current (CLAUDE.md → "Automatic Optimize"). */}
+          <Button
+            variant="contained"
+            disabled={isOptimizing}
+            onClick={() => handleOptimize()}
+            startIcon={isOptimizing ? <CircularProgress size={14} color="inherit" /> : <AutoFixHighIcon sx={{ fontSize: 18 }} />}
+          >
+            {isOptimizing ? "Optimizing…" : "Optimize"}
+          </Button>
+        </>
+      }
+    >
+      {/* ── The three totals ── */}
+      <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 1.5, flexShrink: 0 }}>
+        {summaryTiles.map((tile) => (
+          <Box
+            key={tile.key}
+            role="link"
+            tabIndex={0}
+            onClick={() => router.push(tile.href)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") router.push(tile.href);
+            }}
+            sx={{
+              ...cardSx,
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              // The amount goes under the name when the two do not fit side by side.
+              flexWrap: "wrap",
+              columnGap: 1.5,
+              rowGap: 0.25,
+              px: 2.5,
+              py: 1.75,
+              cursor: "pointer",
+              minWidth: 0,
+              "&:hover": { borderColor: UI.hairlineStrong },
+              "&:focus-visible": { outline: `2px solid ${UI.textMuted}`, outlineOffset: 2 },
+            }}
+          >
+            <Box component="span" sx={{ display: "flex", alignItems: "center", gap: 1.25, color: UI.textSecondary }}>
+              <Box component="span" sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: tile.color, flexShrink: 0 }} />
+              {tile.label}
+            </Box>
+            <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+              <Box component="b" sx={{ fontSize: "1.25rem", fontWeight: 700, letterSpacing: "-0.01em" }}>
+                {formatDollars(tile.amount)}
+              </Box>{" "}
+              <Box component="span" sx={{ color: UI.textSecondary }}>
+                {tile.per}
               </Box>
             </Box>
           </Box>
@@ -641,195 +584,48 @@ export function OverviewPage() {
       {/* ── Stale-data alert ── */}
       {optimizeAlert && (
         <Box
+          role="alert"
           sx={{
             display: "flex",
             alignItems: "center",
-            // The Optimize Now button wraps under the text on narrow windows
+            // The Optimize now button wraps under the text on narrow windows
             // instead of crushing the message into a sliver.
             flexWrap: "wrap",
             gap: 2,
             px: 2.5,
             py: 1.75,
-            borderRadius: 3,
-            bgcolor: "rgba(251, 191, 36, 0.07)",
-            border: "1px solid rgba(251, 191, 36, 0.35)",
+            flexShrink: 0,
+            borderRadius: UI.radius.surface,
+            bgcolor: UI.warningGround,
+            border: `1px solid ${UI.warningBorder}`,
           }}
         >
-          <WarningAmberIcon sx={{ color: "#fbbf24", fontSize: 22, flexShrink: 0 }} />
+          <WarningAmberIcon sx={{ color: UI.warning, fontSize: 22, flexShrink: 0 }} />
           <Box sx={{ flex: 1, minWidth: 220 }}>
-            <Typography sx={{ color: "white", fontWeight: 700, fontSize: "0.9rem", lineHeight: 1.3 }}>
-              {optimizeAlert}
-            </Typography>
-            <Typography sx={{ color: "text.secondary", fontSize: "0.78rem", mt: 0.25 }}>
+            <Box sx={{ fontWeight: 600, lineHeight: 1.35 }}>{optimizeAlert}</Box>
+            <Box sx={{ color: UI.textSecondary, fontSize: "0.8125rem", mt: 0.25 }}>
               {isAutoOptimizeFailureAlert(optimizeAlert)
                 ? "The pay week schedule could not be re-planned by itself after your last change — run it again here."
                 : "Re-optimize your pay week schedule to reflect the latest changes."}
-            </Typography>
+            </Box>
           </Box>
           <Button
             variant="contained"
             size="small"
-            disableElevation
             disabled={isOptimizing}
             onClick={() => handleOptimize()}
-            startIcon={
-              isOptimizing
-                ? <CircularProgress size={12} color="inherit" />
-                : <AutoFixHighIcon sx={{ fontSize: 14 }} />
-            }
-            sx={{ fontWeight: 800, borderRadius: 2, flexShrink: 0, fontSize: "0.8rem" }}
+            startIcon={isOptimizing ? <CircularProgress size={12} color="inherit" /> : <AutoFixHighIcon sx={{ fontSize: 14 }} />}
+            sx={{ flexShrink: 0 }}
           >
-            {isOptimizing ? "Optimizing…" : "Optimize Now"}
+            {isOptimizing ? "Optimizing…" : "Optimize now"}
           </Button>
         </Box>
       )}
 
-      {/* ── Monthly cash flow section ── */}
-      <Box
-        sx={{
-          display: "flex",
-          flexDirection: "column",
-          gap: 4,
-          p: { xs: 2, md: 3 },
-          borderRadius: 4,
-          border: "1px solid rgba(129, 140, 248, 0.12)",
-          bgcolor: "rgba(30, 41, 59, 0.6)",
-        }}
-      >
-        {/* Surplus target + month picker. Wraps onto a second line when the
-            three controls don't fit side by side (narrow windows). */}
-        <Box
-          sx={{
-            display: "flex",
-            flexWrap: "wrap",
-            justifyContent: "flex-end",
-            alignItems: "center",
-            gap: 1.5,
-          }}
-        >
-          <Button
-            variant="outlined"
-            size="small"
-            disableElevation
-            disabled={isOptimizing}
-            onClick={() => handleOptimize()}
-            startIcon={
-              isOptimizing
-                ? <CircularProgress size={12} color="inherit" />
-                : <AutoFixHighIcon sx={{ fontSize: 14 }} />
-            }
-            sx={{
-              fontWeight: 800,
-              borderRadius: 2,
-              fontSize: "0.75rem",
-              borderColor: "rgba(129, 140, 248, 0.35)",
-              color: "primary.light",
-              "&:hover": {
-                borderColor: "primary.light",
-                bgcolor: "rgba(129, 140, 248, 0.08)",
-              },
-            }}
-          >
-            {isOptimizing ? "Optimizing…" : "Optimize"}
-          </Button>
-          <SurplusTargetPill />
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              gap: 1,
-              px: 1,
-              py: 0.5,
-              borderRadius: 2,
-              bgcolor: "rgba(15, 23, 42, 0.5)",
-              border: "1px solid rgba(129, 140, 248, 0.15)",
-            }}
-          >
-            <IconButton
-              onClick={prevMonth}
-              sx={{ color: "primary.light", "&:hover": { bgcolor: "rgba(129, 140, 248, 0.18)" } }}
-            >
-              <NavigateBeforeIcon sx={{ fontSize: 28 }} />
-            </IconButton>
-            <Box sx={{ minWidth: 140, textAlign: "center" }}>
-              <Typography
-                sx={{
-                  fontWeight: 800,
-                  color: "white",
-                  fontSize: "0.95rem",
-                  letterSpacing: 0.3,
-                  lineHeight: 1.2,
-                }}
-              >
-                {monthLabel}
-              </Typography>
-              {viewYear === today.getFullYear() && viewMonth === today.getMonth() && (
-                <Typography
-                  sx={{
-                    fontSize: "0.6rem",
-                    fontWeight: 900,
-                    letterSpacing: "1px",
-                    textTransform: "uppercase",
-                    color: "primary.light",
-                    mt: 0.3,
-                  }}
-                >
-                  Current Month
-                </Typography>
-              )}
-            </Box>
-            <IconButton
-              onClick={nextMonth}
-              sx={{ color: "primary.light", "&:hover": { bgcolor: "rgba(129, 140, 248, 0.18)" } }}
-            >
-              <NavigateNextIcon sx={{ fontSize: 28 }} />
-            </IconButton>
-          </Box>
-        </Box>
-
-        <CashFlowOverview
-          settings={effectiveSettings}
-          bills={bills}
-          personalBills={personalBills}
-          incomes={incomes}
-          incomeOverrides={incomeOverrides}
-          billOverrides={billOverrides}
-          viewYear={viewYear}
-          viewMonth={viewMonth}
-          splits={splits}
-        />
-        <BillsOverview
-          bills={bills}
-          billOverrides={billOverrides}
-          settings={effectiveSettings}
-          viewYear={viewYear}
-          viewMonth={viewMonth}
-          splits={splits}
-        />
-        <PersonalOverview
-          personalBills={personalBills}
-          bills={bills}
-          incomes={incomes}
-          incomeOverrides={incomeOverrides}
-          billOverrides={billOverrides}
-          settings={effectiveSettings}
-          viewYear={viewYear}
-          viewMonth={viewMonth}
-          splits={splits}
-        />
-      </Box>
-
-      {/* ── Yearly overview section ── */}
-      <Box
-        sx={{
-          p: 3,
-          borderRadius: 4,
-          border: "1px solid rgba(129, 140, 248, 0.12)",
-          bgcolor: "rgba(30, 41, 59, 0.6)",
-        }}
-      >
-        <YearlyOverview yearlyCosts={yearlyCosts} months={SHORT_MONTHS} />
-      </Box>
+      {/* ── The pay weeks ── */}
+      {model && (
+        <OverviewBoard model={model} targetCents={targetSurplusCents} monthName={MONTHS[viewMonth]} yearly={yearlySection} />
+      )}
 
       <Snackbar
         open={toastOpen}
@@ -844,7 +640,6 @@ export function OverviewPage() {
           {toastMsg}
         </Alert>
       </Snackbar>
-
-    </Box>
+    </Page>
   );
 }

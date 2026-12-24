@@ -2,7 +2,7 @@
 
 The pictures the Android app's launcher icon and splash screen are made from.
 They are the app's logo (`resources/icon.svg`) without its rounded tile, on the
-app's canvas colour `#0f172a`.
+app's canvas colour `#15161a`.
 
 | File | Becomes |
 | --- | --- |

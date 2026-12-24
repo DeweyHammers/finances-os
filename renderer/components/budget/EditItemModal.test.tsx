@@ -86,7 +86,7 @@ describe("EditItemModal", () => {
         onClose={vi.fn()}
       />,
     );
-    const field = screen.getByLabelText("Display Name") as HTMLInputElement;
+    const field = screen.getByLabelText("Name") as HTMLInputElement;
     expect(field).not.toBeDisabled();
     fireEvent.change(field, { target: { value: "  Emergency fund " } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));

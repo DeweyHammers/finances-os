@@ -35,6 +35,7 @@ import {
 import BoltIcon from "@mui/icons-material/Bolt";
 import { toCents, formatMoney } from "../../lib/cents";
 import { CancelButton } from "../shared/CancelButton";
+import { HAIRLINE_BORDER, UI } from "../../lib/ui";
 import { PayPeriod } from "../../lib/pay-period-utils";
 
 export interface AssignTargetOption {
@@ -56,9 +57,9 @@ interface AssignMoneyPopoverProps {
 }
 
 const availableColor = (cents: number): string => {
-  if (cents < 0) return "#f43f5e";
-  if (cents > 0) return "#3DBC83";
-  return "rgba(255,255,255,0.45)";
+  if (cents < 0) return UI.negative;
+  if (cents > 0) return UI.accent;
+  return UI.textMuted;
 };
 
 export const AssignMoneyPopover = ({
@@ -101,8 +102,11 @@ export const AssignMoneyPopover = ({
       open={open}
       anchorEl={anchorEl}
       onClose={onClose}
-      anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-      transformOrigin={{ vertical: "top", horizontal: "center" }}
+      // Under the right end of the Ready-to-assign bar, where its Assign
+      // button is (the bar spans the page since the Dec 2026 redesign; a
+      // popover centred under it opened far from the button).
+      anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+      transformOrigin={{ vertical: "top", horizontal: "right" }}
       slotProps={{
         paper: {
           sx: {
@@ -111,14 +115,14 @@ export const AssignMoneyPopover = ({
             width: "min(360px, calc(100vw - 32px))",
             bgcolor: "background.paper",
             backgroundImage: "none",
-            borderRadius: 2,
-            border: "1px solid rgba(255,255,255,0.08)",
+            borderRadius: UI.radius.surface,
+            border: `1px solid ${UI.hairlineStrong}`,
             mt: 1,
           },
         },
       }}
     >
-      <Box sx={{ display: "flex", borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
+      <Box sx={{ display: "flex", borderBottom: HAIRLINE_BORDER }}>
         {([
           { value: "auto" as const, label: "Auto", icon: <BoltIcon sx={{ fontSize: 18 }} /> },
           { value: "manually" as const, label: "Manually", icon: null },
@@ -134,11 +138,11 @@ export const AssignMoneyPopover = ({
               justifyContent: "center",
               gap: 0.75,
               cursor: "pointer",
-              fontWeight: 700,
+              fontWeight: 600,
               fontSize: "0.95rem",
-              color: tab === t.value ? "primary.light" : "rgba(255,255,255,0.5)",
+              color: tab === t.value ? UI.text : UI.textSecondary,
               borderBottom: "2px solid",
-              borderColor: tab === t.value ? "primary.light" : "transparent",
+              borderColor: tab === t.value ? UI.action : "transparent",
               userSelect: "none",
             }}
           >
@@ -151,7 +155,7 @@ export const AssignMoneyPopover = ({
       {tab === "manually" ? (
         <Box sx={{ p: 2.5, display: "flex", flexDirection: "column", gap: 2 }}>
           <TextField
-            label="Assign"
+            label="Amount"
             type="number"
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
@@ -180,10 +184,10 @@ export const AssignMoneyPopover = ({
               },
               paper: {
                 sx: {
-                  bgcolor: "#1e293b",
+                  bgcolor: UI.overlay,
                   backgroundImage: "none",
-                  border: "1px solid rgba(255,255,255,0.08)",
-                  borderRadius: 2,
+                  border: `1px solid ${UI.hairlineStrong}`,
+                  borderRadius: UI.radius.surface,
                 },
               },
               listbox: { sx: { maxHeight: 320, py: 0 } },
@@ -206,12 +210,10 @@ export const AssignMoneyPopover = ({
                 <ListSubheader
                   component="div"
                   sx={{
-                    bgcolor: "#1e293b",
-                    color: "rgba(255,255,255,0.45)",
-                    fontWeight: 700,
+                    bgcolor: UI.overlay,
+                    color: UI.textMuted,
+                    fontWeight: 600,
                     fontSize: "0.75rem",
-                    letterSpacing: 0.5,
-                    textTransform: "uppercase",
                     lineHeight: 1.5,
                     pt: 1.25,
                     pb: 0.25,
@@ -239,12 +241,12 @@ export const AssignMoneyPopover = ({
                     justifyContent: "space-between",
                     gap: 2,
                     alignItems: "center",
-                    "&:hover": { bgcolor: "rgba(129, 140, 248, 0.08)" },
+                    "&:hover": { bgcolor: UI.hover },
                   }}
                 >
                   <Typography
                     sx={{
-                      color: "white",
+                      color: UI.text,
                       fontWeight: 500,
                       fontSize: "0.9rem",
                       overflow: "hidden",
@@ -257,7 +259,7 @@ export const AssignMoneyPopover = ({
                   <Typography
                     sx={{
                       color: availableColor(option.availableCents),
-                      fontWeight: 700,
+                      fontWeight: 600,
                       fontSize: "0.85rem",
                       fontVariantNumeric: "tabular-nums",
                       flexShrink: 0,
@@ -276,7 +278,7 @@ export const AssignMoneyPopover = ({
               disableElevation
               onClick={handleManualAssign}
               disabled={!destOption || !amount || toCents(amount) <= 0}
-              sx={{ fontWeight: 800, borderRadius: 2 }}
+             
             >
               Assign
             </Button>
@@ -291,13 +293,11 @@ export const AssignMoneyPopover = ({
           <Typography
             variant="caption"
             sx={{
-              fontWeight: 800,
+              fontWeight: 700,
               color: "text.secondary",
-              letterSpacing: 1,
-              textTransform: "uppercase",
             }}
           >
-            Auto-Assign for Pay Week
+            Auto-assign for pay week
           </Typography>
           {periods.length === 0 ? (
             <Typography sx={{ color: "text.secondary", fontSize: "0.85rem" }}>
@@ -308,33 +308,25 @@ export const AssignMoneyPopover = ({
               {periods.map((p) => (
                 <Button
                   key={p.key}
-                  variant="outlined"
+                  // The popover's one action, so it is the filled button. (It wore
+                  // the pay week's own colour, and week 5's amber read as a warning.)
+                  variant="contained"
                   onClick={() => handleAutoAssign(p)}
                   sx={{
-                    fontWeight: 800,
-                    color: p.color,
-                    borderColor: p.isCurrent ? p.color : `${p.color}50`,
-                    bgcolor: p.isCurrent ? `${p.color}18` : `${p.color}08`,
                     py: 1.25,
                     display: "flex",
                     flexDirection: "column",
                     gap: 0.25,
                     lineHeight: 1.3,
-                    "&:hover": {
-                      bgcolor: `${p.color}25`,
-                      borderColor: p.color,
-                    },
                   }}
                 >
                   {p.label}
                   <Typography
                     component="span"
                     sx={{
-                      fontSize: "0.7rem",
-                      fontWeight: 600,
-                      color: p.color,
+                      fontSize: "0.75rem",
+                      fontWeight: 500,
                       opacity: 0.75,
-                      textTransform: "none",
                     }}
                   >
                     {p.dateRange}

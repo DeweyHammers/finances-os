@@ -31,6 +31,7 @@ import { notifyLocalWrite } from "../../lib/use-connection-status";
 import { resolveItemDisplay } from "../../lib/budget-display";
 import { ruleQuestionAfterEdit, type EditedValues } from "../../lib/bank-inbox";
 import type { BankRuleRow, LedgerRow } from "../../lib/bank-matching";
+import { UI } from "../../lib/ui";
 
 interface BankRuleQuestionProps {
   /** The row as it was before the edit form saved it. */
@@ -95,24 +96,24 @@ export const BankRuleQuestion = ({ before, saved, onToast, onDone }: BankRuleQue
   };
 
   return (
-    <Dialog
-      open
-      onClose={saving ? undefined : onDone}
-      maxWidth="xs"
-      fullWidth
-      transitionDuration={{ enter: 225, exit: 0 }}
-      slotProps={{ paper: { sx: { borderRadius: 2, bgcolor: "background.paper", backgroundImage: "none" } } }}
-    >
-      <DialogTitle sx={{ fontWeight: 800, fontSize: "1.2rem", pb: 1 }}>Use this from now on?</DialogTitle>
-      <DialogContent>
-        <DialogContentText sx={{ color: "text.secondary", lineHeight: 1.6 }}>{question.body}</DialogContentText>
+    // A small question, drawn like the app's confirm boxes
+    // (shared/ConfirmDeleteDialog.tsx): the question and its sentence stand
+    // together on the dialog's own surface and only the buttons have a band.
+    // So the title undoes the theme's band ("&&&": the theme forces the
+    // band's vertical paddings with "&&").
+    <Dialog open onClose={saving ? undefined : onDone} maxWidth="xs" fullWidth transitionDuration={{ enter: 225, exit: 0 }}>
+      <DialogTitle sx={{ bgcolor: "transparent", borderBottom: "none", fontSize: "1rem", fontWeight: 600, px: 3, "&&&": { pt: 3, pb: 0 } }}>
+        Use this from now on?
+      </DialogTitle>
+      <DialogContent sx={{ px: 3, "&&&": { pt: 1, pb: 3 } }}>
+        <DialogContentText sx={{ color: UI.textSecondary, fontSize: "0.875rem", lineHeight: 1.5 }}>{question.body}</DialogContentText>
       </DialogContent>
-      <DialogActions sx={{ px: 3, gap: 1 }}>
-        {/* Not the rose Cancel button: "just this one" is an ordinary answer, not a way out. */}
-        <Button onClick={onDone} disabled={saving} size="small" sx={{ fontWeight: 700, textTransform: "none", color: "text.secondary", whiteSpace: "nowrap" }}>
+      <DialogActions sx={{ px: 3, gap: 0.25 }}>
+        {/* The quiet outlined button, like Cancel: "just this one" is an ordinary answer. */}
+        <Button variant="outlined" onClick={onDone} disabled={saving}>
           Just this one
         </Button>
-        <Button variant="contained" size="small" disableElevation onClick={yes} disabled={saving} sx={{ px: 2, borderRadius: 1.5, fontWeight: 700, textTransform: "none", whiteSpace: "nowrap" }}>
+        <Button variant="contained" onClick={yes} disabled={saving}>
           Yes, from now on
         </Button>
       </DialogActions>

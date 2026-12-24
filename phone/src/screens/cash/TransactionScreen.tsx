@@ -29,7 +29,6 @@ import {
   Alert,
   Box,
   Button,
-  ButtonBase,
   Chip,
   CircularProgress,
   Dialog,
@@ -43,10 +42,11 @@ import {
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
-import NavigateNextIcon from "@mui/icons-material/NavigateNext";
-import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
+import ReceiptLongIcon from "@mui/icons-material/ReceiptLongOutlined";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { UI } from "../../../../renderer/lib/ui";
 import { ConnectionGate, ScreenMessage, SkeletonRows } from "../../components/ConnectionGate";
+import { PickerField } from "../../components/PickerField";
 import { useAccounts, useCategoryNames, usePayees, useTransactions } from "../../data/cash";
 import { failureText } from "../../data/failure-text";
 import { useWriter } from "../../data/queries";
@@ -63,13 +63,13 @@ import {
   suggestPayees,
   type PhoneTransactionForm,
 } from "../../data/transaction-form";
+import { bigButtonSx, pinnedBarSx, subSx } from "../../ui";
 import { useBackHandler } from "../../use-android-back";
 import { CategoryPicker } from "./CategoryPicker";
 import { useKeepFieldVisible } from "./use-keep-field-visible";
 
-const OUTFLOW = "#f43f5e";
-const INFLOW = "#3DBC83";
-const AMBER = "#fbbf24";
+/** A tappable suggestion under a field (a recent payee, the memo "Income"): a neutral pill, a thumb high. */
+const suggestionChipSx = { height: 36, px: 0.5, fontSize: "0.8125rem", fontWeight: 500, bgcolor: UI.neutral, color: UI.text } as const;
 
 export function TransactionScreen() {
   const { transactionId } = useParams();
@@ -154,7 +154,6 @@ export function TransactionScreen() {
 
   const set = (patch: Partial<PhoneTransactionForm>) => setForm((prev) => (prev ? { ...prev, ...patch } : prev));
   const out = form.direction === "out";
-  const accent = out ? OUTFLOW : INFLOW;
   const problem = formProblem(form);
   const knownPayee = findPayeeByName(payees.data!, form.payeeText);
   const newPayeeName = form.payeeText.trim() && !knownPayee ? form.payeeText.trim() : null;
@@ -191,7 +190,15 @@ export function TransactionScreen() {
   };
 
   return (
-    <Box component="form" ref={setFormEl} noValidate onSubmit={(e) => (e.preventDefault(), void save())} sx={{ display: "flex", flexDirection: "column", gap: 2, minHeight: "100%" }}>
+    <Box
+      component="form"
+      ref={setFormEl}
+      noValidate
+      onSubmit={(e) => (e.preventDefault(), void save())}
+      // 18px between fields: each carries its label in its top edge, so they need the room to stay apart.
+      sx={{ display: "flex", flexDirection: "column", gap: 2.25, pt: 1.25, minHeight: "100%" }}
+    >
+      {/* Which way the money went: a two-part switch, the chosen side lifted on a neutral ground. */}
       <ToggleButtonGroup
         exclusive
         fullWidth
@@ -200,9 +207,8 @@ export function TransactionScreen() {
         onChange={(_e, direction) => direction && set({ direction, categoryItemId: direction === "in" ? null : form.categoryItemId })}
         aria-label="Money out or in"
         sx={{
-          "& .MuiToggleButton-root": { minHeight: 48, fontWeight: 700, textTransform: "none", fontSize: "0.95rem", color: "text.secondary", borderColor: "rgba(148, 163, 184, 0.25)" },
-          "& .MuiToggleButton-root.Mui-selected": { color: accent, bgcolor: `${accent}1f`, borderColor: `${accent}80` },
-          "& .MuiToggleButton-root.Mui-selected:hover": { bgcolor: `${accent}29` },
+          "& .MuiToggleButton-root": { minHeight: 48, fontSize: "0.9375rem", borderRadius: UI.radius.card },
+          "& .MuiToggleButton-root.Mui-selected": { fontWeight: 600 },
         }}
       >
         <ToggleButton value="out">Outflow</ToggleButton>
@@ -217,16 +223,19 @@ export function TransactionScreen() {
         fullWidth
         placeholder="0.00"
         error={triedToSave && problem === "Enter an amount."}
+        // The one large number of the form. Less padding than the other fields, so it is not much taller than they are.
+        sx={{ "& .MuiOutlinedInput-input": { paddingTop: "12px", paddingBottom: "12px" } }}
         slotProps={{
           inputLabel: { shrink: true },
           htmlInput: { inputMode: "decimal", "aria-label": "Amount", autoComplete: "off" },
           input: {
             startAdornment: (
               <InputAdornment position="start">
-                <Typography sx={{ fontSize: "1.5rem", fontWeight: 800, color: accent }}>{out ? "-$" : "+$"}</Typography>
+                {/* Money out is the ordinary case and plain; money in is the one that is marked. */}
+                <Typography sx={{ fontSize: "1.5rem", fontWeight: 700, color: out ? UI.textSecondary : UI.positive }}>{out ? "-$" : "+$"}</Typography>
               </InputAdornment>
             ),
-            sx: { fontSize: "1.5rem", fontWeight: 800, fontVariantNumeric: "tabular-nums" },
+            sx: { fontSize: "1.5rem", fontWeight: 700, letterSpacing: "-0.01em", fontVariantNumeric: "tabular-nums" },
           },
         }}
       />
@@ -243,56 +252,31 @@ export function TransactionScreen() {
         {/* Recent payees while the field is empty, matches while typing. Shown whether or not the
             field has focus: hiding them on blur would take them away under the finger that taps one. */}
         {suggestions.length > 0 && (
-          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 1 }}>
+          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, mt: 1.25 }}>
             {suggestions.map((payee) => (
-              <Chip
-                key={payee.id}
-                label={payee.name}
-                data-testid="payee-suggestion"
-                onClick={() => set({ payeeText: payee.name })}
-                sx={{ height: 36, borderRadius: 2, fontSize: "0.85rem", bgcolor: "background.paper", border: "1px solid rgba(148, 163, 184, 0.2)" }}
-              />
+              <Chip key={payee.id} label={payee.name} data-testid="payee-suggestion" onClick={() => set({ payeeText: payee.name })} sx={suggestionChipSx} />
             ))}
           </Box>
         )}
         {newPayeeName && (
-          <Typography sx={{ mt: 0.75, fontSize: "0.8rem", color: "text.secondary" }}>
+          <Typography sx={{ ...subSx, mt: 1 }}>
             New payee: &ldquo;{newPayeeName}&rdquo; is added when you save.
           </Typography>
         )}
       </Box>
 
       {out ? (
-        <Box>
-          <ButtonBase
-            onClick={() => setPickingCategory(true)}
-            aria-label="Category"
-            data-testid="category-field"
-            sx={{
-              width: "100%",
-              minHeight: 56,
-              px: 1.75,
-              display: "flex",
-              alignItems: "center",
-              gap: 1,
-              textAlign: "left",
-              borderRadius: 1,
-              border: "1px solid",
-              borderColor: triedToSave && problem === "Pick a category." ? OUTFLOW : "rgba(255, 255, 255, 0.23)",
-            }}
-          >
-            <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Typography sx={{ fontSize: "0.72rem", color: "text.secondary" }}>Category</Typography>
-              <Typography sx={{ fontSize: "1rem", fontWeight: categoryName ? 600 : 500, color: categoryName ? "text.primary" : AMBER, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                {categoryName ?? "Pick a category"}
-              </Typography>
-            </Box>
-            <NavigateNextIcon sx={{ color: "text.secondary" }} />
-          </ButtonBase>
-        </Box>
+        <PickerField
+          label="Category"
+          value={categoryName ?? null}
+          placeholder="Pick a category"
+          error={triedToSave && problem === "Pick a category."}
+          onClick={() => setPickingCategory(true)}
+          testId="category-field"
+        />
       ) : (
-        <Typography sx={{ fontSize: "0.85rem", color: "text.secondary", px: 0.5 }}>
-          An inflow goes to <Box component="span" sx={{ color: AMBER, fontWeight: 700 }}>Ready to Assign</Box>, the money the plan hands out.
+        <Typography sx={{ ...subSx, mt: 0, px: 0.5 }}>
+          An inflow goes to <Box component="span" sx={{ color: UI.accentText, fontWeight: 500 }}>Ready to Assign</Box>, the money the plan hands out.
         </Typography>
       )}
 
@@ -307,14 +291,9 @@ export function TransactionScreen() {
         />
         {/* The Plan recognises a paycheck by this memo (see CLAUDE.md → "Payday gating"). */}
         {!out && form.memo.trim().toLowerCase() !== "income" && (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
-            <Chip
-              label="Income"
-              data-testid="memo-income"
-              onClick={() => set({ memo: "Income" })}
-              sx={{ height: 36, borderRadius: 2, fontSize: "0.85rem", bgcolor: "background.paper", border: "1px solid rgba(148, 163, 184, 0.2)" }}
-            />
-            <Typography sx={{ fontSize: "0.8rem", color: "text.secondary" }}>Use this memo for a paycheck.</Typography>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1.25 }}>
+            <Chip label="Income" data-testid="memo-income" onClick={() => set({ memo: "Income" })} sx={suggestionChipSx} />
+            <Typography sx={{ ...subSx, mt: 0 }}>Use this memo for a paycheck.</Typography>
           </Box>
         )}
       </Box>
@@ -340,7 +319,7 @@ export function TransactionScreen() {
           slotProps={{ inputLabel: { shrink: true }, htmlInput: { "aria-label": "Account" } }}
         >
           {accountChoices.map((account) => (
-            <MenuItem key={account.id} value={account.id} sx={{ minHeight: 48 }}>
+            <MenuItem key={account.id} value={account.id}>
               {account.name}
             </MenuItem>
           ))}
@@ -348,45 +327,26 @@ export function TransactionScreen() {
       </Box>
 
       {error && (
-        <Alert severity="error" sx={{ borderRadius: 2 }} data-testid="form-error">
+        <Alert severity="error" data-testid="form-error">
           {error}
         </Alert>
       )}
 
       {editingId && (
-        <Button color="error" onClick={() => setConfirmingDelete(true)} disabled={busy !== null} sx={{ minHeight: 44, alignSelf: "center", textTransform: "none", fontWeight: 700 }}>
+        <Button color="error" onClick={() => setConfirmingDelete(true)} disabled={busy !== null} sx={{ alignSelf: "center" }}>
           Delete transaction
         </Button>
       )}
 
-      {/* Pinned to the bottom edge of the screen (above the keyboard when it is open). The negative
-          margins undo the page's own padding so the bar runs edge to edge.
-          `bottom` is MINUS that padding for the same reason: a sticky element stops at the scrolling
-          area's padding, not at its edge, so `bottom: 0` left a 16px strip under the bar where the
-          form showed through — seen on the phone as a gap between Save and the keyboard. */}
-      <Box
-        ref={saveBarRef}
-        sx={{
-          position: "sticky",
-          bottom: (theme) => `calc(-1 * ${theme.spacing(2)})`,
-          mt: "auto",
-          mx: -2,
-          mb: -2,
-          px: 2,
-          pt: 1.5,
-          pb: "calc(12px + env(safe-area-inset-bottom))",
-          bgcolor: "background.default",
-          borderTop: "1px solid rgba(148, 163, 184, 0.14)",
-          zIndex: 1,
-        }}
-      >
+      {/* Pinned to the bottom edge of the screen, above the keyboard when it is open (ui.ts → pinnedBarSx has the why of its margins). */}
+      <Box ref={saveBarRef} sx={pinnedBarSx}>
         {triedToSave && problem && (
-          <Typography data-testid="form-problem" sx={{ fontSize: "0.82rem", color: AMBER, mb: 1, textAlign: "center" }}>
+          <Typography data-testid="form-problem" sx={{ fontSize: "0.8125rem", color: UI.warning, mb: 1, textAlign: "center" }}>
             {problem}
           </Typography>
         )}
-        <Button type="submit" variant="contained" disableElevation fullWidth disabled={busy !== null} sx={{ minHeight: 52, borderRadius: 2, fontWeight: 800, fontSize: "1rem", textTransform: "none" }}>
-          {busy === "save" ? <CircularProgress size={22} sx={{ color: "inherit" }} /> : editingId ? "Save changes" : "Save transaction"}
+        <Button type="submit" variant="contained" fullWidth disabled={busy !== null} sx={bigButtonSx}>
+          {busy === "save" ? <CircularProgress size={22} sx={{ color: "inherit" }} /> : "Save"}
         </Button>
       </Box>
 
@@ -401,17 +361,17 @@ export function TransactionScreen() {
       />
 
       <Dialog open={confirmingDelete} onClose={() => busy === null && setConfirmingDelete(false)} fullWidth maxWidth="xs">
-        <DialogTitle sx={{ fontWeight: 800 }}>Delete this transaction?</DialogTitle>
+        <DialogTitle>Delete this transaction?</DialogTitle>
         <DialogContent>
-          <Typography sx={{ color: "text.secondary", fontSize: "0.95rem" }}>
+          <Typography sx={{ color: UI.textSecondary, fontSize: "0.9375rem" }}>
             It is removed from the account and from the plan&apos;s numbers, on this phone and on the desktop app. This can&apos;t be undone.
           </Typography>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setConfirmingDelete(false)} disabled={busy !== null} sx={{ minHeight: 44 }}>
+          <Button onClick={() => setConfirmingDelete(false)} disabled={busy !== null}>
             Cancel
           </Button>
-          <Button color="error" variant="contained" disableElevation onClick={() => void remove()} disabled={busy !== null} sx={{ minHeight: 44 }}>
+          <Button color="error" variant="contained" onClick={() => void remove()} disabled={busy !== null}>
             {busy === "delete" ? "Deleting…" : "Delete"}
           </Button>
         </DialogActions>

@@ -49,6 +49,12 @@ export interface PlanItemView {
   item: BudgetItem;
   /** The desktop row's label: "Streaming ($15.00 - 4th)", "Gas ($40.00)", "Vacation". */
   label: string;
+  /**
+   * The same label in the two lines a phone row draws it in: the name
+   * ("Streaming") and, when the label says more, the rest ("$15.00 · 4th").
+   */
+  name: string;
+  detail: string | null;
   /** The ⚠ badge and its sentence (describePlanSync). */
   badge: PlanSyncBadge;
   /** "Not charged · Nov 10" when a payment in view is marked not charged, else null. */
@@ -81,6 +87,20 @@ export interface PlanView {
 }
 
 /**
+ * A Plan label as the phone's two lines. The desktop writes one line, the
+ * name with its amount and due day in brackets ("Streaming ($15.00 - 4th)");
+ * a phone row is narrower and has a second line for exactly that. Only the
+ * arrangement differs: the words are cut out of the desktop's own label, so
+ * the two apps cannot name an envelope differently. A label that is not "the
+ * name, then brackets" (a custom item, a bill that is gone) is the name alone.
+ */
+export function splitPlanLabel(name: string, label: string): { name: string; detail: string | null } {
+  const open = `${name} (`;
+  if (!name || !label.startsWith(open) || !label.endsWith(")")) return { name: label, detail: null };
+  return { name, detail: label.slice(open.length, -1).replace(" - ", " · ") };
+}
+
+/**
  * The Plan of the month `today` is in, arranged for the phone. The rows go
  * straight into `buildPlan` (the desktop's calculations in the desktop's
  * order); what is added here is only arrangement — the label, badge and note
@@ -89,14 +109,18 @@ export interface PlanView {
 export function buildPlanView(rows: PlanRows, today: Date): PlanView {
   const model = buildPlan(rows, today);
 
-  const viewOf = (item: BudgetItem): PlanItemView => ({
-    item,
+  const viewOf = (item: BudgetItem): PlanItemView => {
     // Bills at what the payment this view still saves for costs, as the
     // desktop's rows show them (model.displayBills).
-    label: resolveItemDisplay(item, model.displayBills, rows.personals as any[]).displayName,
-    badge: describePlanSync(item, model.periods, today),
-    notCharged: notChargedNote(item),
-  });
+    const display = resolveItemDisplay(item, model.displayBills, rows.personals as any[]);
+    return {
+      item,
+      label: display.displayName,
+      ...splitPlanLabel(display.liveName, display.displayName),
+      badge: describePlanSync(item, model.periods, today),
+      notCharged: notChargedNote(item),
+    };
+  };
 
   const groups = model.groups.map((group): PlanGroupView => {
     const itemsById = new Map(group.items.map((item) => [item.id, item]));

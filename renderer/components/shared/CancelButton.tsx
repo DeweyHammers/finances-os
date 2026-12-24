@@ -1,12 +1,14 @@
 "use client";
 
 /**
- * CancelButton — themed rose-red Cancel button used across every modal.
+ * CancelButton — the Cancel button of every dialog.
  *
- * Thin wrapper around MUI Button that locks in the app's cancel styling
- * (rose-500 text, transparent bg, subtle rose tint on hover). `color` is
- * omitted from the props type because it's fixed. `sx` overrides are merged
- * on top so callers can still tweak spacing per-usage.
+ * The quiet second choice beside a dialog's filled button: the theme's
+ * outlined button (neutral edge, light text, 40px). Until the graphite
+ * redesign (Dec 23 2026) it was a rose text button, which put the colour of
+ * "delete" on the one button that changes nothing. `color` is left out of the
+ * props because it is fixed; `sx` and every other Button prop pass through
+ * (a caller can still say `size="small"` or `variant="text"`).
  */
 
 import { Button, ButtonProps } from "@mui/material";
@@ -16,20 +18,8 @@ interface CancelButtonProps extends Omit<ButtonProps, "color"> {
   children?: ReactNode;
 }
 
-export const CancelButton = ({ children = "Cancel", sx, ...rest }: CancelButtonProps) => (
-  <Button
-    {...rest}
-    sx={{
-      fontWeight: 700,
-      textTransform: "none",
-      color: "#f43f5e",
-      "&:hover": {
-        bgcolor: "rgba(244, 63, 94, 0.08)",
-        color: "#fb7185",
-      },
-      ...sx,
-    }}
-  >
+export const CancelButton = ({ children = "Cancel", ...rest }: CancelButtonProps) => (
+  <Button variant="outlined" {...rest}>
     {children}
   </Button>
 );

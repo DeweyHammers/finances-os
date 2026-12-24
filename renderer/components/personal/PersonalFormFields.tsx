@@ -21,6 +21,7 @@ import {
 } from "@mui/material";
 import { UseFormReturn } from "react-hook-form";
 import { FieldLabel, FormSection, FormSectionNote } from "../shared/FormSection";
+import { FORM_TOGGLE_GROUP_SX } from "../shared/form-dialog";
 import { getOrdinal } from "../../lib/date-utils";
 
 interface PersonalFormFieldsProps {
@@ -108,27 +109,12 @@ export const PersonalFormFields = ({ formProps }: PersonalFormFieldsProps) => {
             ? `Once a month, on the ${dayNumber}${getOrdinal(dayNumber)}.`
             : "Once a month, on the day you enter.";
 
-  const toggleBtnSx = {
-    flex: 1,
-    color: "text.secondary",
-    borderColor: "rgba(129,140,248,0.2)",
-    fontSize: "0.8rem",
-    fontWeight: 700,
-    py: 0.75,
-    textTransform: "none",
-    "&.Mui-selected": {
-      color: "#818cf8",
-      bgcolor: "rgba(129,140,248,0.15)",
-      borderColor: "rgba(129,140,248,0.5)",
-    },
-  };
-
   return (
     <Grid container spacing={2}>
       <Grid size={{ xs: 12 }}>
         <TextField
           {...register("name", { required: "Required" })}
-          label="Personal Bill Name"
+          label="Name"
           fullWidth
           variant="outlined"
           slotProps={{ inputLabel: { shrink: true } }}
@@ -140,7 +126,7 @@ export const PersonalFormFields = ({ formProps }: PersonalFormFieldsProps) => {
       <Grid size={{ xs: 12 }}>
         <TextField
           {...register("amount", { required: "Required", valueAsNumber: true })}
-          label={cadence === "SPLIT" ? "Monthly Total" : "Amount"}
+          label={cadence === "SPLIT" ? "Monthly total" : "Amount"}
           type="number"
           fullWidth
           variant="outlined"
@@ -161,35 +147,31 @@ export const PersonalFormFields = ({ formProps }: PersonalFormFieldsProps) => {
           captions with toggles under the amount until Nov 25 2026. */}
       <Grid size={{ xs: 12 }}>
         <FormSection
-          title="WHEN IT COMES OUT"
+          title="When it comes out"
           description="Once a month, every pay week, or one monthly total spread over the pay weeks."
           footer={<FormSectionNote>{scheduleSentence}</FormSectionNote>}
         >
-          <FieldLabel>CADENCE</FieldLabel>
+          <FieldLabel>Cadence</FieldLabel>
           <ToggleButtonGroup
             value={cadence}
             exclusive
             onChange={handleCadenceChange}
-            size="small"
-            fullWidth
-            sx={{ "& .MuiToggleButton-root": toggleBtnSx }}
+            sx={FORM_TOGGLE_GROUP_SX}
           >
-            <ToggleButton value="FIXED">Fixed Week / Day</ToggleButton>
-            <ToggleButton value="REPEAT">Every Pay Week</ToggleButton>
-            <ToggleButton value="SPLIT">Split Monthly</ToggleButton>
+            <ToggleButton value="FIXED">Fixed week / day</ToggleButton>
+            <ToggleButton value="REPEAT">Every pay week</ToggleButton>
+            <ToggleButton value="SPLIT">Split monthly</ToggleButton>
           </ToggleButtonGroup>
 
           {/* Schedule picker — only when Fixed cadence */}
           {cadence === "FIXED" && (
             <Box sx={{ mt: 2 }}>
-              <FieldLabel>SCHEDULE</FieldLabel>
+              <FieldLabel>Schedule</FieldLabel>
               <ToggleButtonGroup
                 value={scheduleValue}
                 exclusive
                 onChange={handleScheduleChange}
-                size="small"
-                fullWidth
-                sx={{ "& .MuiToggleButton-root": toggleBtnSx }}
+                sx={FORM_TOGGLE_GROUP_SX}
               >
                 <ToggleButton value={1}>Week 1</ToggleButton>
                 <ToggleButton value={2}>Week 2</ToggleButton>
@@ -199,6 +181,9 @@ export const PersonalFormFields = ({ formProps }: PersonalFormFieldsProps) => {
               </ToggleButtonGroup>
 
               {scheduleValue === DAY_MODE_SENTINEL && (
+                // In a box of its own for the space above it: 20px, so the
+                // label notched into the field's top edge clears the buttons.
+                <Box sx={{ mt: 2.5 }}>
                 <TextField
                   {...register("dueDate", {
                     required: "Required",
@@ -206,15 +191,15 @@ export const PersonalFormFields = ({ formProps }: PersonalFormFieldsProps) => {
                     min: 1,
                     max: 31,
                   })}
-                  label="Day of Month (1–31)"
+                  label="Day of month (1–31)"
                   type="number"
                   fullWidth
                   variant="outlined"
                   slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "numeric" } }}
                   error={!!errors.dueDate}
                   helperText={errors.dueDate?.message as any}
-                  sx={{ mt: 2 }}
                 />
+                </Box>
               )}
             </Box>
           )}

@@ -1,84 +1,86 @@
 "use client";
 
 /**
- * PersonalList — DataGrid table of Personal expense records (Settings > Personal).
+ * PersonalList — the table of Personal expenses (the /Personal page).
  *
  * Personal items model non-bill recurring spending (Gas, Spending, etc.). Each row
- * lands in one of four cadences, rendered as chips in the Schedule column:
- *   - Split Monthly  (splitAcrossWeeks): monthly total spread across pay weeks
- *   - Every Week     (repeatWeekly):     flat per-pay-week amount
+ * lands in one of four cadences, shown in the Schedule column (the pay-week
+ * cadences as a pill, a plain day of the month as grey text):
+ *   - Split monthly  (splitAcrossWeeks): monthly total spread across pay weeks
+ *   - Every week     (repeatWeekly):     flat per-pay-week amount
  *   - Week N         (weekOfMonth):      one-shot in the Nth pay week
  *   - Due <day>      (dueDate):          one-shot on a specific day-of-month
+ *
+ * Beside the title stand the count and what they come to THIS month — the
+ * Overview's Personal tile (lib/overview-model.ts → personalMonthlyTotal): an
+ * "Every week" amount counts once per pay week the month has, which is why
+ * the page reads the incomes (the primary one's payday decides that number).
  */
 
 import { useMemo } from "react";
 import { GridColDef } from "@mui/x-data-grid";
 import { Box, Typography } from "@mui/material";
+import { useList } from "@refinedev/core";
 import { PersonalCreate } from "./create";
 import { PersonalEdit } from "./edit";
-import { ResourceList } from "../shared/ResourceList";
-import PersonIcon from "@mui/icons-material/Person";
+import { ResourceList, listAmountSx, listFactSx, listNameSx } from "../shared/ResourceList";
+import PersonOutlineIcon from "@mui/icons-material/PersonOutlineOutlined";
 import { COSTS_EMPTY_WORDS, personalSchedule } from "../../lib/costs-model";
+import { personalMonthlyTotal, viewPayWeekCount } from "../../lib/overview-model";
+import { formatDollars } from "../../lib/cents";
+import { UI, pillSx } from "../../lib/ui";
+
+const quietList = { pagination: { mode: "off" as const }, successNotification: false as const, errorNotification: false as const };
 
 export const PersonalList = () => {
+  // Every personal expense and the incomes, for the count and the total
+  // beside the title (the grid's own rows are what the search left).
+  const { query: personalsQuery } = useList({ resource: "Personal", ...quietList });
+  const { query: incomesQuery } = useList({ resource: "Income", ...quietList });
+  const personals = personalsQuery.data?.data as any[] | undefined;
+  const incomes = incomesQuery.data?.data as any[] | undefined;
+  const note = useMemo(() => {
+    if (!personals || personals.length === 0 || !incomes) return undefined;
+    const now = new Date();
+    const primary = incomes.find((i) => i.isPrimary) ?? null;
+    const payWeeks = viewPayWeekCount(primary, now.getFullYear(), now.getMonth(), now);
+    return `· ${personals.length} · ${formatDollars(personalMonthlyTotal(personals, payWeeks))} a month`;
+  }, [personals, incomes]);
+
   const columns = useMemo<GridColDef[]>(
     () => [
       {
         field: "name",
-        headerName: "Bill Name",
-        flex: 1.5,
-        minWidth: 200,
-        renderCell: (params) => (
-          <Typography
-            sx={{ fontWeight: 600, color: "white", fontSize: "1rem" }}
-          >
-            {params.value}
-          </Typography>
-        ),
-      },
-      {
-        field: "amount",
-        headerName: "Amount",
-        type: "number",
-        width: 150,
-        renderCell: (params) => (
-          <Typography
-            sx={{ fontWeight: 700, color: "primary.light", fontSize: "1rem" }}
-          >
-            ${Number(params.value).toFixed(2)}
-          </Typography>
-        ),
+        // "Name", not "Bill Name": these are not bills (the header was copied
+        // from the Bills list).
+        headerName: "Name",
+        flex: 2,
+        minWidth: 180,
+        renderCell: (params) => <Typography sx={listNameSx}>{params.value}</Typography>,
       },
       {
         // Column is bound to `repeatWeekly` but the renderer inspects three fields to
         // decide which chip to draw. Precedence: split > weekly > weekOfMonth > dueDate.
         field: "repeatWeekly",
         headerName: "Schedule",
-        width: 180,
-        headerAlign: "center",
+        flex: 1.2,
+        minWidth: 130,
         renderCell: (params) => {
           // Which words, and whether they are a chip: lib/costs-model.ts (the
           // phone's Costs tab shows the same cadence).
           const schedule = personalSchedule(params.row);
-          const chipSx = {
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            width: "100%",
-            height: "100%",
-            bgcolor: "rgba(129,140,248,0.15)",
-            color: "#818cf8",
-            fontSize: "0.8rem",
-            fontWeight: 900,
-            borderLeft: "3px solid rgba(129,140,248,0.5)",
-          };
-          if (schedule.chip) return <Box sx={chipSx}>{schedule.text}</Box>;
-          return (
-            <Typography sx={{ color: "text.secondary", fontSize: "0.9rem" }}>
-              {schedule.text}
-            </Typography>
-          );
+          // A pill, like every other chip in the app (lib/ui.ts → pillSx).
+          if (schedule.chip) return <Box sx={pillSx("neutral")}>{schedule.text}</Box>;
+          return <Typography sx={listFactSx}>{schedule.text}</Typography>;
         },
+      },
+      {
+        field: "amount",
+        headerName: "Amount",
+        type: "number",
+        flex: 1.4,
+        minWidth: 130,
+        renderCell: (params) => <Typography sx={listAmountSx}>{formatDollars(params.value)}</Typography>,
       },
     ],
     [],
@@ -88,18 +90,15 @@ export const PersonalList = () => {
     <ResourceList
       resource="Personal"
       title="Personal"
+      itemName="personal expense"
+      note={note}
       columns={columns}
       createModal={PersonalCreate}
       editModal={PersonalEdit}
       emptyState={{
-        icon: <PersonIcon />,
-        accent: "#818cf8",
+        icon: <PersonOutlineIcon />,
+        accent: UI.personal,
         ...COSTS_EMPTY_WORDS.personal,
-      }}
-      gridSx={{
-        "& .MuiDataGrid-cell[data-field='repeatWeekly']": {
-          padding: 0,
-        },
       }}
     />
   );

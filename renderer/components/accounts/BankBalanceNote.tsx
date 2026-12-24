@@ -18,11 +18,11 @@
  * Bank page's tiles use too, so the two places cannot disagree.
  */
 import { Box, Typography } from "@mui/material";
-import WarningAmberIcon from "@mui/icons-material/WarningAmber";
+import WarningAmberOutlinedIcon from "@mui/icons-material/WarningAmberOutlined";
 import { useList } from "@refinedev/core";
 import { balanceDifferenceNote, checkBalance, type BalanceRow } from "../../lib/bank-balance";
 import { describeMoment, parseBankAccounts, type BankConnectionRow } from "../../lib/bank-connections";
-import { WARNING_AMBER } from "../../lib/constants";
+import { UI } from "../../lib/ui";
 
 interface BankBalanceNoteProps {
   /** The Account row (null while it loads). */
@@ -54,34 +54,36 @@ const FedAccountNote = ({ bankAccountId, transactions }: { bankAccountId: string
   const when = check.state === "differs" ? describeMoment(check.at) : null;
 
   return (
+    // One of the app's amber notices: a flat tinted card with an amber
+    // hairline (the bank inbox under it is the same family). The page's own
+    // gap spaces it from its neighbours, so it carries no margin.
     <Box
       role="status"
       data-testid="bank-balance-note"
       sx={{
         display: "flex",
         alignItems: "flex-start",
-        gap: 1.25,
-        mb: 2,
-        px: 1.75,
-        py: 1.25,
-        borderRadius: 2,
-        border: "1px solid rgba(251,191,36,0.35)",
-        bgcolor: "rgba(251,191,36,0.06)",
+        gap: 1.5,
+        px: 2.5,
+        py: 1.75,
+        borderRadius: UI.radius.surface,
+        border: `1px solid ${UI.warningBorder}`,
+        bgcolor: UI.warningGround,
         flexShrink: 0,
       }}
     >
-      <WarningAmberIcon sx={{ color: WARNING_AMBER, fontSize: "1.15rem", mt: "2px", flexShrink: 0 }} />
+      <WarningAmberOutlinedIcon sx={{ color: UI.warning, fontSize: 20, mt: "1px", flexShrink: 0 }} />
       <Box sx={{ minWidth: 0 }}>
-        <Typography sx={{ fontWeight: 700, fontSize: "0.88rem", color: WARNING_AMBER }}>
+        <Typography sx={{ fontWeight: 600, fontSize: "0.875rem", color: UI.warning }}>
           {note.headline}
           {when && (
-            <Box component="span" sx={{ fontWeight: 500, color: "text.secondary" }}>
+            <Box component="span" sx={{ fontWeight: 500, color: UI.textSecondary }}>
               {" "}
               · bank read {when}
             </Box>
           )}
         </Typography>
-        <Typography sx={{ fontSize: "0.78rem", color: "text.secondary", mt: 0.25 }}>{note.detail}</Typography>
+        <Typography sx={{ fontSize: "0.8125rem", color: UI.textSecondary, mt: 0.25 }}>{note.detail}</Typography>
       </Box>
     </Box>
   );

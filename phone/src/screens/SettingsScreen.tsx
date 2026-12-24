@@ -21,6 +21,7 @@
 import { useState, type FormEvent } from "react";
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, TextField, Typography } from "@mui/material";
 import { Capacitor } from "@capacitor/core";
+import { UI } from "../../../renderer/lib/ui";
 import { Card, Fact, SectionTitle } from "../components/SettingsParts";
 import { turnOff } from "../data/bank-notifications";
 import { ConnectError } from "../data/connection";
@@ -28,6 +29,7 @@ import { useConnection, useConnectionStatus } from "../data/ConnectionProvider";
 import { pushStorage } from "../data/settings-storage";
 import { describeStatus, explainStatus } from "../data/status-words";
 import { useDeviceRows } from "../data/use-push-device";
+import { bigButtonSx } from "../ui";
 import { useBackHandler } from "../use-android-back";
 import { NotificationsSection } from "./NotificationsSection";
 
@@ -57,8 +59,9 @@ function ConnectForm() {
   }
 
   return (
-    <Box component="form" onSubmit={submit} sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      <Typography sx={{ color: "text.secondary", fontSize: "0.92rem" }}>
+    // 18px between the fields, as in the transaction form: each carries its label in its top edge.
+    <Box component="form" onSubmit={submit} sx={{ display: "flex", flexDirection: "column", gap: 2.25 }}>
+      <Typography sx={{ color: UI.textSecondary, fontSize: "0.875rem", lineHeight: 1.5, px: 0.5 }}>
         Paste the same two values the desktop app uses under Settings → Phone & sync. They are kept on this phone only.
       </Typography>
       <TextField
@@ -80,11 +83,9 @@ function ConnectForm() {
         slotProps={{ htmlInput: { autoCapitalize: "none", autoCorrect: "off", spellCheck: false, autoComplete: "off" } }}
       />
       {error && (
-        <Alert severity="error" variant="outlined">
-          {error}
-        </Alert>
+        <Alert severity="error">{error}</Alert>
       )}
-      <Button type="submit" variant="contained" disabled={busy || !url.trim() || !token.trim()} sx={{ minHeight: 48 }}>
+      <Button type="submit" variant="contained" disabled={busy || !url.trim() || !token.trim()} sx={bigButtonSx}>
         {busy ? "Connecting…" : "Connect"}
       </Button>
     </Box>
@@ -125,9 +126,7 @@ function ConnectionCard() {
         <Fact label="Database" value={status.host ?? ""} stacked />
         <Fact label="Status" value={label} valueColor={color} />
       </Card>
-      <Typography sx={{ color: "text.secondary", fontSize: "0.85rem" }}>
-        {explainStatus(status)}
-      </Typography>
+      <Typography sx={{ color: UI.textSecondary, fontSize: "0.8125rem", lineHeight: 1.45, px: 0.5 }}>{explainStatus(status)}</Typography>
       <Button variant="outlined" onClick={() => void connection.check()} disabled={status.checking} sx={{ minHeight: 48 }}>
         {status.checking ? "Checking…" : "Check now"}
       </Button>
@@ -138,16 +137,16 @@ function ConnectionCard() {
       <Dialog open={confirmForget} onClose={() => !forgetting && setConfirmForget(false)} fullWidth maxWidth="xs">
         <DialogTitle>Forget this device?</DialogTitle>
         <DialogContent>
-          <Typography sx={{ fontSize: "0.95rem" }}>
+          <Typography sx={{ color: UI.textSecondary, fontSize: "0.9375rem" }}>
             The database URL and token are removed from this phone, and its notifications are switched off. Nothing else in your database
             changes, and the desktop app is not affected. To use the phone app again you paste the two values again.
           </Typography>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setConfirmForget(false)} disabled={forgetting} sx={{ minHeight: 44 }}>
+          <Button onClick={() => setConfirmForget(false)} disabled={forgetting}>
             Cancel
           </Button>
-          <Button color="error" variant="contained" onClick={() => void forget()} disabled={forgetting} sx={{ minHeight: 44 }}>
+          <Button color="error" variant="contained" onClick={() => void forget()} disabled={forgetting}>
             {forgetting ? "Forgetting…" : "Forget"}
           </Button>
         </DialogActions>
@@ -166,9 +165,9 @@ export function SettingsScreen() {
   const showForm = !status.configured;
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 3, pt: 1 }}>
       <Box>
-        <SectionTitle>CONNECTION</SectionTitle>
+        <SectionTitle>Connection</SectionTitle>
         {showForm ? <ConnectForm /> : <ConnectionCard />}
       </Box>
 
@@ -176,7 +175,7 @@ export function SettingsScreen() {
       {status.configured && <NotificationsSection />}
 
       <Box>
-        <SectionTitle>ABOUT</SectionTitle>
+        <SectionTitle>About</SectionTitle>
         <Card>
           <Fact label="Version" value={`${isAlpha(__APP_VERSION__) ? "Alpha · " : ""}${__APP_VERSION__}`} />
           <Fact label="Running as" value={native ? "Installed app" : "Browser check"} />

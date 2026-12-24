@@ -20,7 +20,7 @@ import {
   Box,
   Typography,
 } from "@mui/material";
-import SwapHorizIcon from "@mui/icons-material/SwapHoriz";
+import SwapHorizOutlinedIcon from "@mui/icons-material/SwapHorizOutlined";
 import { useList } from "@refinedev/core";
 import { PayeeAutocomplete } from "../payees/PayeeAutocomplete";
 import { resolveItemDisplay } from "../../lib/budget-display";
@@ -30,7 +30,20 @@ import {
   type CategoryPickerSection,
 } from "../../lib/category-picker";
 import { TRANSFER_PREFIX, type TransactionFormState } from "../../lib/transaction-form";
-import { categoryMenuItems } from "./CategoryMenuItems";
+import { AvailableAmount, categoryGroupHeaderSx, categoryMenuItems, categoryMenuPaperSx } from "./CategoryMenuItems";
+import { UI } from "../../lib/ui";
+
+/**
+ * Around the payee field, so it is as tall as the fields beside it. MUI gives
+ * an Autocomplete's box 9px of padding above and below its input, which makes
+ * it 6px taller than a plain text field; side by side with the Date field
+ * that showed as two boxes of different heights. ("&&": MUI's own rule has
+ * the same weight.) The bank's Assign dialog uses it for its payee field too.
+ */
+export const payeeFieldSx = { "&& .MuiAutocomplete-inputRoot": { py: "6px" } } as const;
+
+/** "No category": the choice for money that comes in to be assigned. Grey — it is a state, not a warning. */
+const noCategorySx = { color: UI.textSecondary, fontWeight: 500 } as const;
 
 // The form's state shape and its conversions to / from a transaction row are
 // pure and live in lib/transaction-form.ts (the phone app writes rows through
@@ -211,7 +224,7 @@ export const TransactionFormFields = ({
           slotProps={{ inputLabel: { shrink: true } }}
         />
       </Grid>
-      <Grid size={{ xs: 12, sm: 6 }}>
+      <Grid size={{ xs: 12, sm: 6 }} sx={payeeFieldSx}>
         <PayeeAutocomplete
           value={state.payeeId}
           onChange={(payeeId) => set({ payeeId })}
@@ -235,14 +248,7 @@ export const TransactionFormFields = ({
                 const val = v as string;
                 if (!val)
                   return (
-                    <Box
-                      component="span"
-                      sx={{
-                        fontStyle: "italic",
-                        color: "#fbbf24",
-                        fontWeight: 600,
-                      }}
-                    >
+                    <Box component="span" sx={noCategorySx}>
                       Ready to Assign / Uncategorized
                     </Box>
                   );
@@ -252,23 +258,22 @@ export const TransactionFormFields = ({
                   return a ? `Transfer to ${a.name}` : "";
                 }
                 const item = items.find((x) => x.id === val);
-                return item ? resolveItemLabel(item) : "";
+                if (!item) return "";
+                // The picked item with what its envelope has left, the way the
+                // open list shows it — so the number is still there once the
+                // list has closed.
+                return (
+                  // my: the pill is a little taller than a line of text and
+                  // would make this field taller than its neighbours.
+                  <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1.5, minWidth: 0, my: "-2px" }}>
+                    <Box component="span" sx={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {resolveItemLabel(item)}
+                    </Box>
+                    <AvailableAmount cents={availableByItemId.get(item.id) ?? 0} suffix="available" />
+                  </Box>
+                );
               },
-              MenuProps: {
-                slotProps: {
-                  paper: {
-                    sx: {
-                      maxHeight: 420,
-                      mt: 0.5,
-                      bgcolor: "#1e293b",
-                      backgroundImage: "none",
-                      border: "1px solid rgba(255,255,255,0.08)",
-                      borderRadius: 2,
-                      "& .MuiList-root": { py: 0 },
-                    },
-                  },
-                },
-              },
+              MenuProps: { slotProps: { paper: { sx: categoryMenuPaperSx } } },
             },
           }}
           helperText={
@@ -279,71 +284,15 @@ export const TransactionFormFields = ({
               : "Leave blank for an inflow that funds Ready-to-Assign."
           }
         >
-          <MenuItem
-            value=""
-            sx={{
-              py: 1,
-              px: 2,
-              "&:hover": { bgcolor: "rgba(251, 191, 36, 0.08)" },
-            }}
-          >
-            <Typography
-              sx={{
-                fontStyle: "italic",
-                color: "#fbbf24",
-                fontWeight: 700,
-                fontSize: "0.9rem",
-              }}
-            >
-              Ready to Assign / Uncategorized
-            </Typography>
+          <MenuItem value="" sx={{ py: 0.75, mt: 0.75 }}>
+            <Typography sx={noCategorySx}>Ready to Assign / Uncategorized</Typography>
           </MenuItem>
-          {otherAccounts.length > 0 && (
-            <ListSubheader
-              sx={{
-                bgcolor: "#1e293b",
-                top: 0,
-                zIndex: 2,
-                color: "rgba(255,255,255,0.45)",
-                fontWeight: 700,
-                fontSize: "0.75rem",
-                letterSpacing: 0.5,
-                textTransform: "uppercase",
-                lineHeight: 1.5,
-                pt: 1.25,
-                pb: 0.25,
-                px: 2,
-              }}
-            >
-              Transfers
-            </ListSubheader>
-          )}
+          {otherAccounts.length > 0 && <ListSubheader sx={categoryGroupHeaderSx}>Transfers</ListSubheader>}
           {otherAccounts.map((a) => (
-            <MenuItem
-              key={a.id}
-              value={`${TRANSFER_PREFIX}${a.id}`}
-              sx={{
-                py: 0.85,
-                px: 2,
-                "&:hover": { bgcolor: "rgba(129, 140, 248, 0.08)" },
-              }}
-            >
-              <Box
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 1,
-                  width: "100%",
-                }}
-              >
-                <SwapHorizIcon
-                  sx={{ fontSize: 16, color: "rgba(255,255,255,0.5)" }}
-                />
-                <Typography
-                  sx={{ color: "white", fontWeight: 500, fontSize: "0.9rem" }}
-                >
-                  Transfer to {a.name}
-                </Typography>
+            <MenuItem key={a.id} value={`${TRANSFER_PREFIX}${a.id}`} sx={{ py: 0.75 }}>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1, width: "100%" }}>
+                <SwapHorizOutlinedIcon sx={{ fontSize: 18, color: UI.textMuted }} />
+                <Typography sx={{ color: UI.text, fontWeight: 500 }}>Transfer to {a.name}</Typography>
               </Box>
             </MenuItem>
           ))}
@@ -358,6 +307,7 @@ export const TransactionFormFields = ({
           value={state.memo}
           onChange={(e) => set({ memo: e.target.value })}
           label="Memo"
+          placeholder="Optional"
           fullWidth
           variant="outlined"
           slotProps={{ inputLabel: { shrink: true } }}

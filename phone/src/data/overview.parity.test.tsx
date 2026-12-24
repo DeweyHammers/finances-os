@@ -2,38 +2,33 @@
  * The phone's Overview against the desktop's, pay week by pay week.
  *
  * Piece 5 of plans/phone-app.md is done when "the phone's numbers equal the
- * desktop's for every pay week". Both apps call the same calculations
- * (renderer/lib/overview-model.ts), so what could still differ is the
- * PLUMBING around them — which rows each app reads and how it hands them
- * over. So this test does not compare two calls of one function. It compares:
+ * desktop's for every pay week". Both apps call the same `buildOverview`
+ * (renderer/lib/overview-build.ts), so what could still differ is the
+ * PLUMBING around it — which rows each app reads and hands over. So this test
+ * compares:
  *
- *   the DESKTOP  its real sections (CashFlowOverview, BillsOverview,
- *                PersonalOverview) rendered the way OverviewPage renders
- *                them — with EVERY BillSplit row of every month — and read
- *                back from the screen as text;
+ *   the DESKTOP  its real board (dashboard/OverviewBoard.tsx) in the "Whole
+ *                month" view, fed the way OverviewPage feeds it — with EVERY
+ *                BillSplit row of every month — and read back from the screen
+ *                as text;
  *   the PHONE    the model `useOverview` builds from what its own `useList`
  *                reads answer — only the viewed month's BillSplit rows and the
  *                month before's.
  *
  * For each pay week of three months, the desktop's text must be exactly what
- * the phone's model says (income, expenses, surplus; every bill card with its
- * "Split · Dec 1st" / "Saved $600.00" / "Usually $65.00" lines; every
- * personal card). The fixture has an IncomeOverride and a BillOverride case in
- * it, as the plan asks.
+ * the phone's model says (income, expenses, what is left over; every bill with
+ * its "Split · Dec 1st" / "Saved $600.00" / "Usually $65.00" lines; every
+ * personal item). The fixture has an IncomeOverride and a BillOverride case in
+ * it, as the plan asks. (Until Dec 23 2026 the desktop's side were its three
+ * sections, which the graphite redesign replaced with the board.)
  *
  * Generic data only (overview.fixture.ts).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, renderHook, within } from "@testing-library/react";
-import { BillsOverview } from "../../../renderer/components/dashboard/BillsOverview";
-import { CashFlowOverview } from "../../../renderer/components/dashboard/CashFlowOverview";
-import { PersonalOverview } from "../../../renderer/components/dashboard/PersonalOverview";
-import {
-  effectiveOverviewSettings,
-  personalCardSubtitle,
-  splitPersonalSubtitle,
-} from "../../../renderer/lib/overview-model";
-import type { PayPeriod } from "../../../renderer/lib/pay-period-utils";
+import { fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { OverviewBoard } from "../../../renderer/components/dashboard/OverviewBoard";
+import { formatDollars, formatMoney } from "../../../renderer/lib/cents";
+import { personalCardSubtitle, splitPersonalSubtitle } from "../../../renderer/lib/overview-model";
 import { FIXTURE_ROWS, FIXTURE_TODAY, fixtureList } from "./overview.fixture";
 import {
   buildOverview,
@@ -51,7 +46,6 @@ const { useListMock } = vi.hoisted(() => ({ useListMock: vi.fn() }));
 vi.mock("./queries", () => ({ useList: useListMock }));
 
 beforeEach(() => {
-  // The desktop sections ask `new Date()` themselves.
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(FIXTURE_TODAY);
   useListMock.mockReset();
@@ -77,72 +71,42 @@ function phoneModel(viewed: MonthRef): OverviewModel {
 
 // ── The desktop's side ───────────────────────────────────────────────────────
 
-/** The props OverviewPage hands its sections: every row of every list. */
-function desktopProps(viewed: MonthRef) {
-  const settings = FIXTURE_ROWS.AppSettings[0];
-  const incomes = FIXTURE_ROWS.Income as any[];
-  const primaryIncome = incomes.find((income) => income.isPrimary);
-  return {
-    settings: effectiveOverviewSettings(settings, primaryIncome),
-    bills: FIXTURE_ROWS.Bill as any[],
-    billOverrides: FIXTURE_ROWS.BillOverride as any[],
-    personalBills: FIXTURE_ROWS.Personal as any[],
-    incomes,
-    incomeOverrides: FIXTURE_ROWS.IncomeOverride as any[],
-    viewYear: viewed.year,
-    viewMonth: viewed.month,
-    // OverviewPage's own mapping of the BillSplit rows (ALL months).
-    splits: FIXTURE_ROWS.BillSplit.map((r) => ({
-      billId: String(r.billId),
-      monthKey: String(r.monthKey),
-      weekIndex: Number(r.weekIndex),
-      amountCents: Number(r.amountCents),
-      occurrenceCoord: Number(r.occurrenceCoord ?? 0),
-    })),
-  };
+/** The desktop's board of a month, in the view that shows every pay week. */
+function showDesktop(viewed: MonthRef) {
+  const model = buildOverview(
+    {
+      settings: FIXTURE_ROWS.AppSettings[0],
+      incomes: FIXTURE_ROWS.Income,
+      incomeOverrides: FIXTURE_ROWS.IncomeOverride,
+      bills: FIXTURE_ROWS.Bill,
+      billOverrides: FIXTURE_ROWS.BillOverride,
+      personals: FIXTURE_ROWS.Personal,
+      yearlyCosts: FIXTURE_ROWS.YearlyCost,
+      // OverviewPage hands over every row it has: ALL months.
+      splitRows: FIXTURE_ROWS.BillSplit,
+    },
+    viewed,
+    FIXTURE_TODAY,
+  )!;
+  render(<OverviewBoard model={model} targetCents={30000} monthName="Month" yearly={null} />);
+  fireEvent.click(screen.getByRole("button", { name: "Whole month" }));
 }
 
 /** Text without any whitespace: the two sides are compared as what they SAY, not how it wraps. */
 const squash = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, "");
 
-/** "1,234.50" — how the desktop's cards print dollars. */
-const twoDecimals = (dollars: number) =>
-  dollars.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-/** "$1,234.50" / "$-12.00" — the desktop's big surplus number ($, sign, digits, decimals). */
-function bigAmount(dollars: number) {
-  const abs = Math.abs(dollars);
-  return `$${dollars < 0 ? "-" : ""}${Math.floor(abs).toLocaleString()}.${abs.toFixed(2).split(".")[1]}`;
-}
-
-const periodHeading = (period: PayPeriod) => `${period.label}${period.isCurrent ? "NOW" : ""}${period.dateRange}`;
-
-/** What the desktop's cash-flow card of a pay week must read, said from the phone's model. */
-function cashCardText(week: OverviewWeek) {
-  const { cash, period } = week;
-  const hours = cash.incomeSources.find((source) => source.customLabel)?.customLabel ?? "";
+/** What the desktop's column of a pay week must read, said from the phone's model. */
+function columnText({ period, bills, billsSubtotalCents, personal }: OverviewWeek) {
+  const billRows = bills.map((card) => `${card.row.bill.name}${card.text.subtitleLines.join("")}${formatMoney(card.row.amountCents)}`);
+  const personalRows = [
+    ...personal.fixed.map((item) => `${item.name}${personalCardSubtitle(item) ?? ""}${formatDollars(item.amount)}`),
+    ...personal.splits.map(({ bill, cents }) => `${bill.name}${splitPersonalSubtitle(bill)}${formatMoney(cents)}`),
+  ];
   return squash(
-    `${periodHeading(period)}INCOME$${cash.income.toFixed(0)}${hours}EXPENSES$${cash.expenses.toFixed(0)}Surplus${bigAmount(cash.allowance)}`,
+    `Week ${period.index + 1}${period.dateRange}` +
+      `Bills${formatMoney(billsSubtotalCents)}${billRows.join("") || "No bills."}` +
+      `Personal${formatDollars(personal.subtotal)}${personalRows.join("") || "No personal items."}`,
   );
-}
-
-/** …its Bills block of a pay week … */
-function billsBlockText(week: OverviewWeek) {
-  const cards = week.bills
-    .map((card) => `${card.row.bill.name}${card.text.subtitleLines.join("")}$${twoDecimals(card.row.amountCents / 100)}`)
-    .join("");
-  return squash(`${periodHeading(week.period)}TOTAL:$${twoDecimals(week.billsSubtotalCents / 100)}${cards}`);
-}
-
-/** … and its Personal block. */
-function personalBlockText(week: OverviewWeek) {
-  const fixed = week.personal.fixed
-    .map((item) => `${item.name}${personalCardSubtitle(item) ?? ""}$${twoDecimals(Number(item.amount))}`)
-    .join("");
-  const split = week.personal.splits
-    .map(({ bill, cents }) => `${bill.name}${splitPersonalSubtitle(bill)}$${twoDecimals(cents / 100)}`)
-    .join("");
-  return squash(`${periodHeading(week.period)}TOTAL:$${twoDecimals(week.personal.subtotal)}${fixed}${split}`);
 }
 
 const MONTHS = [
@@ -154,46 +118,29 @@ const MONTHS = [
 describe.each(MONTHS)("phone Overview == desktop Overview — $name", ({ year, month }) => {
   const viewed: MonthRef = { year, month };
 
-  it("cash flow: every pay week's income, expenses and surplus, and the month's surplus", () => {
+  it("the picture: every pay week's income, expenses and what is left, and the month's", () => {
     const model = phoneModel(viewed);
-    const { container } = render(<CashFlowOverview {...desktopProps(viewed)} />);
+    showDesktop(viewed);
 
-    for (const week of model.weeks) {
-      const card = within(container).getByText(week.period.label).closest(".MuiPaper-root");
-      expect(squash(card?.textContent), week.period.label).toBe(cashCardText(week));
-    }
-    // The last card of the row is the month's total.
-    expect(squash(container.textContent).endsWith(`MonthlySurplusTotal${bigAmount(model.monthSurplus)}`)).toBe(true);
+    const bars = screen.getAllByTestId("pay-week-bar");
+    expect(bars.map((bar) => bar.dataset.period)).toEqual(model.weeks.map((week) => week.period.key));
+    model.weeks.forEach(({ period, cash }, i) => {
+      const left = cash.allowance < 0 ? `short by ${formatDollars(-cash.allowance)}` : `${formatDollars(cash.allowance)} left over`;
+      expect(bars[i]).toHaveAccessibleName(
+        `${period.label}, ${period.dateRange}${period.isCurrent ? ", this pay week" : ""}: ${left}, ${formatDollars(cash.expenses)} spent of ${formatDollars(cash.income)}`,
+      );
+      // The short week's hours stand beside its name.
+      const hours = cash.incomeSources.find((source) => source.customLabel)?.customLabel;
+      if (hours) expect(bars[i]).toHaveTextContent(hours);
+    });
+    expect(screen.getByTestId("overview-month-surplus")).toHaveTextContent(formatDollars(model.monthSurplus));
   });
 
-  it("bills: the same cards in every pay week, word for word", () => {
+  it("the lists: the same bills and personal items in every pay week, word for word", () => {
     const model = phoneModel(viewed);
-    const { container } = render(<BillsOverview {...desktopProps(viewed)} />);
-
+    showDesktop(viewed);
     for (const week of model.weeks) {
-      const heading = within(container).queryByText(week.period.label);
-      if (week.bills.length === 0) {
-        // A pay week without bills has no block on the desktop.
-        expect(heading, week.period.label).toBeNull();
-        continue;
-      }
-      const block = heading?.closest('[class*="MuiGrid-root"]');
-      expect(squash(block?.textContent), week.period.label).toBe(billsBlockText(week));
-    }
-  });
-
-  it("personal: the same cards in every pay week, word for word", () => {
-    const model = phoneModel(viewed);
-    const { container } = render(<PersonalOverview {...desktopProps(viewed)} />);
-
-    for (const week of model.weeks) {
-      const heading = within(container).queryByText(week.period.label);
-      if (week.personal.fixed.length === 0 && week.personal.splits.length === 0) {
-        expect(heading, week.period.label).toBeNull();
-        continue;
-      }
-      const block = heading?.closest('[class*="MuiGrid-root"]');
-      expect(squash(block?.textContent), week.period.label).toBe(personalBlockText(week));
+      expect(squash(screen.getByTestId(`overview-month-week-${week.period.key}`).textContent), week.period.label).toBe(columnText(week));
     }
   });
 });

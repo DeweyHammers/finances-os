@@ -22,6 +22,7 @@ import {
 } from "@mui/material";
 import { fromCents, toCents, formatMoney } from "../../lib/cents";
 import { CancelButton } from "../shared/CancelButton";
+import { UI } from "../../lib/ui";
 
 export interface MoveMoneyOption {
   itemId: string;
@@ -71,9 +72,9 @@ interface MoveMoneyPopoverProps {
 }
 
 const availableColor = (cents: number): string => {
-  if (cents < 0) return "#f43f5e";
-  if (cents > 0) return "#3DBC83";
-  return "rgba(255,255,255,0.45)";
+  if (cents < 0) return UI.negative;
+  if (cents > 0) return UI.accent;
+  return UI.textMuted;
 };
 
 export const MoveMoneyPopover = ({
@@ -144,8 +145,8 @@ export const MoveMoneyPopover = ({
             width: "min(340px, calc(100vw - 32px))",
             bgcolor: "background.paper",
             backgroundImage: "none",
-            borderRadius: 2,
-            border: "1px solid rgba(255,255,255,0.08)",
+            borderRadius: UI.radius.surface,
+            border: `1px solid ${UI.hairlineStrong}`,
           },
         },
       }}
@@ -153,17 +154,17 @@ export const MoveMoneyPopover = ({
       <Typography
         variant="subtitle2"
         sx={{
-          fontWeight: 800,
+          fontWeight: 700,
           mb: 2,
-          color: "white",
+          color: UI.text,
           fontSize: "1rem",
         }}
       >
-        Move
+        Move money
       </Typography>
       <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
         <TextField
-          label="Move"
+          label="Amount"
           type="number"
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
@@ -193,10 +194,10 @@ export const MoveMoneyPopover = ({
             },
             paper: {
               sx: {
-                bgcolor: "#1e293b",
+                bgcolor: UI.overlay,
                 backgroundImage: "none",
-                border: "1px solid rgba(255,255,255,0.08)",
-                borderRadius: 2,
+                border: `1px solid ${UI.hairlineStrong}`,
+                borderRadius: UI.radius.surface,
               },
             },
             listbox: { sx: { maxHeight: 320, py: 0 } },
@@ -219,12 +220,10 @@ export const MoveMoneyPopover = ({
               <ListSubheader
                 component="div"
                 sx={{
-                  bgcolor: "#1e293b",
-                  color: "rgba(255,255,255,0.45)",
-                  fontWeight: 700,
+                  bgcolor: UI.overlay,
+                  color: UI.textMuted,
+                  fontWeight: 600,
                   fontSize: "0.75rem",
-                  letterSpacing: 0.5,
-                  textTransform: "uppercase",
                   lineHeight: 1.5,
                   pt: 1.25,
                   pb: 0.25,
@@ -249,14 +248,14 @@ export const MoveMoneyPopover = ({
                   sx={{
                     py: 1,
                     px: 2,
-                    "&:hover": { bgcolor: "rgba(251, 191, 36, 0.08)" },
+                    "&:hover": { bgcolor: UI.warningGround },
                   }}
                 >
                   <Typography
                     sx={{
                       fontStyle: "italic",
-                      color: "#fbbf24",
-                      fontWeight: 700,
+                      color: UI.warning,
+                      fontWeight: 600,
                     }}
                   >
                     {option.label}
@@ -276,12 +275,12 @@ export const MoveMoneyPopover = ({
                   justifyContent: "space-between",
                   gap: 2,
                   alignItems: "center",
-                  "&:hover": { bgcolor: "rgba(129, 140, 248, 0.08)" },
+                  "&:hover": { bgcolor: UI.hover },
                 }}
               >
                 <Typography
                   sx={{
-                    color: "white",
+                    color: UI.text,
                     fontWeight: 500,
                     fontSize: "0.9rem",
                     overflow: "hidden",
@@ -294,7 +293,7 @@ export const MoveMoneyPopover = ({
                 <Typography
                   sx={{
                     color: availableColor(option.availableCents),
-                    fontWeight: 700,
+                    fontWeight: 600,
                     fontSize: "0.85rem",
                     fontVariantNumeric: "tabular-nums",
                     flexShrink: 0,
@@ -313,7 +312,7 @@ export const MoveMoneyPopover = ({
             disableElevation
             onClick={handleMove}
             disabled={!destOption || !amount || toCents(amount) <= 0}
-            sx={{ fontWeight: 800, borderRadius: 2 }}
+           
           >
             Move
           </Button>

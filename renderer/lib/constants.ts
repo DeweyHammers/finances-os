@@ -8,10 +8,10 @@
  * `Date.getMonth()` — never re-order them.
  */
 export const COLORS = {
-  gross: "#818cf8", // Indigo — gross income / Q1 accent
-  net: "#2dd4bf", // Teal — net income / Q3 accent
-  tax: "#fbbf24", // Amber — tax portion / Q2 accent
-  hand: "#10b981", // Emerald — take-home / positive hand-cash indicator
+  gross: "#8b8bf5", // Violet — gross income / Q1 accent (personal items' colour)
+  net: "#5fd0d8", // Teal — net income / Q3 accent
+  tax: "#f5c451", // Amber — tax portion / Q2 accent
+  hand: "#3ddc97", // Mint — take-home / positive hand-cash indicator (the app's accent)
 };
 
 // ── Dialog surfaces (Nov 25 2026) ──
@@ -22,8 +22,11 @@ export const COLORS = {
 // (components/settings). One pair of values so they can never drift apart:
 // the app canvas colour laid half-transparent over the surface, so it reads as
 // "a bit darker than the form" on any paper colour, and its hairline.
-export const DIALOG_BAND_BG = "rgba(15, 23, 42, 0.5)";
-export const DIALOG_BAND_BORDER = "rgba(148, 163, 184, 0.14)";
+// Since the graphite redesign (Dec 23 2026) they are the design tokens' inset
+// ground and hairline, written out here because lib/ui.ts is not imported by
+// this file (it would be a cycle for nobody, but constants stay dependency-free).
+export const DIALOG_BAND_BG = "#18191d";
+export const DIALOG_BAND_BORDER = "#2a2b31";
 
 // A Plan subsection's look — what ties its heading and its items together and
 // sets them apart from the rows of the group around it (Dec 2026): one thin
@@ -31,19 +34,17 @@ export const DIALOG_BAND_BORDER = "rgba(148, 163, 184, 0.14)";
 // fainter one behind the items. Shared by the desktop's Plan table
 // (components/budget/BudgetTable.tsx) and the phone's Plan tab
 // (phone/src/screens/plan/PlanScreen.tsx), so the two cannot drift apart.
-export const SUBSECTION_RAIL = "rgba(129, 140, 248, 0.25)";
-export const SUBSECTION_HEADER_TINT = "rgba(129, 140, 248, 0.04)";
-export const SUBSECTION_ITEMS_TINT = "rgba(129, 140, 248, 0.025)";
+// Graphite redesign: the rail is the violet of personal items at full
+// strength (3px wide where it is drawn) and both tints are one flat shade a
+// touch off the card's ground, so the block reads as one thing.
+export const SUBSECTION_RAIL = "#8b8bf5";
+export const SUBSECTION_HEADER_TINT = "#191a20";
+export const SUBSECTION_ITEMS_TINT = "#191a20";
 
-// The BANK badge on a transaction the bank import made or linked (Dec 2026):
-// the indigo the app uses for its own accents, and the lighter indigo of the
-// badge's letters. Shared by the desktop's badge and filter chips
-// (components/accounts/BankBadges.tsx, LedgerSourceFilters.tsx) and the phone's
-// ledger and inbox (phone/src/components/BankMarks.tsx). The PENDING badge and
-// the inbox itself are the app's "needs your attention" amber, WARNING_AMBER.
-export const BANK_COLOR = "#818cf8";
-export const BANK_TEXT_COLOR = "#a5b4fc";
-export const WARNING_AMBER = "#fbbf24";
+// "Needs your attention" (Dec 2026): the PENDING badge, the bank inbox, a waiting
+// row, the warning tooltips — on the desktop and the phone. (The BANK badge
+// beside it is the blue pill, `pillSx("info")` in lib/ui.ts.)
+export const WARNING_AMBER = "#f5c451";
 
 export const MONTHS = [
   "January",

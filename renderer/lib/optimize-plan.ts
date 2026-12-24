@@ -105,8 +105,8 @@ export interface OptimizeInputs {
  *                        with forward-extension into the next month
  *                        (same rule getBillPeriodKey uses for bills).
  *
- * KNOWN DIFFERENCE (intentionally preserved, Oct 2026 audit): unlike Plan /
- * CashFlowOverview / PersonalOverview, this does NOT exclude
+ * KNOWN DIFFERENCE (intentionally preserved, Oct 2026 audit): unlike the Plan
+ * and the Overview (overview-model.ts), this does NOT exclude
  * `splitAcrossWeeks` personals, and its dueDate check can count both the
  * in-month and next-month firing. No current data hits either case; the
  * user chose "no behavior changes" over aligning them.

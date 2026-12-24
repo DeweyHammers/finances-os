@@ -8,6 +8,11 @@
  * button pair. Used by ResourceList and other CRUD hosts — the caller wires
  * `useModalForm({ action: "create" })` and passes the return value in as
  * `modalProps`. Zero-exit-duration keeps the modal snappy on close.
+ *
+ * The dialog's surface, bands, fields and buttons are the theme's; its width,
+ * paddings and the gap between fields are shared with ResourceEditModal
+ * (./form-dialog). `title` is the thing's name ("Bill"); it is shown in
+ * sentence case: "New bill", "Save bill".
  */
 
 import { FC, ReactNode } from "react";
@@ -15,7 +20,6 @@ import { UseModalFormReturnType } from "@refinedev/react-hook-form";
 import { BaseRecord, HttpError } from "@refinedev/core";
 import {
   Dialog,
-  DialogTitle,
   DialogContent,
   DialogActions,
   Box,
@@ -23,6 +27,8 @@ import {
 } from "@mui/material";
 import { FieldValues, UseFormRegister } from "react-hook-form";
 import { CancelButton } from "./CancelButton";
+import { DialogHeader } from "./DialogHeader";
+import { FORM_DIALOG_ACTIONS_SX, FORM_DIALOG_BODY_SX, FORM_DIALOG_WIDTH, formNoun } from "./form-dialog";
 
 interface ResourceCreateModalProps {
   modalProps: UseModalFormReturnType<BaseRecord, HttpError, FieldValues>;
@@ -54,40 +60,25 @@ export const ResourceCreateModal: FC<ResourceCreateModalProps> = ({
       fullWidth
       maxWidth={maxWidth}
       transitionDuration={{ enter: 225, exit: 0 }}
-      slotProps={{
-        paper: {
-          sx: {
-            borderRadius: 3,
-            bgcolor: "background.paper",
-            backgroundImage: "none",
-          },
-        },
-      }}
+      slotProps={{ paper: { sx: maxWidth === "sm" ? { maxWidth: FORM_DIALOG_WIDTH } : undefined } }}
     >
-      <DialogTitle sx={{ fontWeight: 900, pt: 3, px: 4, fontSize: "1.5rem" }}>
-        New {title}
-      </DialogTitle>
-      <DialogContent sx={{ px: 4, pb: 2 }}>
+      <DialogHeader onClose={close}>New {formNoun(title)}</DialogHeader>
+      <DialogContent sx={{ px: 3 }}>
         {/* Children can be static JSX (already wired to their own register)
             or a render function that receives our `register` — the latter
             keeps callers from having to thread useModalForm's return value
             through their JSX manually. */}
         <Box
           component="form"
-          sx={{ display: "flex", flexDirection: "column", gap: 2, mt: 0.75 }}
+          sx={FORM_DIALOG_BODY_SX}
         >
           {typeof children === "function" ? children(register) : children}
         </Box>
       </DialogContent>
-      <DialogActions sx={{ p: 4, pt: 1 }}>
+      <DialogActions sx={FORM_DIALOG_ACTIONS_SX}>
         <CancelButton onClick={close} />
-        <Button
-          {...saveButtonProps}
-          variant="contained"
-          disableElevation
-          sx={{ px: 4, py: 1, borderRadius: 2, fontWeight: 800 }}
-        >
-          Save {title}
+        <Button {...saveButtonProps} variant="contained">
+          Save {formNoun(title)}
         </Button>
       </DialogActions>
     </Dialog>

@@ -45,7 +45,7 @@ import { notifyLocalWrite } from "../../lib/use-connection-status";
 import { notifyInputWrite } from "../../lib/auto-optimize";
 import { billMonthKey, formatBillMonth } from "../../lib/pay-period-utils";
 import { formatMoney } from "../../lib/cents";
-import { TOOLTIP_AMBER } from "../../lib/tooltip-styles";
+import { UI, subLineSx } from "../../lib/ui";
 import {
   BILL_OVERRIDE_MAX_MONTHS,
   BILL_OVERRIDE_START_CHOICES,
@@ -92,35 +92,33 @@ const Stepper = ({
   downIcon: ReactNode;
   upIcon: ReactNode;
 }) => {
-  const buttonSx = {
-    color: "primary.light",
-    borderRadius: 1,
-    "&:hover": { bgcolor: "rgba(129, 140, 248, 0.18)" },
-    "&.Mui-disabled": { color: "rgba(255,255,255,0.18)" },
-  };
+  // 28px buttons inside the 40px box; grey at rest (the theme's IconButton).
+  const buttonSx = { width: 28, height: 28, flexShrink: 0, color: UI.textSecondary };
   return (
     <Box
       sx={{
         display: "flex",
         alignItems: "center",
+        // The same box as the small text field beside it: 40px, a control's
+        // edge and corners.
         height: 40,
         px: 0.5,
-        borderRadius: 1,
-        border: "1px solid rgba(255,255,255,0.23)",
+        borderRadius: UI.radius.control,
+        border: `1px solid ${UI.hairlineStrong}`,
       }}
     >
       {/* type="button": these sit inside the bill's <form>. */}
-      <IconButton type="button" size="small" onClick={onDown} disabled={downDisabled} aria-label={downLabel} sx={buttonSx}>
+      <IconButton type="button" onClick={onDown} disabled={downDisabled} aria-label={downLabel} sx={buttonSx}>
         {downIcon}
       </IconButton>
       <Typography
         // Announced when a step changes it; never wraps, so the box keeps its height.
         aria-live="polite"
-        sx={{ flex: 1, minWidth: 0, textAlign: "center", fontWeight: 700, fontSize: "0.9rem", whiteSpace: "nowrap" }}
+        sx={{ flex: 1, minWidth: 0, textAlign: "center", fontWeight: 500, fontSize: "0.875rem", whiteSpace: "nowrap" }}
       >
         {value}
       </Typography>
-      <IconButton type="button" size="small" onClick={onUp} disabled={upDisabled} aria-label={upLabel} sx={buttonSx}>
+      <IconButton type="button" onClick={onUp} disabled={upDisabled} aria-label={upLabel} sx={buttonSx}>
         {upIcon}
       </IconButton>
     </Box>
@@ -209,64 +207,68 @@ export const BillTemporaryAmounts = ({ billId, regularAmount, dueDay }: BillTemp
   // first, which read as two unrelated things (user feedback, Nov 25 2026).
   // The card is also what separates the section from the bill's own fields
   // above it, so there is no divider line.
-  const title = "TEMPORARY AMOUNT (OPTIONAL)";
+  const title = "Temporary amount";
   const description =
     "For a few months when this bill costs something else: a lower payment, or $0 when nothing is charged. It is saved as soon as you press Add.";
   const errorLine = error && (
-    <Typography variant="caption" sx={{ color: "error.main", display: "block", mt: 1.5 }}>
+    <Typography sx={{ color: UI.negative, fontSize: "0.8125rem", display: "block", mt: 1.5 }}>
       Could not save: {error}
     </Typography>
   );
 
   // ── The bill has one: show it, with Remove. No form — one at a time. ──
+  // The amber card of the mock-up: the amount and its months in amber, what
+  // happens afterwards in grey under it, Remove at the right end.
   if (hasOne) {
     return (
-      <FormSection title={title} description={description}>
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+      <FormSection
+        title={title}
+        description={`A different price for a few months. The bill goes back to ${regularText} by itself.`}
+      >
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
           {ranges.map((r) => (
             <Box
               key={`${r.fromMonth}-${r.toMonth}`}
               sx={{
                 display: "flex",
                 alignItems: "center",
+                justifyContent: "space-between",
                 flexWrap: "wrap",
-                gap: 2,
-                px: 2,
-                py: 1.25,
-                borderRadius: 2,
-                border: `1px solid ${TOOLTIP_AMBER}55`,
-                bgcolor: `${TOOLTIP_AMBER}0f`,
+                gap: 1.5,
+                px: 1.75,
+                py: 1.5,
+                borderRadius: UI.radius.control,
+                border: `1px solid ${UI.warningBorder}`,
+                bgcolor: UI.warningGround,
               }}
             >
-              <Typography sx={{ fontWeight: 900, color: TOOLTIP_AMBER, fontSize: "1.15rem", whiteSpace: "nowrap" }}>
-                {formatMoney(Math.round(r.amount * 100))}
-              </Typography>
-              <Box sx={{ flex: 1, minWidth: 0 }}>
-                <Typography sx={{ fontWeight: 700, fontSize: "0.9rem", lineHeight: 1.3 }}>
-                  {formatBillOverrideRange(r)}
-                  {r.months > 1 ? ` · ${r.months} months` : ""}
+              <Box sx={{ flex: "1 1 180px", minWidth: 0 }}>
+                <Typography sx={{ fontWeight: 600, color: UI.warning, fontSize: "0.875rem", lineHeight: 1.45 }}>
+                  {formatMoney(Math.round(r.amount * 100))} · {formatBillOverrideRange(r)}
                 </Typography>
-                <Typography sx={{ color: "text.secondary", fontSize: "0.75rem", lineHeight: 1.3 }}>
+                {/* "Back to …" first: scripts/demo waits for exactly these words. */}
+                <Typography sx={subLineSx}>
                   Back to {regularText} in {formatBillMonth(addBillMonths(r.toMonth, 1))}
+                  {r.months > 1 ? ` · ${r.months} months` : ""}
                 </Typography>
               </Box>
               <Button
                 // type="button": this sits inside the bill's <form>.
                 type="button"
+                variant="outlined"
                 size="small"
-                color="inherit"
                 aria-label={`Remove the temporary amount for ${formatBillOverrideRange(r)}`}
                 onClick={() => handleRemove(r.ids)}
                 disabled={saving}
-                sx={{ fontWeight: 800, color: "text.secondary", whiteSpace: "nowrap" }}
+                sx={{ flexShrink: 0 }}
               >
                 Remove
               </Button>
             </Box>
           ))}
-          <Typography variant="caption" sx={{ color: "text.disabled", display: "block" }}>
+          <Typography sx={{ color: UI.textMuted, fontSize: "0.75rem", lineHeight: 1.5, display: "block" }}>
             One at a time: remove it to set a different one. Money already set aside for one of these payments shows
-            as extra in the Plan, and Sync Plan hands it back.
+            as extra in the Plan, and Sync plan hands it back.
           </Typography>
         </Box>
         {errorLine}
@@ -287,16 +289,16 @@ export const BillTemporaryAmounts = ({ billId, regularAmount, dueDay }: BillTemp
         <>
           <FormSectionNote>
             {!amountValid ? (
-              <Box component="span" sx={{ color: "text.disabled" }}>
+              <Box component="span" sx={{ color: UI.textMuted }}>
                 Type an amount to see what will change.
               </Box>
             ) : isRegular ? (
-              <Box component="span" sx={{ color: "text.disabled" }}>
+              <Box component="span" sx={{ color: UI.textMuted }}>
                 {regularText} is the regular amount, so there is nothing to add.
               </Box>
             ) : (
               <>
-                <Box component="span" sx={{ color: TOOLTIP_AMBER, fontWeight: 800 }}>
+                <Box component="span" sx={{ color: UI.warning, fontWeight: 600 }}>
                   {parsedAmount === 0 ? "Nothing charged" : formatMoney(Math.round(parsedAmount * 100))}
                 </Box>{" "}
                 for {runText}, then back to {regularText} in {backText}.
@@ -308,11 +310,10 @@ export const BillTemporaryAmounts = ({ billId, regularAmount, dueDay }: BillTemp
             type="button"
             // Filled once there is something to add, so it reads as THE action.
             variant="contained"
-            disableElevation
             startIcon={<AddIcon />}
             onClick={handleAdd}
             disabled={!canAdd}
-            sx={{ height: 38, px: 2.5, fontWeight: 800, borderRadius: 2, whiteSpace: "nowrap", flexShrink: 0 }}
+            sx={{ flexShrink: 0 }}
           >
             Add
           </Button>
@@ -322,13 +323,14 @@ export const BillTemporaryAmounts = ({ billId, regularAmount, dueDay }: BillTemp
       <Box
         sx={{
           display: "grid",
-          // Stacked on a phone; three even columns from `sm` up.
-          gridTemplateColumns: { xs: "minmax(0, 1fr)", sm: "repeat(3, minmax(0, 1fr))" },
-          gap: 2,
+          // Stacked on a phone; three columns from `sm` up, the amount a
+          // little narrower so "12 months" fits between its two buttons.
+          gridTemplateColumns: { xs: "minmax(0, 1fr)", sm: "minmax(0, 0.8fr) minmax(0, 1.1fr) minmax(0, 1.1fr)" },
+          gap: 1.5,
         }}
       >
         <Box>
-          <FieldLabel>AMOUNT</FieldLabel>
+          <FieldLabel>Amount</FieldLabel>
           <TextField
             type="number"
             size="small"
@@ -350,7 +352,7 @@ export const BillTemporaryAmounts = ({ billId, regularAmount, dueDay }: BillTemp
           />
         </Box>
         <Box>
-          <FieldLabel>STARTING</FieldLabel>
+          <FieldLabel>Starting</FieldLabel>
           <Stepper
             value={formatBillMonth(startMonth)}
             onDown={() => setStartMonth((m) => addBillMonths(m, -1))}
@@ -365,7 +367,7 @@ export const BillTemporaryAmounts = ({ billId, regularAmount, dueDay }: BillTemp
           />
         </Box>
         <Box>
-          <FieldLabel>FOR</FieldLabel>
+          <FieldLabel>For</FieldLabel>
           <Stepper
             value={monthCount === 1 ? "1 month" : `${monthCount} months`}
             onDown={() => setMonthCount((n) => Math.max(1, n - 1))}

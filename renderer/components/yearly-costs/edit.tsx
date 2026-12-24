@@ -21,7 +21,7 @@ export const YearlyCostEdit: React.FC<YearlyCostEditProps> = ({
   modalProps,
 }) => {
   return (
-    <ResourceEditModal modalProps={modalProps} title="Yearly Cost">
+    <ResourceEditModal modalProps={modalProps} title="Yearly cost">
       <YearlyCostFormFields formProps={modalProps} />
     </ResourceEditModal>
   );

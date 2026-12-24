@@ -16,6 +16,7 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
 import { formatMoney } from "../../lib/cents";
 import { describeReadyToAssign } from "../../lib/plan-model";
+import { UI } from "../../lib/ui";
 
 interface ReadyToAssignPillProps {
   cents: number;
@@ -29,103 +30,59 @@ export const ReadyToAssignPill = ({
   const pillRef = useRef<HTMLDivElement>(null);
   // Which of the three states, and its words: shared with the phone app.
   const { state, label } = describeReadyToAssign(cents);
-  const colors = {
-    balanced: {
-      bg: "rgba(255, 255, 255, 0.05)",
-      border: "rgba(255, 255, 255, 0.08)",
-      text: "#cbd5e1",
-      sub: "rgba(255,255,255,0.45)",
-      btnBg: "rgba(255, 255, 255, 0.08)",
-      btnHover: "rgba(255, 255, 255, 0.12)",
-      btnText: "#cbd5e1",
-    },
-    "to-assign": {
-      bg: "rgba(61, 188, 131, 0.18)",
-      border: "rgba(61, 188, 131, 0.45)",
-      text: "white",
-      sub: "rgba(255,255,255,0.7)",
-      btnBg: "rgba(61, 188, 131, 0.45)",
-      btnHover: "rgba(61, 188, 131, 0.6)",
-      btnText: "white",
-    },
-    "over-assigned": {
-      bg: "rgba(244, 63, 94, 0.15)",
-      border: "rgba(244, 63, 94, 0.45)",
-      text: "white",
-      sub: "rgba(255,255,255,0.7)",
-      btnBg: "rgba(244, 63, 94, 0.45)",
-      btnHover: "rgba(244, 63, 94, 0.6)",
-      btnText: "white",
-    },
+  // One tint per state: mint while there is money to hand out, quiet grey
+  // when every dollar has a job, rose when more was assigned than there is.
+  const tones = {
+    balanced: { bg: UI.surface, border: UI.hairline, label: UI.textSecondary, amount: UI.text },
+    "to-assign": { bg: UI.accentGround, border: UI.accentBorder, label: UI.accentTextSoft, amount: UI.accent },
+    "over-assigned": { bg: UI.negativeSoft, border: UI.negativeBorder, label: UI.negativeTextSoft, amount: UI.negative },
   } as const;
-  const c = colors[state];
+  const c = tones[state];
 
   return (
+    // A slim bar across the page (it was a tall centred pill): the label and
+    // the amount on the left, the Assign button at the right end. The popover
+    // that Assign opens is anchored to the whole bar.
     <Box
       ref={pillRef}
       sx={{
-        display: "inline-flex",
+        display: "flex",
+        justifyContent: "space-between",
         alignItems: "center",
-        gap: 2,
-        bgcolor: c.bg,
-        border: `1px solid ${c.border}`,
-        borderRadius: 2.5,
+        flexWrap: "wrap",
+        gap: 1.5,
+        minHeight: 60,
         pl: 2.5,
         pr: 1.25,
-        py: 1,
-        // The 280px floor keeps the pill from shrinking as the amount changes
-        // on a wide window; on a phone it would overflow, so let content size
-        // it there.
-        minWidth: { xs: 0, sm: 280 },
-        maxWidth: "100%",
+        py: 1.25,
+        bgcolor: c.bg,
+        border: `1px solid ${c.border}`,
+        borderRadius: UI.radius.surface,
       }}
     >
-      <Box sx={{ display: "flex", flexDirection: "column", flex: 1 }}>
+      <Box sx={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", columnGap: 1.5 }}>
+        <Typography component="span" sx={{ color: c.label }}>
+          {label}
+        </Typography>
         <Typography
-          sx={{
-            fontWeight: 900,
-            color: c.text,
-            fontSize: "1.5rem",
-            lineHeight: 1.1,
-            letterSpacing: "-0.5px",
-            fontVariantNumeric: "tabular-nums",
-          }}
+          component="span"
+          sx={{ fontWeight: 700, color: c.amount, fontSize: "1.375rem", letterSpacing: "-0.01em", fontVariantNumeric: "tabular-nums" }}
         >
           {formatMoney(cents)}
         </Typography>
-        <Typography
-          sx={{
-            fontWeight: 600,
-            color: c.sub,
-            fontSize: "0.8rem",
-            letterSpacing: 0.3,
-          }}
-        >
-          {label}
-        </Typography>
       </Box>
       {state === "balanced" ? (
-        <CheckCircleIcon
-          sx={{ color: "rgba(255, 255, 255, 0.35)", fontSize: 28, mr: 0.5 }}
-        />
+        <CheckCircleIcon sx={{ color: UI.textMuted, fontSize: 24, mr: 1 }} />
       ) : (
         <Button
+          variant="contained"
+          // Rose when too much is assigned: the button then
+          // takes money back out of envelopes.
+          color={state === "over-assigned" ? "error" : "primary"}
           onClick={() => {
             if (pillRef.current) onAssignClick?.(pillRef.current);
           }}
           endIcon={<ArrowDropDownIcon />}
-          disableElevation
-          sx={{
-            fontWeight: 800,
-            textTransform: "none",
-            color: c.btnText,
-            bgcolor: c.btnBg,
-            borderRadius: 1.5,
-            px: 2,
-            py: 0.6,
-            fontSize: "0.9rem",
-            "&:hover": { bgcolor: c.btnHover },
-          }}
         >
           Assign
         </Button>

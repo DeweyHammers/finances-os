@@ -1,15 +1,20 @@
 "use client";
 
 /**
- * BillList — DataGrid table of recurring Bills (Settings > Bills).
+ * BillList — the table of recurring Bills (the /Bill page).
  *
- * Delegates chrome (toolbar, edit/create modals, delete confirm) to ResourceList.
- * Renders Name / Amount / Due Day columns with a small ordinal-suffix helper
- * ("5th", "1st") for human-friendly due day formatting. Sorted by dueDate asc.
+ * Delegates chrome (title row, search, edit/create modals, delete confirm) to
+ * ResourceList. Columns: Name / Due / Amount, with the due day as an ordinal
+ * ("5th", "1st"). Sorted by dueDate asc.
  *
  * A bill with a TEMPORARY amount this month or later (set in its edit dialog)
  * shows it in amber under the regular amount — "$50.00 · Dec 2026 – Feb 2027"
  * — so the list says at a glance which bills are not at their usual cost.
+ *
+ * Beside the title stand the count and what the bills cost THIS month
+ * ("8 · $2,104.00 a month"): the Overview's Bills tile for the current month
+ * (lib/overview-model.ts → billsMonthlyTotal), so a temporary amount counts
+ * and the two pages never show two different totals.
  */
 
 import { useMemo } from "react";
@@ -18,11 +23,13 @@ import { Box, Typography } from "@mui/material";
 import { useList } from "@refinedev/core";
 import { BillCreate } from "./create";
 import { BillEdit } from "./edit";
-import { ResourceList } from "../shared/ResourceList";
-import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
+import { ResourceList, listAmountSx, listFactSx, listNameSx } from "../shared/ResourceList";
+import ReceiptLongOutlinedIcon from "@mui/icons-material/ReceiptLongOutlined";
 import { billMonthKey } from "../../lib/pay-period-utils";
+import { formatDollars } from "../../lib/cents";
 import { COSTS_EMPTY_WORDS, billTemporaryAmountLine, dayWithOrdinal } from "../../lib/costs-model";
-import { TOOLTIP_AMBER } from "../../lib/tooltip-styles";
+import { billsMonthlyTotal } from "../../lib/overview-model";
+import { UI, subLineSx } from "../../lib/ui";
 
 export const BillList = () => {
   // Temporary amounts for every bill (a handful of rows); the same cached
@@ -35,6 +42,23 @@ export const BillList = () => {
   });
   const overrides = overridesQuery.data?.data as any[] | undefined;
 
+  // Every bill, for the count and the total beside the title. Its own read
+  // (the grid's rows are what the search left); the Overview and the Plan ask
+  // the same question, so it is usually answered from the cache.
+  const { query: billsQuery } = useList({
+    resource: "Bill",
+    pagination: { mode: "off" },
+    successNotification: false,
+    errorNotification: false,
+  });
+  const bills = billsQuery.data?.data as any[] | undefined;
+  const note = useMemo(() => {
+    if (!bills || bills.length === 0) return undefined;
+    const now = new Date();
+    const total = billsMonthlyTotal(bills, overrides ?? [], now.getFullYear(), now.getMonth());
+    return `· ${bills.length} · ${formatDollars(total)} a month`;
+  }, [bills, overrides]);
+
   const columns = useMemo<GridColDef[]>(
     () => {
       const now = new Date();
@@ -42,64 +66,43 @@ export const BillList = () => {
       return [
         {
           field: "name",
-          headerName: "Bill Name",
-          flex: 1.5,
-          minWidth: 200,
-          renderCell: (params) => (
-            <Typography
-              sx={{ fontWeight: 600, color: "white", fontSize: "1rem" }}
-            >
-              {params.value}
-            </Typography>
-          ),
+          headerName: "Name",
+          flex: 2,
+          minWidth: 180,
+          renderCell: (params) => <Typography sx={listNameSx}>{params.value}</Typography>,
+        },
+        {
+          field: "dueDate",
+          headerName: "Due",
+          // Still a number (it sorts as one), but it reads as a word ("18th"):
+          // left-aligned under its heading, like the mock-up's.
+          type: "number",
+          align: "left",
+          headerAlign: "left",
+          flex: 1,
+          minWidth: 90,
+          renderCell: (params) => <Typography sx={listFactSx}>{dayWithOrdinal(params.value)}</Typography>,
         },
         {
           field: "amount",
           headerName: "Amount",
           type: "number",
+          flex: 1.4,
           // Wide enough for the temporary-amount line under the amount.
-          width: 230,
+          minWidth: 220,
           renderCell: (params) => {
             // This month's and later temporary amount, as one readable line
             // (lib/costs-model.ts — the phone's Costs tab shows the same one).
             const temporary = billTemporaryAmountLine(overrides, String(params.row.id), thisMonth);
-            const regular = (
-              <Typography
-                sx={{ fontWeight: 700, color: "primary.light", fontSize: "1rem" }}
-              >
-                ${Number(params.value).toFixed(2)}
-              </Typography>
-            );
+            const regular = <Typography sx={listAmountSx}>{formatDollars(params.value)}</Typography>;
             if (temporary === null) return regular;
             return (
-              <Box
-                sx={{
-                  display: "flex",
-                  flexDirection: "column",
-                  justifyContent: "center",
-                  alignItems: "flex-end",
-                  height: "100%",
-                  lineHeight: 1.2,
-                }}
-              >
+              <Box sx={{ display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "flex-end", minWidth: 0 }}>
                 {regular}
-                <Typography sx={{ color: TOOLTIP_AMBER, fontSize: "0.72rem", fontWeight: 700, whiteSpace: "nowrap" }}>
-                  {temporary}
-                </Typography>
+                <Typography sx={{ ...subLineSx, color: UI.warning, whiteSpace: "nowrap" }}>{temporary}</Typography>
               </Box>
             );
           },
-        },
-        {
-          field: "dueDate",
-          headerName: "Due Day",
-          type: "number",
-          width: 120,
-          renderCell: (params) => (
-            <Typography sx={{ color: "text.secondary", fontSize: "1rem" }}>
-              {dayWithOrdinal(params.value)}
-            </Typography>
-          ),
         },
       ];
     },
@@ -110,12 +113,13 @@ export const BillList = () => {
     <ResourceList
       resource="Bill"
       title="Bills"
+      note={note}
       columns={columns}
       createModal={BillCreate}
       editModal={BillEdit}
       emptyState={{
-        icon: <ReceiptLongIcon />,
-        accent: "#f43f5e",
+        icon: <ReceiptLongOutlinedIcon />,
+        accent: UI.bills,
         // The words live in lib/costs-model.ts: the phone's Costs tab says the same.
         ...COSTS_EMPTY_WORDS.bills,
       }}

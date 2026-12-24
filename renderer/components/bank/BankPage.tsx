@@ -3,18 +3,17 @@
 /**
  * BankPage — the /Bank route: the user's bank connections and the rules the
  * import has learned (plans/bank-import.md → "The Bank page"; user decision,
- * Dec 14 2026: its own page in the sider under Income, in the Income page's
- * style, one card per bank).
+ * Dec 14 2026: its own page in the sider under Income, one card per bank).
  *
  *   Bank                                                   [ Add a bank ]
- *   ✓ Connection set up · change in Settings
- *   ─────────────────────────────────────────────────────────────────────
- *   ┌ Example Bank  WORKING                                    Remove ┐
+ *   Connection set up · change in Settings
+ *   ┌ Example Bank  (Working)                                  Remove ┐
  *   │ Last checked 2:10 pm · last new transaction 1:52 pm              │
- *   │ ACCOUNTS  [Everyday Checking ••4821 → Feeds Everyday] [ … ]      │
+ *   │ [Everyday Checking ••4821 → Everyday] [ Rainy Day Savings … ]    │
  *   └──────────────────────────────────────────────────────────────────┘
- *   Rules
- *   Corner Market   Money out  →  Groceries
+ *   ┌ Rules · 4                                                        ┐
+ *   │ [Corner Market  Money out → Groceries] [ … ]                     │
+ *   └──────────────────────────────────────────────────────────────────┘
  *
  * BEFORE THE CONNECTION IS SET UP the page shows the steps instead
  * (BankSetupSteps) and sends the user to Settings, where the keys live
@@ -30,29 +29,31 @@
  *     ordinary API (one batch per change — lib/bank-connections.ts);
  *   - whether the connection is set up comes from lib/use-bank-status.ts.
  *
- * The page is built on the shared page panel (shared/page-panel) like every
- * full page; it is cards, not a table, so like the Income page it borrows the
- * surface and lays its own insides out.
+ * The page is drawn in the shared page frame (shared/Page.tsx) like every
+ * full page (graphite redesign, Dec 23 2026): the title with "Add a bank" at
+ * its right end, one quiet line under it, then cards straight on the window's
+ * ground — a bank each, and the rules. No panel around them any more.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Alert,
   Box,
   Button,
   CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
+  DialogContentText,
   DialogTitle,
-  Divider,
   Fade,
   Snackbar,
   Typography,
 } from "@mui/material";
-import AddIcon from "@mui/icons-material/Add";
-import AssuredWorkloadIcon from "@mui/icons-material/AssuredWorkload";
-import CheckCircleIcon from "@mui/icons-material/CheckCircle";
+import AddIcon from "@mui/icons-material/AddOutlined";
+import AssuredWorkloadIcon from "@mui/icons-material/AssuredWorkloadOutlined";
 import { useDelete, useInvalidate, useList, useUpdate } from "@refinedev/core";
-import { pageCreateButtonSx, pageHeaderRowSx, pagePanelOuterSx, pagePanelSx, pageTitleSx } from "../shared/page-panel";
+import { Page } from "../shared/Page";
+import { UI, thinScrollSx } from "../../lib/ui";
 import { EmptyState } from "../shared/EmptyState";
 import { CancelButton } from "../shared/CancelButton";
 import { ConfirmDeleteDialog } from "../shared/ConfirmDeleteDialog";
@@ -248,7 +249,7 @@ export const BankPage = () => {
     try {
       const { url } = await reconnectBank(bank.connectionId);
       openLoginPage(url);
-      toast(`Log in at ${bank.bankName} in your browser. This card says WORKING again once the bank accepts it.`);
+      toast(`Log in at ${bank.bankName} in your browser. This card says Working again once the bank accepts it.`);
       watch();
     } catch (e: any) {
       toast(`Could not start the login: ${e?.message || e}`);
@@ -329,185 +330,175 @@ export const BankPage = () => {
   const ready = !!status?.ready;
   const actionsOff = sandboxActive || busyId !== null;
 
+  // What stands directly under the title, 4px below it instead of the frame's
+  // 20px gap (the frame knows only a title row; this line belongs to it).
+  const underTitleSx = { mt: -2, flexShrink: 0, color: UI.textSecondary } as const;
+
   return (
-    <Box sx={pagePanelOuterSx()}>
-      <Box sx={pagePanelSx}>
-        {/* Scroll region, as on the Income page: the panel itself clips.
-            It is a column in which everything keeps its height except the
-            Rules card at the bottom: that one gives way when the window is too
-            short, and scrolls its own list under its title (BankRulesSection).
-            Only when even its smallest height does not fit does this region
-            scroll as a whole. */}
-        <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", pr: 0.5, display: "flex", flexDirection: "column", "& > :not([data-testid='bank-rules'])": { flexShrink: 0 } }}>
-          <Box sx={{ ...pageHeaderRowSx, mb: 1.5 }}>
-            <Typography variant="h4" sx={pageTitleSx}>
-              Bank
-            </Typography>
-            {/* Not offered until the connection is set up (the steps below say why). */}
-            {ready && (
-              <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={openAdd} disabled={actionsOff} sx={pageCreateButtonSx}>
-                Add a bank
-              </Button>
-            )}
+    <Page
+      title="Bank"
+      // As tall as the window: the title stays put and the region below
+      // scrolls (or, usually, only the Rules card's own list does).
+      fill
+      actions={
+        // Not offered until the connection is set up (the steps below say why).
+        ready && (
+          <Button variant="contained" startIcon={<AddIcon />} onClick={openAdd} disabled={actionsOff}>
+            Add a bank
+          </Button>
+        )
+      }
+    >
+      {/* After set-up: one quiet line. The keys live in Settings and are
+          never touched again, so they are not on this page. */}
+      {ready ? (
+        <Typography data-testid="bank-connection-line" sx={underTitleSx}>
+          Connection set up ·{" "}
+          <Box
+            component="button"
+            type="button"
+            onClick={() => openSettings("bank")}
+            sx={{ all: "unset", cursor: "pointer", color: UI.text, textDecoration: "underline", "&:hover": { color: UI.actionHover }, "&:focus-visible": { outline: "2px solid", outlineOffset: 2 } }}
+          >
+            change in Settings
           </Box>
-          <Typography variant="body2" sx={{ mb: ready ? 1 : 3, color: "text.secondary" }}>
-            Connect your bank and its transactions arrive by themselves. You give each merchant a Plan item once; the
-            same merchant is assigned by itself from then on.
-          </Typography>
-          {/* After set-up: one quiet line. The keys live in Settings and are
-              never touched again, so they are not on this page. */}
-          {ready && (
-            <Typography
-              variant="caption"
-              data-testid="bank-connection-line"
-              sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 0.75, mb: 2, color: "text.disabled" }}
-            >
-              <CheckCircleIcon sx={{ fontSize: 14, color: "#3DBC83" }} />
-              Connection set up ·
-              <Box
-                component="button"
-                type="button"
-                onClick={() => openSettings("bank")}
-                sx={{ all: "unset", cursor: "pointer", color: "primary.light", fontWeight: 700, "&:hover": { textDecoration: "underline" }, "&:focus-visible": { outline: "2px solid", outlineOffset: 2 } }}
-              >
-                change in Settings
-              </Box>
-            </Typography>
-          )}
-          <Divider sx={{ mb: 3 }} />
+        </Typography>
+      ) : (
+        // Before set-up (and while the status is read): what the page is for.
+        <Typography sx={{ ...underTitleSx, maxWidth: 760 }}>
+          Connect your bank and its transactions arrive by themselves. You give each merchant a Plan item once; the same
+          merchant is assigned by itself from then on.
+        </Typography>
+      )}
 
-          {sandboxActive && ready && (
-            <Typography variant="body2" sx={{ color: "#fbbf24", mb: 2 }}>
-              A sandbox is open. Banks cannot be added or removed until it is closed; which account a bank feeds and the
-              rules can still be changed (they follow the sandbox).
-            </Typography>
-          )}
+      {/* The scroll region. It is a column in which everything keeps its
+          height except the Rules card at the bottom: that one gives way when
+          the window is too short, and scrolls its own list under its heading
+          (BankRulesSection). Only when even its smallest height does not fit
+          does this region scroll as a whole. Below `md` the frame does not
+          fill the window, so nothing is clipped here and the page scrolls. */}
+      <Box
+        sx={{
+          flex: 1,
+          minHeight: 0,
+          display: "flex",
+          flexDirection: "column",
+          gap: 2.5,
+          ...thinScrollSx,
+          overflowY: { xs: "visible", md: "auto" },
+          "& > :not([data-testid='bank-rules'])": { flexShrink: 0 },
+        }}
+      >
+        {sandboxActive && ready && (
+          <Alert severity="warning">
+            A sandbox is open. Banks cannot be added or removed until it is closed; which account a bank feeds and the
+            rules can still be changed (they follow the sandbox).
+          </Alert>
+        )}
 
-          {statusLoading ? (
-            // The first answer comes from a file on this PC: a blink, not a wait.
-            <Box sx={{ display: "flex", justifyContent: "center", py: 6 }}>
-              <CircularProgress size={24} />
-            </Box>
-          ) : statusError && !status ? (
-            <Typography role="alert" variant="body2" sx={{ color: "error.light" }}>
-              The bank settings could not be read: {statusError}
-            </Typography>
-          ) : (
-            <>
-              {/* Not set up (yet, or no longer): the steps, and where to go. */}
-              {!ready && <BankSetupSteps status={status} onOpenSettings={() => openSettings("bank")} guideHref={guideHref} />}
-              {ready && banks.length === 0 && (
-                <EmptyState
-                  icon={<AssuredWorkloadIcon />}
-                  accent="#818cf8"
-                  title="Add your first bank"
-                  description="You log in on your bank's own page. This app never sees your bank password. Then you say which bank account feeds which account here."
-                  actionLabel="Add a bank"
-                  onAction={actionsOff ? undefined : openAdd}
-                  compact
-                />
-              )}
-              {/* The banks are shown whenever there are any — also when the
-                  job's address was forgotten on this PC: they are still
-                  connected and still importing. Removing or re-logging one
-                  needs the job, so those wait until the set-up is back. */}
-              {banks.length > 0 && (
-                <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5, mt: ready ? 0 : 3 }}>
-                  {!ready && (
-                    <Typography variant="body2" sx={{ color: "text.secondary" }}>
-                      {banks.length === 1 ? "This bank is" : "These banks are"} still connected and still importing. To
-                      remove one or log in again, finish step 1 first.
-                    </Typography>
-                  )}
-                  {banks.map((bank) => (
-                    <BankConnectionCard
-                      key={bank.id}
-                      connection={bank}
-                      appAccounts={appAccounts}
-                      transactions={transactionsQuery.data?.data as any[] | undefined}
-                      actionsDisabled={actionsOff || !ready}
-                      onPickAccount={(tile) => {
-                        setPickError(null);
-                        setPicking({ bank, tile });
-                      }}
-                      onLogInAgain={() => logInAgain(bank)}
-                      onRemove={() => setRemoving(bank)}
-                    />
-                  ))}
-                </Box>
-              )}
-            </>
-          )}
+        {statusLoading ? (
+          // The first answer comes from a file on this PC: a blink, not a wait.
+          <Box sx={{ display: "flex", justifyContent: "center", py: 6 }}>
+            <CircularProgress size={24} />
+          </Box>
+        ) : statusError && !status ? (
+          <Alert severity="error">The bank settings could not be read: {statusError}</Alert>
+        ) : (
+          <>
+            {/* Not set up (yet, or no longer): the steps, and where to go. */}
+            {!ready && <BankSetupSteps status={status} onOpenSettings={() => openSettings("bank")} guideHref={guideHref} />}
+            {ready && banks.length === 0 && (
+              <EmptyState
+                icon={<AssuredWorkloadIcon />}
+                accent={UI.textSecondary}
+                title="Add your first bank"
+                description="You log in on your bank's own page. This app never sees your bank password. Then you say which bank account feeds which account here."
+                actionLabel="Add a bank"
+                onAction={actionsOff ? undefined : openAdd}
+                compact
+              />
+            )}
+            {/* The banks are shown whenever there are any — also when the
+                job's address was forgotten on this PC: they are still
+                connected and still importing. Removing or re-logging one
+                needs the job, so those wait until the set-up is back. */}
+            {banks.length > 0 && !ready && (
+              <Typography sx={{ color: UI.textSecondary }}>
+                {banks.length === 1 ? "This bank is" : "These banks are"} still connected and still importing. To remove
+                one or log in again, finish step 1 first.
+              </Typography>
+            )}
+            {banks.map((bank) => (
+              <BankConnectionCard
+                key={bank.id}
+                connection={bank}
+                appAccounts={appAccounts}
+                transactions={transactionsQuery.data?.data as any[] | undefined}
+                actionsDisabled={actionsOff || !ready}
+                onPickAccount={(tile) => {
+                  setPickError(null);
+                  setPicking({ bank, tile });
+                }}
+                onLogInAgain={() => logInAgain(bank)}
+                onRemove={() => setRemoving(bank)}
+              />
+            ))}
+          </>
+        )}
 
-          {/* The rules belong to the app, not to one bank: shown whenever there
-              is a connection to speak of, or rules left from an earlier one. */}
-          {!statusLoading && (ready || rules.length > 0 || banks.length > 0) && (
-            // No wrapper: the card itself is this column's item, so it can shrink.
-            <BankRulesSection rules={rules} planSections={planSections} itemName={itemName} onChange={changeRule} onDelete={removeRule} />
-          )}
-        </Box>
+        {/* The rules belong to the app, not to one bank: shown whenever there
+            is a connection to speak of, or rules left from an earlier one. */}
+        {!statusLoading && (ready || rules.length > 0 || banks.length > 0) && (
+          // No wrapper: the card itself is this column's item, so it can shrink.
+          <BankRulesSection rules={rules} planSections={planSections} itemName={itemName} onChange={changeRule} onDelete={removeRule} />
+        )}
       </Box>
 
       {/* ── Add a bank ── */}
-      <Dialog
-        open={addOpen}
-        onClose={closeAdd}
-        fullWidth
-        maxWidth="xs"
-        transitionDuration={{ enter: 225, exit: 0 }}
-        slotProps={{ paper: { sx: { borderRadius: 3, bgcolor: "background.paper", backgroundImage: "none" } } }}
-      >
-        <DialogTitle sx={{ fontWeight: 900, pt: 3, px: 4, pb: 0.5, fontSize: "1.25rem" }}>{newBank ? `${newBank.bankName} is connected` : "Add a bank"}</DialogTitle>
-        <DialogContent sx={{ px: 4, pb: 2 }}>
+      <Dialog open={addOpen} onClose={closeAdd} fullWidth maxWidth="xs" transitionDuration={{ enter: 225, exit: 0 }}>
+        <DialogTitle>{newBank ? `${newBank.bankName} is connected` : "Add a bank"}</DialogTitle>
+        <DialogContent>
           {newBank ? (
-            <Typography variant="body2" sx={{ color: "text.secondary", lineHeight: 1.6 }}>
+            <DialogContentText>
               Its accounts are on the page now. Click each one to say which of your accounts it feeds, or that it should
               not be imported. Nothing is imported from an account until you choose.
-            </Typography>
+            </DialogContentText>
           ) : addStep === "waiting" ? (
             <Box sx={{ display: "flex", gap: 2, alignItems: "flex-start" }}>
               <CircularProgress size={20} sx={{ mt: 0.25, flexShrink: 0 }} />
               <Box>
-                <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                  Waiting for your bank…
-                </Typography>
-                <Typography variant="body2" sx={{ color: "text.secondary", mt: 0.5, lineHeight: 1.6 }}>
+                <Typography sx={{ fontWeight: 600 }}>Waiting for your bank…</Typography>
+                <DialogContentText sx={{ mt: 0.5 }}>
                   Finish the login in your browser. The bank appears here by itself when it is done; you can close this
                   and carry on meanwhile.
-                </Typography>
+                </DialogContentText>
               </Box>
             </Box>
           ) : (
-            <Typography variant="body2" sx={{ color: "text.secondary", lineHeight: 1.6 }}>
+            <DialogContentText>
               Your bank&apos;s own login page opens in your browser. You log in there. This app and your cloud job never
               see your bank password, and the connection can only read: it cannot move money.
-            </Typography>
+            </DialogContentText>
           )}
           {addError && (
-            <Typography role="alert" variant="body2" sx={{ color: "error.light", mt: 1.5 }}>
+            <Alert severity="error" sx={{ mt: 2 }}>
               {addError}
-            </Typography>
+            </Alert>
           )}
         </DialogContent>
-        <DialogActions sx={{ p: 4, pt: 1, gap: 1 }}>
+        <DialogActions>
           {newBank ? (
-            <Button variant="contained" disableElevation onClick={closeAdd} sx={{ px: 4, py: 1, borderRadius: 2, fontWeight: 800 }}>
+            <Button variant="contained" onClick={closeAdd}>
               Done
             </Button>
           ) : addStep === "waiting" ? (
-            <Button onClick={closeAdd} sx={{ fontWeight: 700, textTransform: "none", color: "text.secondary" }}>
+            <Button variant="outlined" onClick={closeAdd}>
               Close
             </Button>
           ) : (
             <>
               <CancelButton onClick={closeAdd} />
-              <Button
-                variant="contained"
-                disableElevation
-                onClick={startAdd}
-                disabled={addStep === "asking"}
-                sx={{ px: 3, py: 1, borderRadius: 2, fontWeight: 800, whiteSpace: "nowrap" }}
-              >
+              <Button variant="contained" onClick={startAdd} disabled={addStep === "asking"}>
                 {addStep === "asking" ? "Opening…" : "Open the login page"}
               </Button>
             </>
@@ -555,6 +546,6 @@ export const BankPage = () => {
         slots={{ transition: Fade }}
         slotProps={{ transition: { onExited: () => setToastMsg("") } as any }}
       />
-    </Box>
+    </Page>
   );
 };

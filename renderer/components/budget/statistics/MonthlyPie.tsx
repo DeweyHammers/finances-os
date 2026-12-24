@@ -3,10 +3,11 @@
 /**
  * MonthlyPie — donut breakdown of one month's spending or income by item/source.
  *
- * Rendered inside the Statistics "Month-to-Month" tab. Draws a hand-rolled SVG
+ * Rendered inside the Statistics "Month to month" view. Draws a hand-rolled SVG
  * donut (no charting lib) where each arc is one budget item or payee, and pairs
  * it with a scrollable legend that mirrors hover state. The center label
- * swaps to the hovered slice's name + amount for a scannable at-a-glance read.
+ * ("Spent" and the month's total) swaps to the hovered slice's name + amount
+ * for a scannable at-a-glance read.
  *
  * Side by side (md and wider) the donut stays where it is and ONLY the legend
  * scrolls: the page gives this component a bounded height (StatisticsPage →
@@ -25,22 +26,32 @@ import {
   itemColor,
   scrollTopToReveal,
 } from "./stats-utils";
+import { HAIRLINE_BORDER, UI, moneySx, subLineSx, thinScrollSx } from "../../../lib/ui";
 
 interface Props {
   month: MonthlySpend;
   year: number;
   allItems: { id: string; name?: string }[];
+  /** The word over the total in the donut's hole: "Spent" or "Income". */
+  centerLabel?: string;
+  /** The heading of the list beside the donut: "Where it went". */
+  listTitle?: string;
+  /** What one row of the list is, singular: "item" or "source" ("12 items"). */
   itemsLabel?: string;
   emptyLabel?: string;
 }
 
 // ── Geometry constants ──
 // Everything is expressed relative to SIZE so the donut stays visually balanced.
+// The ring is thin (about a quarter of the radius) with a wide hole, so the
+// month's total can stand in the middle in large type.
 const SIZE = 320;
-const RADIUS = 130;
-const HOVER_RADIUS = 138; // slight "pop" outward on hover
-const INNER_RADIUS = 64;  // donut hole radius (leaves room for center label)
+const RADIUS = 136;
+const HOVER_RADIUS = 142; // slight "pop" outward on hover
+const INNER_RADIUS = 98;  // donut hole radius (leaves room for center label)
 const CENTER = SIZE / 2;
+// The donut is drawn up to this wide on screen (the SVG scales to its box).
+const SHOWN_SIZE = 340;
 
 // Convert a polar angle (0deg = 12 o'clock, clockwise) to SVG (x, y).
 // Subtracting 90deg rotates the angle system so slices start from the top
@@ -102,7 +113,9 @@ export const MonthlyPie = ({
   month,
   year,
   allItems,
-  itemsLabel = "ITEMS",
+  centerLabel = "Spent",
+  listTitle = "Where it went",
+  itemsLabel = "item",
   emptyLabel,
 }: Props) => {
   // Shared hover id — driven by both slice hover AND legend row hover so the
@@ -152,32 +165,20 @@ export const MonthlyPie = ({
     return (
       <Box
         sx={{
-          height: SIZE + 60,
+          flex: 1,
+          minHeight: 280,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
           flexDirection: "column",
-          gap: 1,
+          gap: 0.5,
+          textAlign: "center",
         }}
       >
-        <Typography
-          sx={{
-            fontSize: "1.05rem",
-            color: "text.secondary",
-            fontWeight: 700,
-          }}
-        >
+        <Typography sx={{ fontSize: "1rem", color: UI.text, fontWeight: 600 }}>
           {emptyLabel ?? `No spending in ${month.monthLabel} ${year}`}
         </Typography>
-        <Typography
-          sx={{
-            fontSize: "0.8rem",
-            color: "text.secondary",
-            fontStyle: "italic",
-          }}
-        >
-          Categorized transactions in this month will show here.
-        </Typography>
+        <Typography sx={subLineSx}>Categorized transactions in this month will show here.</Typography>
       </Box>
     );
   }
@@ -187,9 +188,10 @@ export const MonthlyPie = ({
       sx={{
         display: "grid",
         // minmax(0, 1fr): a plain 1fr column refuses to go below its content's
-        // minimum width, and the legend used to inherit the donut's 320px
+        // minimum width, and the legend used to inherit the donut's width
         // inside a ~270px phone card — clipping every amount on the right.
-        gridTemplateColumns: { xs: "minmax(0, 1fr)", md: `${SIZE}px minmax(0, 1fr)` },
+        // Side by side the list gets a little more of the card than the donut.
+        gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "minmax(0, 1fr) minmax(0, 1.2fr)" },
         // Side by side, the one row is exactly as tall as this box — never as
         // tall as the legend's content. That is what lets the legend scroll
         // inside its column while the donut stays centred beside it. (Stacked
@@ -197,17 +199,17 @@ export const MonthlyPie = ({
         gridTemplateRows: { md: "minmax(0, 1fr)" },
         gap: 4,
         alignItems: { xs: "stretch", md: "center" },
-        flex: 1,
+        flex: { xs: "0 0 auto", md: 1 },
         minHeight: 0,
         overflow: "hidden",
       }}
     >
       {/* The donut is drawn in a fixed SIZE×SIZE coordinate space (viewBox) and
-          scales down with the card on a phone; all the arc math stays in px. */}
+          scales with its box; all the arc math stays in px. */}
       <Box
         sx={{
           position: "relative",
-          width: `min(${SIZE}px, 100%)`,
+          width: `min(${SHOWN_SIZE}px, 100%)`,
           aspectRatio: "1 / 1",
           mx: "auto",
           flexShrink: 0,
@@ -235,7 +237,8 @@ export const MonthlyPie = ({
                 d={path}
                 fill={itemColor(item.itemId, allItems)}
                 opacity={hoverItemId && !isHover ? 0.4 : 1}
-                stroke="#0f172a"
+                // The gap between two slices is a line in the card's own ground.
+                stroke={UI.surface}
                 strokeWidth={2}
                 onMouseEnter={() => {
                   setHoverItemId(item.itemId);
@@ -259,24 +262,23 @@ export const MonthlyPie = ({
             transform: "translate(-50%, -50%)",
             // Percentage of the (scaled) donut, so the label still fits the
             // hole when the whole thing is drawn smaller than SIZE.
-            width: `${((INNER_RADIUS * 2 - 16) / SIZE) * 100}%`,
+            width: `${((INNER_RADIUS * 2 - 20) / SIZE) * 100}%`,
             display: "flex",
             flexDirection: "column",
             alignItems: "center",
             justifyContent: "center",
-            gap: 0.5,
+            gap: 0.25,
             pointerEvents: "none",
             textAlign: "center",
           }}
         >
+          {/* "Spent" — or the hovered item's name, on two lines at most. */}
           <Typography
             sx={{
-              fontSize: "0.68rem",
-              fontWeight: 800,
-              color: "#94a3b8",
-              letterSpacing: 0.8,
-              textTransform: "uppercase",
-              lineHeight: 1.15,
+              fontSize: { xs: "0.8125rem", md: "0.9375rem" },
+              fontWeight: 500,
+              color: UI.textSecondary,
+              lineHeight: 1.25,
               display: "-webkit-box",
               WebkitLineClamp: 2,
               WebkitBoxOrient: "vertical",
@@ -286,17 +288,17 @@ export const MonthlyPie = ({
               width: "100%",
             }}
           >
-            {hoverItem
-              ? hoverItem.itemName
-              : `${month.monthLabel} ${year}`}
+            {hoverItem ? hoverItem.itemName : centerLabel}
           </Typography>
           <Typography
             sx={{
-              fontSize: "1.15rem",
-              fontWeight: 800,
-              color: "white",
-              fontVariantNumeric: "tabular-nums",
-              lineHeight: 1.1,
+              ...moneySx,
+              letterSpacing: "-0.02em",
+              // Smaller on a phone, where the donut is drawn smaller too.
+              fontSize: { xs: "1.25rem", md: "1.75rem" },
+              color: UI.text,
+              lineHeight: 1.15,
+              whiteSpace: "nowrap",
             }}
           >
             {formatMoney(hoverItem ? hoverItem.cents : month.totalCents)}
@@ -313,18 +315,16 @@ export const MonthlyPie = ({
           height: "100%",
         }}
       >
-        <Typography
-          sx={{
-            fontSize: "0.75rem",
-            fontWeight: 800,
-            color: "text.secondary",
-            letterSpacing: 1,
-            mb: 1.5,
-            flexShrink: 0,
-          }}
-        >
-          {itemsLabel}
-        </Typography>
+        {/* The list's heading: what it is, and how many rows it has. Its
+            sides match the rows' (their few px for the hover ground and the
+            list's room for a scrollbar), so heading and rows share two edges. */}
+        <Box sx={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 1.5, pb: 1.5, pl: 1, pr: 2, flexShrink: 0 }}>
+          <Typography sx={{ fontSize: "1rem", fontWeight: 600, color: UI.text }}>{listTitle}</Typography>
+          <Typography sx={{ ...subLineSx, mt: 0, whiteSpace: "nowrap" }}>
+            {month.items.length} {itemsLabel}
+            {month.items.length === 1 ? "" : "s"}
+          </Typography>
+        </Box>
 
         <Box
           ref={listRef}
@@ -334,12 +334,12 @@ export const MonthlyPie = ({
             position: "relative",
             display: "flex",
             flexDirection: "column",
-            gap: 0.5,
             flex: 1,
             minHeight: 0,
-            overflowY: "auto",
+            ...thinScrollSx,
             overflowX: "hidden",
-            pr: 0.5,
+            // Room for the scrollbar, so it does not lie on the percentages.
+            pr: 1,
           }}
         >
           {/* Legend rows mirror the donut slices; hovering either surface
@@ -358,26 +358,22 @@ export const MonthlyPie = ({
                 onMouseLeave={() => setHoverItemId(null)}
                 sx={{
                   display: "grid",
-                  gridTemplateColumns: "auto 1fr auto auto",
-                  // Tighter gaps and no reserved column widths on a phone so
-                  // the item name keeps as much room as possible.
-                  gap: { xs: 1, md: 1.5 },
+                  // dot · name (takes the room, ends in "…") · amount · percent
+                  gridTemplateColumns: "auto minmax(0, 1fr) auto 48px",
+                  gap: 1.25,
                   alignItems: "center",
-                  px: { xs: 1, md: 1.5 },
-                  py: 0.75,
-                  borderRadius: 1,
+                  // A list row: a hairline above it, no box of its own. The
+                  // few px at the sides are only for the hover ground.
+                  px: 1,
+                  py: 1.5,
+                  borderTop: HAIRLINE_BORDER,
                   // Rows only highlight; they are not buttons either.
                   cursor: "default",
                   // A row must keep its height when the list is shorter than
                   // its content — it scrolls instead of being squeezed.
                   flexShrink: 0,
-                  bgcolor: isHover
-                    ? "rgba(129, 140, 248, 0.12)"
-                    : "rgba(255,255,255,0.02)",
-                  transition: "background 120ms",
-                  "&:hover": {
-                    bgcolor: "rgba(129, 140, 248, 0.12)",
-                  },
+                  bgcolor: isHover ? UI.hover : "transparent",
+                  transition: "background-color 120ms",
                 }}
               >
                 <Box
@@ -390,9 +386,8 @@ export const MonthlyPie = ({
                 />
                 <Typography
                   sx={{
-                    fontSize: "0.9rem",
-                    color: "white",
-                    fontWeight: 700,
+                    color: UI.text,
+                    fontWeight: 500,
                     overflow: "hidden",
                     textOverflow: "ellipsis",
                     whiteSpace: "nowrap",
@@ -400,28 +395,19 @@ export const MonthlyPie = ({
                 >
                   {it.itemName}
                 </Typography>
-                <Typography
-                  sx={{
-                    fontSize: "0.75rem",
-                    color: "text.secondary",
-                    fontVariantNumeric: "tabular-nums",
-                    minWidth: { xs: 0, md: 48 },
-                    textAlign: "right",
-                  }}
-                >
-                  {pct.toFixed(1)}%
+                <Typography sx={{ ...moneySx, color: UI.text, textAlign: "right", whiteSpace: "nowrap" }}>
+                  {formatMoney(it.cents)}
                 </Typography>
                 <Typography
                   sx={{
-                    fontSize: "0.9rem",
-                    color: "#cbd5e1",
-                    fontWeight: 700,
+                    fontSize: "0.8125rem",
+                    color: UI.textSecondary,
                     fontVariantNumeric: "tabular-nums",
-                    minWidth: { xs: 0, md: 90 },
                     textAlign: "right",
+                    whiteSpace: "nowrap",
                   }}
                 >
-                  {formatMoney(it.cents)}
+                  {pct.toFixed(1)}%
                 </Typography>
               </Box>
             );

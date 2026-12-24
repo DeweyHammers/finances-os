@@ -3,10 +3,17 @@
 /**
  * SettingsPage — the Settings content, laid out like Obsidian's and Discord's
  * settings: a narrow nav of tabs on the left, ONE section at a time on the
- * right as a panel of rows (label + explanation left, control right). On a
+ * right as groups of rows (label + explanation left, control right). On a
  * desktop-width window it is shown inside SettingsDialog (a popup, with the
  * close button); below the sider breakpoint it is the /Settings page (see
  * SettingsDialogContext for the rule).
+ *
+ * The look (graphite redesign, Dec 23 2026): the tab column lies on the
+ * darker inset ground with the open tab lifted and white, the others grey;
+ * the open section stands beside it on the card's ground, its rows gathered
+ * into cards (SettingsRows.tsx → RowGroup). The popup and the page are the
+ * same two columns: the popup IS the card, the page draws the card in the
+ * shared <Page> frame under the title.
  *
  *  general  — version (with an "Alpha" label while below 1.0), help, issues
  *  budget   — surplus target (the ONLY place it is edited; the Overview pill
@@ -33,7 +40,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   Box,
   Button,
-  Chip,
   Fade,
   IconButton,
   InputAdornment,
@@ -42,20 +48,14 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import ContentCopyIcon from "@mui/icons-material/ContentCopy";
-import BackupIcon from "@mui/icons-material/Backup";
-import SettingsIcon from "@mui/icons-material/Settings";
-import CloseIcon from "@mui/icons-material/Close";
-import TuneIcon from "@mui/icons-material/Tune";
-import SavingsIcon from "@mui/icons-material/Savings";
-import StorageIcon from "@mui/icons-material/Storage";
-import SyncIcon from "@mui/icons-material/Sync";
-import AssuredWorkloadIcon from "@mui/icons-material/AssuredWorkload";
+import OpenInNewIcon from "@mui/icons-material/OpenInNewOutlined";
+import ContentCopyIcon from "@mui/icons-material/ContentCopyOutlined";
+import CloseIcon from "@mui/icons-material/CloseOutlined";
 import { useOne, useUpdate } from "@refinedev/core";
 import { useRouter } from "next/navigation";
 import { fromCents, toCents } from "../../lib/cents";
-import { DIALOG_BAND_BG, DIALOG_BAND_BORDER } from "../../lib/constants";
+import { HAIRLINE_BORDER, UI, cardSx, pillSx, thinScrollSx } from "../../lib/ui";
+import { Page } from "../shared/Page";
 import {
   apiOrigin,
   cachedBackups,
@@ -70,22 +70,26 @@ import {
 import { useSandbox } from "../sandbox/SandboxContext";
 import { SandboxButton } from "../sandbox/SandboxButton";
 import { takeSettingsToast, type SettingsTab } from "./SettingsDialogContext";
-import { Row, Section } from "./SettingsRows";
+import { Row, RowGroup, Section, rowButtonSx, rowCodeStyle } from "./SettingsRows";
 import { SyncSection } from "./SyncSection";
 import { BankSection } from "./BankSection";
 
 // ── Tabs ────────────────────────────────────────────────────────────────────
 
-const TABS: { id: SettingsTab; label: string; blurb: string; icon: React.ReactNode }[] = [
-  { id: "general", label: "General", blurb: "Version and help.", icon: <TuneIcon /> },
-  { id: "budget", label: "Budget", blurb: "The numbers the plan is built around.", icon: <SavingsIcon /> },
-  { id: "data", label: "Data", blurb: "Where your data lives, backups and the sandbox.", icon: <StorageIcon /> },
-  { id: "sync", label: "Phone & sync", blurb: "Keep this PC and your other devices in step through a cloud database you own.", icon: <SyncIcon /> },
-  { id: "bank", label: "Bank", blurb: "The keys of the bank import: your cloud job, your bank connector and, for phone notifications, your push project. Entered once.", icon: <AssuredWorkloadIcon /> },
+// Words only: the design's tab column has no icons (they went with the redesign).
+const TABS: { id: SettingsTab; label: string; blurb: string }[] = [
+  { id: "general", label: "General", blurb: "Version and help." },
+  { id: "budget", label: "Budget", blurb: "The numbers the plan is built around." },
+  { id: "data", label: "Data", blurb: "Where your data lives, backups and the sandbox." },
+  { id: "sync", label: "Phone & sync", blurb: "Keep this PC and your other devices in step through a cloud database you own." },
+  { id: "bank", label: "Bank", blurb: "The keys of the bank import: your cloud job, your bank connector and, for phone notifications, your push project. Entered once." },
 ];
 
+/** The width of the tab column where it is a column (the popup, and the page from `md` up). */
+const TAB_COLUMN_WIDTH = 220;
+
 // ── Layout helpers ──────────────────────────────────────────────────────────
-// Section / Row live in SettingsRows.tsx (shared with SyncSection.tsx).
+// Section / RowGroup / Row live in SettingsRows.tsx (shared with SyncSection.tsx and BankSection.tsx).
 
 /** The left-hand tab list (a horizontal strip below `md`). */
 const TabNav = ({ active, onSelect }: { active: SettingsTab; onSelect: (tab: SettingsTab) => void }) => {
@@ -103,10 +107,8 @@ const TabNav = ({ active, onSelect }: { active: SettingsTab; onSelect: (tab: Set
     sx={{
       display: "flex",
       flexDirection: { xs: "row", md: "column" },
-      gap: 0.5,
+      gap: "2px",
       overflowX: { xs: "auto", md: "visible" },
-      // Room for the focus ring / shadow on the strip; none needed as a column.
-      pb: { xs: 0.5, md: 0 },
       flexShrink: 0,
     }}
   >
@@ -129,24 +131,23 @@ const TabNav = ({ active, onSelect }: { active: SettingsTab; onSelect: (tab: Set
           sx={{
             display: "flex",
             alignItems: "center",
-            gap: 1.25,
+            flexShrink: 0,
+            height: 40,
             px: 1.5,
-            py: 1,
-            borderRadius: 2,
+            borderRadius: UI.radius.chip,
             cursor: "pointer",
             whiteSpace: "nowrap",
             userSelect: "none",
-            color: selected ? "white" : "text.secondary",
-            bgcolor: selected ? "rgba(129, 140, 248, 0.15)" : "transparent",
-            fontWeight: selected ? 800 : 600,
-            fontSize: "0.9rem",
+            // The open tab: the lifted ground and white words. The others: grey.
+            color: selected ? UI.text : UI.textSecondary,
+            bgcolor: selected ? UI.neutral : "transparent",
+            fontWeight: selected ? 600 : 500,
+            fontSize: "0.875rem",
             transition: "background-color 120ms, color 120ms",
-            "&:hover": { bgcolor: selected ? "rgba(129, 140, 248, 0.2)" : "rgba(129, 140, 248, 0.08)", color: "white" },
-            "&:focus-visible": { outline: "2px solid rgba(129, 140, 248, 0.5)", outlineOffset: -2 },
-            "& svg": { fontSize: 20, color: selected ? "primary.light" : "inherit" },
+            "&:hover": { bgcolor: selected ? UI.neutral : UI.hover, color: UI.text },
+            "&:focus-visible": { outline: `2px solid ${UI.hairlineStrong}`, outlineOffset: -2 },
           }}
         >
-          {tab.icon}
           {tab.label}
         </Box>
       );
@@ -164,9 +165,8 @@ const isAlpha = (version: string) => /^0\./.test(version);
 
 const linkButton = {
   variant: "outlined" as const,
-  size: "small" as const,
-  endIcon: <OpenInNewIcon sx={{ fontSize: "14px !important" }} />,
-  sx: { fontWeight: 700, borderRadius: 2, whiteSpace: "nowrap" },
+  endIcon: <OpenInNewIcon sx={{ fontSize: "16px !important", color: UI.textMuted }} />,
+  sx: rowButtonSx,
   target: "_blank",
   rel: "noreferrer",
 };
@@ -279,8 +279,19 @@ export const SettingsPage = ({ tab: active, onTabChange: selectTab, onClose }: S
 
   // ── Sections ──
 
+  // The popup's close button stands at the right end of the open section's
+  // heading (so the rows below it reach the full width); the page has none.
+  const closeButton = onClose ? (
+    <Tooltip title="Close (Esc)">
+      <IconButton onClick={onClose} aria-label="Close settings" sx={{ mt: -0.5, mr: -1 }}>
+        <CloseIcon sx={{ fontSize: 20 }} />
+      </IconButton>
+    </Tooltip>
+  ) : undefined;
+
   const general = (
-    <Section key="general" title="General" blurb={activeTab.blurb}>
+    <Section key="general" title="General" blurb={activeTab.blurb} aside={closeButton}>
+      <RowGroup>
       <Row
         label={meta ? `Version ${meta.version}` : "Version"}
         description={
@@ -301,11 +312,13 @@ export const SettingsPage = ({ tab: active, onTabChange: selectTab, onClose }: S
           GitHub issues
         </Button>
       </Row>
+      </RowGroup>
     </Section>
   );
 
   const budget = (
-    <Section key="budget" title="Budget" blurb={activeTab.blurb}>
+    <Section key="budget" title="Budget" blurb={activeTab.blurb} aside={closeButton}>
+      <RowGroup>
       <Row
         label="Surplus target"
         description="The minimum each pay week must clear after bills and personal spending. Optimize plans bill splits around it. The Overview shows it next to the pay weeks; this is the only place to change it."
@@ -327,14 +340,8 @@ export const SettingsPage = ({ tab: active, onTabChange: selectTab, onClose }: S
           }}
           sx={{ width: 170 }}
         />
-        <Button
-          variant="contained"
-          size="small"
-          disableElevation
-          onClick={saveSurplus}
-          disabled={!surplusDirty}
-          sx={{ fontWeight: 800, borderRadius: 2 }}
-        >
+        {/* Beside a field, so as tall as the field (40px), not a row button's 36. */}
+        <Button variant="contained" onClick={saveSurplus} disabled={!surplusDirty}>
           Save
         </Button>
       </Row>
@@ -344,31 +351,30 @@ export const SettingsPage = ({ tab: active, onTabChange: selectTab, onClose }: S
       >
         <Button
           variant="outlined"
-          size="small"
           onClick={() => {
             // Leaving for another page: the popup closes behind the navigation.
             onClose?.();
             router.push("/Income");
           }}
-          sx={{ fontWeight: 700, borderRadius: 2, whiteSpace: "nowrap" }}
+          sx={rowButtonSx}
         >
           Open Income
         </Button>
       </Row>
+      </RowGroup>
     </Section>
   );
 
   const data = (
-    <Section key="data" title="Data" blurb={activeTab.blurb}>
+    <Section key="data" title="Data" blurb={activeTab.blurb} aside={closeButton}>
+      <RowGroup>
       <Row
         label="Database"
         description={
           meta ? (
             <>
               {onThisPc ? "Your data lives in this file on this PC. " : "Your data lives on the server. "}
-              <Box component="code" sx={{ fontSize: "0.78rem", color: "#cbd5e1" }}>
-                {meta.databasePath}
-              </Box>
+              <code style={rowCodeStyle}>{meta.databasePath}</code>
             </>
           ) : (
             "Loading…"
@@ -377,8 +383,8 @@ export const SettingsPage = ({ tab: active, onTabChange: selectTab, onClose }: S
       >
         <Tooltip title="Copy path">
           <span>
-            <IconButton size="small" onClick={() => meta && copy(meta.databasePath)} disabled={!meta}>
-              <ContentCopyIcon sx={{ fontSize: 16 }} />
+            <IconButton onClick={() => meta && copy(meta.databasePath)} disabled={!meta} aria-label="Copy path">
+              <ContentCopyIcon sx={{ fontSize: 18 }} />
             </IconButton>
           </span>
         </Tooltip>
@@ -395,15 +401,7 @@ export const SettingsPage = ({ tab: active, onTabChange: selectTab, onClose }: S
             : "Loading…"
         }
       >
-        <Button
-          variant="contained"
-          size="small"
-          disableElevation
-          startIcon={<BackupIcon />}
-          onClick={backUpNow}
-          disabled={backingUp || !!sandbox.status?.active}
-          sx={{ fontWeight: 800, borderRadius: 2, whiteSpace: "nowrap" }}
-        >
+        <Button variant="outlined" onClick={backUpNow} disabled={backingUp || !!sandbox.status?.active} sx={rowButtonSx}>
           {backingUp ? "Backing up…" : "Back up now"}
         </Button>
       </Row>
@@ -416,27 +414,40 @@ export const SettingsPage = ({ tab: active, onTabChange: selectTab, onClose }: S
         }
       >
         {sandbox.status?.active ? (
-          <Chip label="Active" size="small" sx={{ bgcolor: "rgba(251,191,36,0.15)", color: "#fbbf24", fontWeight: 800 }} />
+          <Box component="span" sx={pillSx("warning")}>
+            Active
+          </Box>
         ) : (
           <SandboxButton />
         )}
       </Row>
+      </RowGroup>
     </Section>
   );
 
   const sync = (
-    <Section key="sync" title="Phone & sync" blurb={activeTab.blurb}>
-      <Row
-        label="Where this app runs"
-        description={
-          meta?.mode === "hosted"
-            ? `Hosted server at ${apiOrigin()} — every device that opens this address shares the same data.`
-            : "On this PC, with a local database file."
+    <Section key="sync" title="Phone & sync" blurb={activeTab.blurb} aside={closeButton}>
+      {/* The first row is this file's (it needs the app's facts); SyncSection
+          draws it at the top of its first group, so the tab is two cards of
+          rows and not a lone row in a card of its own. */}
+      <SyncSection
+        docsUrl={meta?.docsUrl}
+        toast={toast}
+        firstRow={
+          <Row
+            label="Where this app runs"
+            description={
+              meta?.mode === "hosted"
+                ? `Hosted server at ${apiOrigin()} — every device that opens this address shares the same data.`
+                : "On this PC, with a local database file."
+            }
+          >
+            <Box component="span" sx={pillSx("neutral")}>
+              {modeLabel}
+            </Box>
+          </Row>
         }
-      >
-        <Chip label={modeLabel} size="small" sx={{ fontWeight: 800 }} />
-      </Row>
-      <SyncSection docsUrl={meta?.docsUrl} toast={toast} />
+      />
     </Section>
   );
 
@@ -447,7 +458,7 @@ export const SettingsPage = ({ tab: active, onTabChange: selectTab, onClose }: S
   // The keys of the bank import (BankSection.tsx). The banks themselves are
   // on the Bank page, which sends the user here the one time it is needed.
   const bank = (
-    <Section key="bank" title="Bank" blurb={activeTab.blurb}>
+    <Section key="bank" title="Bank" blurb={activeTab.blurb} aside={closeButton}>
       <BankSection
         docsUrl={meta?.docsUrl}
         toast={toast}
@@ -474,138 +485,92 @@ export const SettingsPage = ({ tab: active, onTabChange: selectTab, onClose }: S
     />
   );
 
+  // The tab column, the same in both forms: the tabs, and at its foot (where
+  // it is a column) which version this is.
+  const versionLine = meta ? `${isAlpha(meta.version) ? "Alpha · version" : "Version"} ${meta.version}` : "";
+  const tabColumnFoot = (
+    <>
+      <Box sx={{ flex: 1, display: { xs: "none", md: "block" } }} />
+      <Typography data-testid="settings-version" sx={{ display: { xs: "none", md: "block" }, px: 1.5, py: 1.25, fontSize: "0.8125rem", color: UI.textSecondary }}>
+        {versionLine}
+      </Typography>
+    </>
+  );
+
   // ── Popup form (desktop) ──
   // Discord's layout: the tab column flush against the left edge, the open
-  // section filling the rest, the close button in the top-right corner. No
-  // hero header and no outer margins — the window edge is the frame.
+  // section filling the rest, the close button at the right end of the
+  // section's heading. No page title and no outer margins: the popup's own
+  // edge is the frame, and the popup IS the design's card.
   if (onClose) {
     return (
       <>
         <Box
           sx={{
-            width: 240,
+            width: TAB_COLUMN_WIDTH,
             flexShrink: 0,
-            // The tab names on the darker band, the open section on the
-            // dialog's lighter surface — the same pair of colours as the
-            // title / button rows of the form dialogs (user request, Nov 25 2026).
-            bgcolor: DIALOG_BAND_BG,
-            borderRight: `1px solid ${DIALOG_BAND_BORDER}`,
-            p: 2,
-            pt: 3,
-            overflowY: "auto",
+            display: "flex",
+            flexDirection: "column",
+            // The tab names on the darker inset ground, the open section on
+            // the dialog's lighter one (user request, Nov 25 2026; the pair of
+            // grounds is the card / inset pair of the graphite look now).
+            bgcolor: UI.raised,
+            borderRight: HAIRLINE_BORDER,
+            px: 1.25,
+            py: 2,
+            ...thinScrollSx,
           }}
         >
-          <Typography
-            id="settings-dialog-title"
-            sx={{
-              px: 1.5,
-              pb: 1,
-              fontSize: "0.72rem",
-              fontWeight: 900,
-              letterSpacing: 1.5,
-              textTransform: "uppercase",
-              color: "text.secondary",
-            }}
-          >
+          <Typography id="settings-dialog-title" component="h1" sx={{ m: 0, px: 1.5, pt: 0.5, pb: 1.5, fontSize: "1rem", fontWeight: 600, color: UI.text }}>
             Settings
           </Typography>
           <TabNav active={active} onSelect={selectTab} />
+          {tabColumnFoot}
         </Box>
-        <Box sx={{ flex: 1, minWidth: 0, overflowY: "auto", position: "relative", px: 5, py: 4 }}>
-          <Tooltip title="Close (Esc)">
-            <IconButton
-              onClick={onClose}
-              aria-label="Close settings"
-              sx={{
-                position: "absolute",
-                top: 20,
-                right: 24,
-                color: "#94a3b8",
-                border: "1px solid rgba(255,255,255,0.1)",
-                "&:hover": { color: "white", bgcolor: "rgba(129, 140, 248, 0.12)" },
-              }}
-            >
-              <CloseIcon />
-            </IconButton>
-          </Tooltip>
-          {/* Rows span the whole column (label left, control right); only the
-              close button's corner is kept clear. */}
-          <Box sx={{ pr: 7 }}>{sections[active]}</Box>
-        </Box>
+        <Box sx={{ flex: 1, minWidth: 0, px: 4, py: 3.5, ...thinScrollSx }}>{sections[active]}</Box>
         {toastEl}
       </>
     );
   }
 
-  // ── Page form (below the sider breakpoint) ──
+  // ── Page form (the /Settings address; in-app below the sider breakpoint) ──
+  // The shared page frame with ONE card in it: the tab column (a strip of
+  // tabs above the section on a phone) and the open section.
   return (
-    <Box
-      sx={{
-        p: { xs: 2, md: 4 },
-        display: "flex",
-        flexDirection: "column",
-        gap: 3,
-        maxWidth: 1100,
-        mx: "auto",
-        width: "100%",
-      }}
-    >
-      {/* ── Title ── */}
-      <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-        <Box
-          sx={{
-            display: "flex",
-            p: 1,
-            borderRadius: 2,
-            bgcolor: "primary.main",
-            boxShadow: "0 0 20px rgba(129, 140, 248, 0.4)",
-            flexShrink: 0,
-          }}
-        >
-          <SettingsIcon sx={{ color: "white", fontSize: "1.8rem" }} />
-        </Box>
-        <Box sx={{ minWidth: 0, flex: 1 }}>
-          <Typography
-            variant="h4"
-            sx={{ fontWeight: 900, letterSpacing: "-1px", color: "white", fontSize: { xs: "1.6rem", sm: "2.125rem" } }}
-          >
-            Settings
-          </Typography>
-          <Typography sx={{ color: "text.secondary", fontSize: "0.9rem" }}>
-            App, budget, data and sync options.
-          </Typography>
-        </Box>
-      </Box>
-
-      {/* ── Tabs + the open section ──
-          One panel: the tab strip on a slightly darker ground, the open
-          section below it. */}
+    <Page title="Settings">
       <Box
         sx={{
+          ...cardSx,
+          // At least as tall as the page, so the tab column reaches down and
+          // the version stands at its foot; taller when the section is.
+          flex: "1 0 auto",
           display: "grid",
-          gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "220px minmax(0, 1fr)" },
+          gridTemplateColumns: { xs: "minmax(0, 1fr)", md: `${TAB_COLUMN_WIDTH}px minmax(0, 1fr)` },
+          // On a phone the strip keeps its own height and the section takes the rest.
+          gridTemplateRows: { xs: "auto minmax(0, 1fr)", md: "minmax(0, 1fr)" },
           alignItems: "stretch",
-          bgcolor: "rgba(30, 41, 59, 0.45)",
-          border: "1px solid rgba(129, 140, 248, 0.15)",
-          borderRadius: 3,
           overflow: "hidden",
-          boxShadow: "0 8px 32px rgba(0, 0, 0, 0.25)",
         }}
       >
         <Box
           sx={{
-            p: { xs: 1.5, md: 2 },
-            bgcolor: "rgba(15, 23, 42, 0.5)",
-            borderRight: { md: "1px solid rgba(255,255,255,0.06)" },
-            borderBottom: { xs: "1px solid rgba(255,255,255,0.06)", md: "none" },
+            display: "flex",
+            flexDirection: "column",
+            minWidth: 0,
+            px: 1.25,
+            py: { xs: 1.25, md: 2 },
+            bgcolor: UI.raised,
+            borderRight: { md: HAIRLINE_BORDER },
+            borderBottom: { xs: HAIRLINE_BORDER, md: "none" },
           }}
         >
           <TabNav active={active} onSelect={selectTab} />
+          {tabColumnFoot}
         </Box>
-        <Box sx={{ p: { xs: 2, md: 4 }, minWidth: 0, minHeight: { md: 420 } }}>{sections[active]}</Box>
+        <Box sx={{ px: { xs: 2, md: 4 }, py: { xs: 2.5, md: 3.5 }, minWidth: 0 }}>{sections[active]}</Box>
       </Box>
 
       {toastEl}
-    </Box>
+    </Page>
   );
 };

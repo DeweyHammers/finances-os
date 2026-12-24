@@ -11,6 +11,7 @@
  * on an orphaned reference — the user just sees the old label).
  */
 import { getOrdinal } from "./date-utils";
+import { formatDollars } from "./cents";
 
 export interface DisplayBill {
   id: string;
@@ -58,13 +59,13 @@ export const resolveItemDisplay = (
   if (item.sourceType === "BILL") {
     const bill = bills.find((b) => b.id === item.sourceBillId);
     if (bill) {
-      const amount = Number(bill.amount).toFixed(2);
+      const amount = formatDollars(bill.amount);
       // Rich label format: "Streaming ($15.99 - 5th)". Includes the live
       // amount + due date so the Plan surfaces bill changes without needing
       // the user to re-add the item.
       return {
         liveName: bill.name,
-        displayName: `${bill.name} ($${amount} - ${bill.dueDate}${getOrdinal(bill.dueDate)})`,
+        displayName: `${bill.name} (${amount} - ${bill.dueDate}${getOrdinal(bill.dueDate)})`,
         cycles: [bill.withdrawalCycle],
       };
     }
@@ -82,7 +83,7 @@ export const resolveItemDisplay = (
     if (live && typeof live.amount === "number") {
       return {
         liveName: name,
-        displayName: `${name} ($${Number(live.amount).toFixed(2)})`,
+        displayName: `${name} (${formatDollars(live.amount)})`,
         cycles: [],
       };
     }

@@ -3,11 +3,19 @@
 /**
  * AccountLedger — full transaction ledger for a single Account.
  *
- * Rendered by the /Accounts page for whichever account is currently selected.
- * Shows a summary header (cleared / uncleared / working balance) plus a
+ * Rendered by the /Cash page for whichever account is currently selected.
+ * Shows the account's three balances (working / cleared / uncleared) plus a
  * searchable, paginated DataGrid of every AccountTransaction on this account.
  * Row-level edit and delete open the Edit/Add transaction modals or the shared
  * ConfirmDeleteDialog.
+ *
+ * THE LAYOUT (graphite redesign, Dec 23 2026) is the shared page frame
+ * (shared/Page.tsx) with, top to bottom: the account's name and the filled
+ * "Add transaction" button; three balance tiles; the amber notices when there
+ * are any (the balance check, the bank inbox); a toolbar with the quick
+ * filters and the search; and ONE card that holds the table. The search and
+ * the filters used to sit inside the table's card, which made a card with a
+ * second header of its own.
  *
  * THE BANK IMPORT (Dec 2026, plans/bank-import.md) adds five things here, all
  * of which show nothing for an account no bank feeds:
@@ -27,7 +35,6 @@ import { useMemo, useState } from "react";
 import {
   Box,
   Typography,
-  Paper,
   CircularProgress,
   Button,
   IconButton,
@@ -37,9 +44,10 @@ import {
   Fade,
 } from "@mui/material";
 import { ConfirmDeleteDialog } from "../shared/ConfirmDeleteDialog";
+import { Page } from "../shared/Page";
 import { DataGrid, GridColDef } from "@mui/x-data-grid";
-import EditIcon from "@mui/icons-material/Edit";
-import DeleteIcon from "@mui/icons-material/Delete";
+import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
+import DeleteOutlinedIcon from "@mui/icons-material/DeleteOutlined";
 import AddIcon from "@mui/icons-material/Add";
 import SearchIcon from "@mui/icons-material/Search";
 import CloseIcon from "@mui/icons-material/Close";
@@ -64,6 +72,89 @@ import {
   type LedgerSourceFilter,
 } from "../../lib/bank-inbox";
 import { rowMerchantKey, type LedgerRow } from "../../lib/bank-matching";
+import { UI, cardSx, moneySx, subLineSx } from "../../lib/ui";
+
+/** One line that ends in "…" instead of wrapping (a long payee, category or memo). */
+const oneLineSx = { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const;
+
+/**
+ * One of the three balances above the table: a small grey label over a big
+ * figure, each on its own card. In a phone-width window the three stack, and
+ * a tile then lies down (label left, figure right) so three of them do not
+ * take half the screen.
+ */
+const BalanceTile = ({ label, value }: { label: string; value: string }) => (
+  <Box
+    sx={{
+      ...cardSx,
+      px: 2.5,
+      py: 2,
+      minWidth: 0,
+      display: "flex",
+      flexDirection: { xs: "row", sm: "column" },
+      alignItems: { xs: "center", sm: "flex-start" },
+      justifyContent: { xs: "space-between", sm: "flex-start" },
+      gap: { xs: 2, sm: 0 },
+    }}
+  >
+    <Typography component="span" sx={{ ...subLineSx, mt: 0, whiteSpace: "nowrap" }}>
+      {label}
+    </Typography>
+    <Typography component="span" sx={{ ...moneySx, letterSpacing: "-0.02em", fontSize: { xs: "1.25rem", sm: "1.625rem" }, lineHeight: 1.3, color: UI.text, whiteSpace: "nowrap" }}>
+      {value}
+    </Typography>
+  </Box>
+);
+
+/**
+ * The table's look. MUI X draws a DataGrid as its own bordered, rounded box
+ * with bold headers; here it is the inside of a card, so the frame is the
+ * card's and the grid only keeps hairlines between its rows. Colours go in
+ * through the grid's own theme variables where it has them, so the pinned
+ * header, the footer and the hover all follow.
+ */
+const ledgerGridSx = {
+  border: "none",
+  borderRadius: 0,
+  color: UI.text,
+  fontSize: "0.875rem",
+  // "&&": the grid sets these variables on its own root with a class of the
+  // same weight, and its values (the theme's paper, lightened) would win.
+  "&&": {
+    "--DataGrid-t-color-background-base": UI.surface,
+    "--DataGrid-t-header-background-base": UI.raised,
+    "--DataGrid-t-color-border-base": UI.hairline,
+    "--DataGrid-rowBorderColor": UI.hairline,
+    "--DataGrid-t-color-interactive-hover": UI.text,
+    "--DataGrid-t-color-interactive-hover-opacity": 0.03,
+  },
+  "& .MuiDataGrid-columnSeparator": { display: "none" },
+  // The head row: small grey labels on the inset ground, in sentence case.
+  // Between two columns there are 20px (10 on each side of the line between
+  // them); the first and the last column keep the card's 20px to its edge,
+  // like every list row of the app.
+  "& .MuiDataGrid-columnHeader": { px: 1.25 },
+  // (Class AND field, so these win over the general cell padding below.)
+  '& .MuiDataGrid-columnHeader[data-field="date"], & .MuiDataGrid-cell[data-field="date"]': { pl: 2.5 },
+  '& .MuiDataGrid-columnHeader[data-field="actions"], & .MuiDataGrid-cell[data-field="actions"]': { pr: 2.5 },
+  "& .MuiDataGrid-columnHeaderTitle": { fontSize: "0.8125rem", fontWeight: 500, color: UI.textSecondary },
+  "& .MuiDataGrid-columnHeader:focus, & .MuiDataGrid-columnHeader:focus-within": { outline: "none" },
+  "& .MuiDataGrid-sortIcon": { color: UI.textMuted, fontSize: 16 },
+  // Rows: a hairline between them, everything centred on the row's height.
+  "& .MuiDataGrid-cell": { px: 1.25, display: "flex", alignItems: "center" },
+  "& .MuiDataGrid-cell:focus, & .MuiDataGrid-cell:focus-within": { outline: "none" },
+  // The row's two buttons are quiet until the row is under the pointer (they
+  // stay visible where there is no pointer to hover with).
+  "& .ledger-row-actions": { opacity: 0.55, transition: "opacity 120ms" },
+  "& .MuiDataGrid-row:hover .ledger-row-actions, & .MuiDataGrid-row:focus-within .ledger-row-actions": { opacity: 1 },
+  "@media (hover: none)": { "& .ledger-row-actions": { opacity: 1 } },
+  // The footer: the page count in the small grey of a card's foot.
+  "& .MuiDataGrid-footerContainer": { borderColor: UI.hairline, minHeight: 52 },
+  "& .MuiTablePagination-root": { color: UI.textSecondary, fontSize: "0.8125rem" },
+  "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows": { fontSize: "0.8125rem", color: UI.textSecondary },
+  "& .MuiTablePagination-select": { fontSize: "0.8125rem" },
+  "& .MuiDataGrid-overlay": { color: UI.textSecondary, bgcolor: "transparent" },
+} as const;
 
 interface AccountLedgerProps {
   accountId: string;
@@ -144,10 +235,6 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
   );
   const uncleared = balance - cleared;
 
-  // Is the bank inbox showing above the table? (Imported rows of this account
-  // that still wait — see BankInbox.) Only used for the table's height below.
-  const inboxShowing = useMemo(() => transactions.some((t) => isWaitingRow(t)), [transactions]);
-
   const payeeName = (id: string | null) =>
     payees.find((p) => p.id === id)?.name || "";
   const itemName = (id: string | null) =>
@@ -212,27 +299,21 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
       {
         field: "date",
         headerName: "Date",
-        width: 130,
-        renderCell: (p) => (
-          <Typography sx={{ fontSize: "0.95rem", color: "text.secondary" }}>
-            {formatDate(p.value)}
-          </Typography>
-        ),
+        width: 118,
+        renderCell: (p) => <Typography sx={{ color: UI.textSecondary, whiteSpace: "nowrap" }}>{formatDate(p.value)}</Typography>,
       },
       {
         field: "payeeId",
         headerName: "Payee",
-        flex: 1,
-        minWidth: 180,
+        flex: 2,
+        minWidth: 170,
         // Payee cell has three special-case renderings:
         //  1. Balance adjustments (isAdjustment=true) show a fixed label.
         //  2. Transfers (no category + memo starts with Transfer to/from) show "Transfer".
         //  3. Normal transactions display the resolved payee name.
-        // A row from the bank also carries its BANK / PENDING badges here —
-        // on a second line under the name, so the name keeps the column's
-        // whole width — and one that has no payee yet (it waits in the inbox)
-        // shows the bank's name for the other party, dimmed, instead of an
-        // empty cell.
+        // A row from the bank also carries its Bank / Pending marks here, and
+        // one that has no payee yet (it waits in the inbox) shows the bank's
+        // name for the other party, dimmed, instead of an empty cell.
         renderCell: (p) => {
           const label = p.row.isAdjustment
             ? "Manual Balance Adjustment"
@@ -243,18 +324,12 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
               : payeeName(p.value);
           const bankName = !label ? (p.row.bankMerchant as string | null) || "" : "";
           return (
-            <Box sx={{ display: "flex", flexDirection: "column", justifyContent: "center", gap: 0.25, minWidth: 0, width: "100%" }}>
-              <Typography
-                sx={{
-                  fontWeight: 600,
-                  color: bankName ? "text.secondary" : "white",
-                  fontSize: "0.95rem",
-                  lineHeight: 1.25,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                }}
-              >
+            // The marks stand BESIDE the name while the column has room for
+            // both, and drop UNDER it when it has not (a wrapping row: the
+            // name keeps the column's whole width then and ends in "…" only
+            // when it is too long by itself). The row is tall enough for both.
+            <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 1, rowGap: 0.25, minWidth: 0, width: "100%" }}>
+              <Typography sx={{ fontWeight: 500, color: bankName ? UI.textSecondary : UI.text, lineHeight: 1.3, ...oneLineSx }}>
                 {label || bankName}
               </Typography>
               <BankBadges row={p.row} />
@@ -265,8 +340,8 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
       {
         field: "categoryItemId",
         headerName: "Category",
-        flex: 1,
-        minWidth: 160,
+        flex: 1.4,
+        minWidth: 140,
         // Category resolution order:
         //  1. Live category → resolved name.
         //  2. No live but snapshot present → historical label + "(deleted)"
@@ -282,15 +357,11 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
           //     not for a category).
           const waits = !liveName && !snapshot && isWaitingRow(p.row);
           const label = liveName || snapshot || (waits ? waitingLabel(p.row) : "Ready to Assign");
+          // A real category is plain text; what stands in for one is grey
+          // ("Ready to Assign"), amber (it waits for you) or dimmed (deleted).
+          const color = waits ? UI.warning : isDeleted ? "text.disabled" : liveName ? UI.text : UI.textSecondary;
           return (
-            <Typography
-              sx={{
-                color: waits ? "#fbbf24" : isDeleted ? "text.disabled" : "text.secondary",
-                fontSize: "0.95rem",
-                fontStyle: isDeleted ? "italic" : "normal",
-              }}
-              title={isDeleted ? "Category item was deleted" : undefined}
-            >
+            <Typography sx={{ color, fontStyle: isDeleted ? "italic" : "normal", ...oneLineSx }} title={isDeleted ? "Category item was deleted" : undefined}>
               {label}
               {isDeleted ? " (deleted)" : ""}
             </Typography>
@@ -300,72 +371,47 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
       {
         field: "memo",
         headerName: "Memo",
-        flex: 1,
-        minWidth: 140,
-        renderCell: (p) => (
-          <Typography sx={{ color: "text.secondary", fontSize: "0.9rem" }}>
-            {p.value || ""}
-          </Typography>
-        ),
+        flex: 1.4,
+        minWidth: 120,
+        renderCell: (p) => <Typography sx={{ color: UI.textSecondary, ...oneLineSx }}>{p.value || ""}</Typography>,
       },
       {
         field: "outflowCents",
-        headerName: "Outflow",
-        width: 120,
+        // "Out" / "In": the columns are narrow and the amounts say the rest.
+        headerName: "Out",
+        width: 104,
         align: "right",
         headerAlign: "right",
-        renderCell: (p) => (
-          <Typography
-            sx={{
-              fontWeight: 700,
-              color: p.value > 0 ? "#f43f5e" : "text.disabled",
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            {p.value > 0 ? formatMoney(p.value) : ""}
-          </Typography>
-        ),
+        // Money out is plain text; only money coming in is mint.
+        renderCell: (p) => <Typography sx={{ ...moneySx, color: UI.text, whiteSpace: "nowrap" }}>{p.value > 0 ? formatMoney(p.value) : ""}</Typography>,
       },
       {
         field: "inflowCents",
-        headerName: "Inflow",
-        width: 120,
+        headerName: "In",
+        width: 104,
         align: "right",
         headerAlign: "right",
-        renderCell: (p) => (
-          <Typography
-            sx={{
-              fontWeight: 700,
-              color: p.value > 0 ? "#3DBC83" : "text.disabled",
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            {p.value > 0 ? formatMoney(p.value) : ""}
-          </Typography>
-        ),
+        renderCell: (p) => <Typography sx={{ ...moneySx, color: UI.positive, whiteSpace: "nowrap" }}>{p.value > 0 ? formatMoney(p.value) : ""}</Typography>,
       },
       {
         field: "actions",
         headerName: "",
         sortable: false,
-        width: 100,
+        width: 96,
         align: "right",
         headerAlign: "right",
         renderCell: (params) => (
-          <Box sx={{ display: "flex", gap: 0.5 }}>
-            <IconButton
-              size="small"
-              onClick={() => setEditTxnId(params.row.id)}
-              sx={{ color: "primary.light" }}
-            >
-              <EditIcon sx={{ fontSize: 16 }} />
+          <Box className="ledger-row-actions" sx={{ display: "flex", gap: 0.25 }}>
+            <IconButton size="small" aria-label="Edit transaction" onClick={() => setEditTxnId(params.row.id)}>
+              <EditOutlinedIcon sx={{ fontSize: 18 }} />
             </IconButton>
             <IconButton
               size="small"
+              aria-label="Delete transaction"
               onClick={() => setDeleteId(params.row.id)}
-              sx={{ color: "error.light" }}
+              sx={{ "&:hover": { color: UI.negative, bgcolor: UI.negativeSoft } }}
             >
-              <DeleteIcon sx={{ fontSize: 16 }} />
+              <DeleteOutlinedIcon sx={{ fontSize: 18 }} />
             </IconButton>
           </Box>
         ),
@@ -385,109 +431,30 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
   if (!account) {
     return (
       <Box sx={{ p: 4 }}>
-        <Typography>Account not found.</Typography>
+        <Typography sx={{ color: UI.textSecondary }}>Account not found.</Typography>
       </Box>
     );
   }
 
   return (
-    <Box
-      sx={{
-        p: { xs: 2, sm: 3 },
-        height: "100%",
-        display: "flex",
-        flexDirection: "column",
-        minWidth: 0,
-      }}
-    >
-      <Box
-        sx={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          // Phone width: the Add Transaction button drops under the balances
-          // as a whole instead of hanging off the right edge of the screen.
-          flexWrap: "wrap",
-          mb: 3,
-          gap: 2,
-        }}
-      >
-        <Box sx={{ minWidth: 0 }}>
-          <Typography
-            variant="h4"
-            sx={{
-              fontWeight: 900,
-              color: "white",
-              fontSize: { xs: "1.75rem", sm: "2.125rem" },
-              overflowWrap: "anywhere",
-            }}
-          >
-            {account.name}
-          </Typography>
-          {/* The three balances wrap onto a second row when they don't fit;
-              each label stays on one line. */}
-          <Box
-            sx={{
-              display: "flex",
-              flexWrap: "wrap",
-              columnGap: { xs: 3, sm: 4 },
-              rowGap: 1,
-              mt: 1,
-            }}
-          >
-            <Box>
-              <Typography
-                variant="caption"
-                sx={{ color: "text.secondary", fontWeight: 700 }}
-              >
-                CLEARED
-              </Typography>
-              <Typography
-                sx={{ fontWeight: 800, color: "white", fontSize: "1.1rem" }}
-              >
-                {formatMoney(cleared)}
-              </Typography>
-            </Box>
-            <Box>
-              <Typography
-                variant="caption"
-                sx={{ color: "text.secondary", fontWeight: 700 }}
-              >
-                UNCLEARED
-              </Typography>
-              <Typography
-                sx={{ fontWeight: 800, color: "white", fontSize: "1.1rem" }}
-              >
-                {formatMoney(uncleared)}
-              </Typography>
-            </Box>
-            <Box>
-              <Typography
-                variant="caption"
-                sx={{ color: "primary.light", fontWeight: 700, whiteSpace: "nowrap" }}
-              >
-                WORKING BALANCE
-              </Typography>
-              <Typography
-                sx={{
-                  fontWeight: 900,
-                  color: "primary.light",
-                  fontSize: "1.1rem",
-                }}
-              >
-                {formatMoney(balance)}
-              </Typography>
-            </Box>
-          </Box>
-        </Box>
-        <Button
-          variant="contained"
-          startIcon={<AddIcon />}
-          onClick={() => setAddOpen(true)}
-          sx={{ fontWeight: 800, borderRadius: 2, px: 3, whiteSpace: "nowrap", flexShrink: 0 }}
-        >
-          Add Transaction
+    <Page
+      title={account.name}
+      // As tall as the window, so the table scrolls inside its card and the
+      // balances and the toolbar stay put (a window too short for that lets
+      // the page scroll: the table's card keeps a least height, see below).
+      fill
+      actions={
+        <Button variant="contained" startIcon={<AddIcon />} onClick={() => setAddOpen(true)}>
+          Add transaction
         </Button>
+      }
+    >
+      {/* The three balances. The working balance is the account's balance and
+          comes first; cleared and uncleared are its two parts. */}
+      <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", sm: "repeat(3, minmax(0, 1fr))" }, gap: 1.5, flexShrink: 0 }}>
+        <BalanceTile label="Working balance" value={formatMoney(balance)} />
+        <BalanceTile label="Cleared" value={formatMoney(cleared)} />
+        <BalanceTile label="Uncleared" value={formatMoney(uncleared)} />
       </Box>
 
       {/* The balance check: there only while this account's balance is not the
@@ -497,137 +464,91 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
       {/* The bank inbox: there only while imported transactions wait. */}
       <BankInbox accountId={accountId} transactions={transactions} onToast={toast} />
 
-      <Paper
+      {/* The toolbar: the quick filters at the left (when this account has
+          any), the search at the right. It wraps: in a narrow window the
+          search drops under the chips instead of squeezing them. Without
+          chips the search simply starts the row. */}
+      <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1.5, flexShrink: 0 }}>
+        {sourceFiltersShown && (
+          <LedgerSourceFilters
+            value={sourceFilter}
+            counts={sourceCounts}
+            onChange={(filter) => setSourceFilterState({ accountId, filter })}
+          />
+        )}
+        <TextField
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search payee, category, memo, or amount"
+          size="small"
+          variant="outlined"
+          slotProps={{
+            htmlInput: { "aria-label": "Search transactions" },
+            input: {
+              startAdornment: (
+                <InputAdornment position="start">
+                  <SearchIcon sx={{ color: UI.textMuted, fontSize: 18 }} />
+                </InputAdornment>
+              ),
+              endAdornment: search ? (
+                <InputAdornment position="end">
+                  <IconButton size="small" edge="end" onClick={() => setSearch("")} aria-label="Clear search">
+                    <CloseIcon sx={{ fontSize: 16 }} />
+                  </IconButton>
+                </InputAdornment>
+              ) : null,
+            },
+          }}
+          sx={{
+            // Wide enough for its hint, never wider; beside the chips it is
+            // pushed to the row's right end and gives way down to 200px
+            // before it wraps under them.
+            flex: "1 1 200px",
+            maxWidth: { xs: "none", sm: 360 },
+            minWidth: 0,
+            ...(sourceFiltersShown ? { ml: "auto" } : {}),
+            // The field lies on the page's canvas: the card ground makes it a
+            // control like the buttons beside it.
+            "& .MuiOutlinedInput-root": { bgcolor: UI.surface },
+          }}
+        />
+        {/* "3 of 17" beside a search — only without the chips: with them the
+            numbers on the chips already say how many rows the search left
+            (All) and how many each filter shows. */}
+        {search.trim() && !sourceFiltersShown && (
+          <Typography sx={{ fontSize: "0.8125rem", color: UI.textSecondary, fontWeight: 500, whiteSpace: "nowrap" }}>
+            {visibleTransactions.length} of {transactions.length}
+          </Typography>
+        )}
+      </Box>
+
+      {/* The table's card. It takes the height the page has left and its rows
+          scroll inside it; it never gets shorter than a header and a few
+          rows — in a short window (or a phone, where the page is not held to
+          the window's height) the page scrolls instead. */}
+      <Box
         sx={{
-          flex: 1,
-          bgcolor: "rgba(15, 23, 42, 0.5)",
-          border: "1px solid rgba(255,255,255,0.05)",
-          borderRadius: 2,
+          ...cardSx,
+          flex: "1 1 0",
+          minHeight: 320,
           overflow: "hidden",
           display: "flex",
           flexDirection: "column",
-          // The table normally takes whatever height is left and shrinks with
-          // the window. While the inbox is showing above it, a short window
-          // (a phone, a small desktop window) would leave it a header and no
-          // rows — so it keeps room for a few and the page scrolls instead.
-          minHeight: inboxShowing ? 300 : 0,
-          flexShrink: inboxShowing ? 0 : 1,
         }}
       >
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            gap: 2,
-            px: 2,
-            py: 1.25,
-            borderBottom: "1px solid rgba(255,255,255,0.04)",
-            bgcolor: "rgba(255,255,255,0.015)",
-            flexShrink: 0,
-            // With the filter chips in the row it wraps: in a narrow window
-            // (a phone) the chips drop under the search field instead of
-            // squeezing it. Without chips the row is as it always was.
-            ...(sourceFiltersShown ? { flexWrap: "wrap", rowGap: 1 } : {}),
-          }}
-        >
-          <TextField
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search payee, category, memo, or amount"
-            size="small"
-            variant="outlined"
-            fullWidth
-            slotProps={{
-              input: {
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon
-                      sx={{ color: "text.secondary", fontSize: 18 }}
-                    />
-                  </InputAdornment>
-                ),
-                endAdornment: search ? (
-                  <InputAdornment position="end">
-                    <IconButton
-                      size="small"
-                      onClick={() => setSearch("")}
-                      aria-label="Clear search"
-                      sx={{ color: "text.secondary" }}
-                    >
-                      <CloseIcon sx={{ fontSize: 16 }} />
-                    </IconButton>
-                  </InputAdornment>
-                ) : null,
-              },
-            }}
-            sx={{
-              maxWidth: 460,
-              // Beside the chips the field gives way down to 180px before the
-              // chips wrap under it — low enough that a 1000px-wide window
-              // (sider open) still keeps both on one line. Alone it is simply
-              // as wide as it can be, as before.
-              ...(sourceFiltersShown ? { flex: "1 1 180px", width: "auto", minWidth: 0 } : {}),
-              "& .MuiOutlinedInput-root": {
-                bgcolor: "rgba(15, 23, 42, 0.6)",
-                borderRadius: 1.5,
-                fontSize: "0.9rem",
-                "& fieldset": { border: "none" },
-                "&:hover fieldset": { border: "none" },
-                "&.Mui-focused fieldset": { border: "none" },
-              },
-              "& .MuiOutlinedInput-input": { px: 0.5 },
-            }}
-          />
-          {sourceFiltersShown && (
-            <LedgerSourceFilters
-              value={sourceFilter}
-              counts={sourceCounts}
-              onChange={(filter) => setSourceFilterState({ accountId, filter })}
-            />
-          )}
-          {/* "3 of 17" beside a search — only without the chips: with them the
-              numbers on the chips already say how many rows the search left
-              (All) and how many each filter shows, and one more label would
-              push the row onto a second line. */}
-          {search.trim() && !sourceFiltersShown && (
-            <Typography
-              sx={{
-                fontSize: "0.8rem",
-                color: "text.secondary",
-                fontWeight: 600,
-                whiteSpace: "nowrap",
-              }}
-            >
-              {visibleTransactions.length} of {transactions.length}
-            </Typography>
-          )}
-        </Box>
         <DataGrid
           rows={visibleTransactions}
           columns={columns}
           disableRowSelectionOnClick
           disableColumnMenu
           rowHeight={56}
+          columnHeaderHeight={48}
           initialState={{
             sorting: { sortModel: [{ field: "date", sort: "desc" }] },
           }}
-          sx={{
-            border: "none",
-            "& .MuiDataGrid-columnSeparator": { display: "none" },
-            "& .MuiDataGrid-columnHeaders": {
-              bgcolor: "rgba(255,255,255,0.02)",
-              fontSize: "0.8rem",
-              fontWeight: 800,
-              textTransform: "uppercase",
-            },
-            "& .MuiDataGrid-cell": {
-              borderBottom: "1px solid rgba(255,255,255,0.02)",
-              display: "flex",
-              alignItems: "center",
-            },
-          }}
+          sx={ledgerGridSx}
         />
-      </Paper>
+      </Box>
 
       <AddTransactionModal
         open={addOpen}
@@ -682,6 +603,6 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
         slots={{ transition: Fade }}
         slotProps={{ transition: { onExited: () => setToastMsg("") } as any }}
       />
-    </Box>
+    </Page>
   );
 };

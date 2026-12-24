@@ -10,6 +10,8 @@
  *   ToastProvider        the one line that says what just happened, over any screen
  *   HashRouter           the routes (`#/plan`), see App.tsx
  */
+// The app's font, bundled (no network): Inter, every weight in one file.
+import "@fontsource-variable/inter/wght.css";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { CssBaseline, ThemeProvider } from "@mui/material";

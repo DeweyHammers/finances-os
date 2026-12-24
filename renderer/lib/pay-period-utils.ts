@@ -46,7 +46,7 @@
  *    `skipped` instead: not planned this cycle, not underfunded. When the
  *    occurrence has no rows at all, the caller writes a $0 marker row in its
  *    home week so display code doesn't fall back to showing the full amount
- *    there (see OverviewPage.handleOptimize, BillsOverview "Skipped" card).
+ *    there (see OverviewPage.handleOptimize, the Overview's "Skipped" row).
  *
  * 6. PRE-SAVING (Oct 2026). A bill that fires in the NEXT view's FIRST pay
  *    week (due on/after `nextViewFirstPayday`, no later than
@@ -70,7 +70,10 @@
  */
 
 /** Per-period accent color — indexed by 0-based pay-week position. */
-const PERIOD_COLORS = ["#818cf8", "#ec4899", "#38bdf8", "#c084fc", "#f59e0b", "#22d3ee"];
+// Graphite redesign (Dec 23 2026): softer tones that sit on the graphite
+// ground. Mint is left out on purpose: it is the app's accent and marks the
+// pay week that is picked.
+const PERIOD_COLORS = ["#8b8bf5", "#f0768b", "#7fb0ff", "#c98bf5", "#f5c451", "#5fd0d8"];
 
 export interface PayPeriod {
   key: string;
@@ -1736,8 +1739,8 @@ export function getBillOccurrenceInPeriod(
 
 // ── Income per pay period ──
 // Which paychecks land in which pay week. Used to be copy-pasted into
-// OverviewPage (optimizer), BudgetPage (auto-assign), CashFlowOverview and
-// PersonalOverview — each with slightly different fallbacks, which is exactly
+// OverviewPage (optimizer), BudgetPage (auto-assign), the Overview's cash flow
+// and its personal items — each with slightly different fallbacks, which is exactly
 // how two pages start disagreeing about the same week's income. The fallbacks
 // are now explicit inputs (`IncomeDefaults`) so each caller keeps its own
 // semantics while the payday math lives in one tested place.
@@ -1813,7 +1816,7 @@ export function getIncomePaydays(
 /**
  * The sources that pay out at least once inside `period` (a payday falling in
  * [startDay, endDay]). Returned in input order so callers can build per-source
- * breakdowns (CashFlowOverview's income tooltip) as well as totals.
+ * breakdowns (the Overview's income lines) as well as totals.
  */
 export function getIncomeSourcesForPeriod<T extends IncomeSourceLike>(
   sources: T[],
@@ -2082,7 +2085,8 @@ export function listIncomePaychecks(
  * Legacy first-run fallback: with no `Income` rows yet, synthesize a single
  * source from the old AppSettings cadence fields (w2Amount / paymentCycle /
  * payDay) so pages show numbers instead of $0. Used by BudgetPage and
- * CashFlowOverview; the optimizer and PersonalOverview deliberately skip it.
+ * overview-model.ts → computeCashFlow; the optimizer and
+ * computePersonalWeeks deliberately skip it.
  */
 export function withLegacyIncomeFallback<T extends IncomeSourceLike>(
   incomes: T[],

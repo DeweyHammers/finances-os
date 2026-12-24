@@ -46,7 +46,7 @@ export const MobileTopBar = () => {
       <IconButton
         aria-label="Open navigation"
         onClick={() => setMobileSiderOpen(true)}
-        sx={{ color: "#cbd5e1" }}
+        sx={{ color: "#c9cad1" }}
       >
         <MenuIcon />
       </IconButton>
@@ -59,7 +59,7 @@ export const MobileTopBar = () => {
       <Typography
         sx={{
           color: "white",
-          fontWeight: 800,
+          fontWeight: 700,
           letterSpacing: "-0.5px",
           fontSize: "1.05rem",
         }}

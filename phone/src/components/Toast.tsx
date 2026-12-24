@@ -7,6 +7,9 @@
  * goes back to the ledger, and the sentence has to be there when the ledger
  * appears. Any screen calls `useToast().show("…")`.
  *
+ * It is a flat tinted card, mint for "done" and rose for "failed" (the
+ * desktop's toasts), not a filled bar.
+ *
  * It sits at the TOP, under the title bar: the bottom of the screen holds the
  * tabs, the status line and the "+" button, and a line over those would cover
  * the one button the user is most likely to reach for next.
@@ -17,6 +20,7 @@
  */
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { Alert, Snackbar } from "@mui/material";
+import { UI } from "../../../renderer/lib/ui";
 
 export type ToastKind = "done" | "failed";
 
@@ -52,15 +56,22 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         onClose={(_event, reason) => reason !== "clickaway" && setOpen(false)}
         anchorOrigin={{ vertical: "top", horizontal: "center" }}
         slotProps={{ transition: { onExited: () => setMessage("") } }}
-        // Under the title bar (56px) and the phone's own status bar.
-        sx={{ top: "calc(64px + env(safe-area-inset-top)) !important" }}
+        // Under the title bar (64px) and the phone's own status bar.
+        sx={{ top: "calc(68px + env(safe-area-inset-top)) !important" }}
       >
         <Alert
           data-testid="toast"
           severity={kind === "failed" ? "error" : "success"}
-          variant="filled"
           onClose={() => setOpen(false)}
-          sx={{ width: "100%", borderRadius: 2, fontWeight: 600, alignItems: "center" }}
+          sx={{
+            width: "100%",
+            fontWeight: 500,
+            // Opaque tints: the toast lies over rows it must not let through.
+            ...(kind === "failed"
+              ? { bgcolor: UI.negativeSoft, borderColor: UI.negativeBorder, color: UI.negativeTextSoft }
+              : { bgcolor: UI.accentSoft, borderColor: UI.accentBorder, color: UI.accentTextSoft }),
+            "& .MuiAlert-action": { pt: 0, alignItems: "center" },
+          }}
         >
           {message}
         </Alert>

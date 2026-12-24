@@ -62,3 +62,24 @@ export const formatMoney = (
   if (options.withSign && cents > 0) return `+${formatted}`;
   return formatted;
 };
+
+/**
+ * `formatMoney` for an amount that is still in DOLLARS (a Bill / Personal /
+ * Income amount as the API sends it, number or string): "$1,400.00".
+ *
+ * Every amount a page shows goes through this or `formatMoney`, so the
+ * thousands separator is there or not there for the whole app at once. Until
+ * the Dec 2026 UI pass about half the pages wrote the amount with a bare
+ * `toFixed(2)`, which put "$1400.00" beside "$1,400.00" on the same screen.
+ * An unreadable amount is $0.00.
+ */
+export const formatDollars = (dollars: number | string | null | undefined): string =>
+  formatMoney(toCents(Number(dollars) || 0));
+
+/**
+ * Whole dollars with thousands separators, "$1,150": the short form of the
+ * Overview's pay-week cards (income and expenses), on the desktop and the
+ * phone alike. Rounds like `toFixed(0)`, which is what both always did.
+ */
+export const formatWholeDollars = (dollars: number): string =>
+  `$${Number((Number(dollars) || 0).toFixed(0)).toLocaleString()}`;

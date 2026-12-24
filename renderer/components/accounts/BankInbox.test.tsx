@@ -156,7 +156,7 @@ describe("the block", () => {
 
   it("lists the waiting rows, newest first, with the name, the date, the bank's line and the amount", () => {
     show([PHARMACY, ASSIGNED, FUEL]);
-    expect(screen.getByText("NEEDS A CATEGORY")).toBeInTheDocument();
+    expect(screen.getByText("Needs a category")).toBeInTheDocument();
     expect(screen.getByTestId("bank-inbox-count")).toHaveTextContent("2");
 
     const listed = screen.getAllByTestId("bank-inbox-row");

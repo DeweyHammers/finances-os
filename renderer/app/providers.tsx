@@ -44,7 +44,6 @@ import SettingsIcon from "@mui/icons-material/Settings";
 import PieChartIcon from "@mui/icons-material/PieChart";
 import InsightsIcon from "@mui/icons-material/Insights";
 import StorefrontIcon from "@mui/icons-material/Storefront";
-import { COLORS } from "../lib/constants";
 import { API_URL } from "../lib/api-url";
 // The MUI theme lives in ./theme so the phone app (phone/src) imports the same one.
 import { theme } from "./theme";
@@ -272,7 +271,11 @@ function App({ children }: { children: ReactNode }) {
             },
           }}
           childrenBoxProps={{
-            sx: { overflowY: "auto", overflowX: "hidden" },
+            // No padding of the layout's own (Refine's default is up to 24px):
+            // every page brings its gutters with the shared <Page> frame
+            // (components/shared/Page.tsx), and a page that fills the window
+            // needs this box's full height.
+            sx: { overflowY: "auto", overflowX: "hidden", p: 0 },
           }}
         >
           {/* Amber "you're on a copy" strip; renders nothing unless a
@@ -327,70 +330,26 @@ export function Providers({ children }: { children: ReactNode }) {
                     {
                       display: "none !important",
                     },
-                  // Sider (Drawer) item polish — pill-shaped hoverable rows
-                  // with indigo tinted hover/selected states. Overrides the
-                  // default MUI list-item spacing which was too tight.
-                  ".MuiDrawer-paper .MuiListItemButton-root": {
-                    margin: "4px 12px",
-                    borderRadius: "8px",
-                    paddingTop: "8px",
-                    paddingBottom: "8px",
-                    "&:hover": {
-                      backgroundColor: "rgba(129, 140, 248, 0.08)",
-                    },
-                  },
-                  // Selected sider row — the current route. Recolors both text
-                  // and icon to the primary accent (income green).
-                  ".MuiDrawer-paper .MuiListItemButton-root.Mui-selected": {
-                    backgroundColor: "rgba(129, 140, 248, 0.15)",
-                    "&:hover": {
-                      backgroundColor: "rgba(129, 140, 248, 0.20)",
-                    },
-                    "& .MuiListItemText-primary": {
-                      color: COLORS.gross,
-                      fontWeight: 800,
-                    },
-                    "& .MuiListItemIcon-root": {
-                      color: COLORS.gross,
-                    },
-                  },
-                  ".MuiDrawer-paper .MuiListItemText-primary": {
-                    fontSize: "0.95rem",
-                    fontWeight: 600,
-                    color: "#cbd5e1",
-                  },
-                  ".MuiDrawer-paper .MuiListItemIcon-root": {
-                    minWidth: "36px",
-                    color: "#94a3b8",
-                  },
-                  // Nested (child) items under a group header — indented and
-                  // slightly smaller so the hierarchy reads visually.
-                  ".MuiDrawer-paper .MuiCollapse-root .MuiListItemButton-root":
-                    {
-                      paddingLeft: "24px",
-                    },
-                  ".MuiDrawer-paper .MuiCollapse-root .MuiListItemText-primary":
-                    {
-                      fontSize: "0.9rem",
-                      fontWeight: 500,
-                    },
-                  // Custom scrollbar styling — the default Chromium scrollbar
-                  // looks jarring against the dark theme. Applied universally
-                  // so panes, dropdowns, and dialogs all match.
+                  // (The sidebar's rows are styled where they are drawn, in
+                  // components/layout/CustomSider.tsx — no global rules.)
+                  // Scroll bars: thin and graphite, on every pane, dropdown and
+                  // dialog. The default Chromium bar is a bright slab on a dark page.
+                  // Never set `scrollbar-color` / `scrollbar-width: thin` beside
+                  // these: Chromium then ignores every ::-webkit-scrollbar rule
+                  // and draws its wide bar with arrows.
                   "*::-webkit-scrollbar": {
                     width: "8px",
                     height: "8px",
                   },
                   "*::-webkit-scrollbar-track": {
-                    background: "rgba(15, 23, 42, 0.5)",
+                    background: "transparent",
                   },
                   "*::-webkit-scrollbar-thumb": {
-                    background: "#334155",
+                    background: "#33343b",
                     borderRadius: "10px",
-                    border: "2px solid rgba(15, 23, 42, 0.5)",
                   },
                   "*::-webkit-scrollbar-thumb:hover": {
-                    background: "#475569",
+                    background: "#5d5e68",
                   },
                   // Hide number input spinners — every amount field in the app
                   // uses text-style entry with our own formatters.

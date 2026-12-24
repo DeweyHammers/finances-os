@@ -246,7 +246,7 @@ describe("the banks, read only", () => {
   it("one line per connection: its name, that it works, and when it was last checked", async () => {
     render(<NotificationsSection availability={READY} storage={storageWith(null).storage} />);
     const line = (await screen.findByText("Example Bank")).closest("div")!.parentElement!;
-    expect(within(line).getByText("WORKING")).toBeTruthy();
+    expect(within(line).getByText("Working")).toBeTruthy();
     // The desktop's one line as two, one under the other: beside the state's chip there is no room for it whole.
     expect(within(line).getByText("Last checked 2:10 pm")).toBeTruthy();
     expect(within(line).getByText("Last new transaction 1:52 pm")).toBeTruthy();
@@ -257,7 +257,7 @@ describe("the banks, read only", () => {
   it("a bank that wants a new login says where that is done", async () => {
     lists({ BankSync: [{ ...BANK, needsReconnect: true, lastError: "ITEM_LOGIN_REQUIRED" }] });
     render(<NotificationsSection availability={READY} storage={storageWith(null).storage} />);
-    expect(await screen.findByText("LOG IN AGAIN")).toBeTruthy();
+    expect(await screen.findByText("Log in again")).toBeTruthy();
     expect(screen.getByText(/Log in again in the desktop app/)).toBeTruthy();
     // The connector's code is never shown.
     expect(screen.queryByText(/ITEM_LOGIN_REQUIRED/)).toBeNull();
@@ -267,9 +267,9 @@ describe("the banks, read only", () => {
     // BANK's last check is long before the day the test runs on.
     lists({ BankSync: [{ ...BANK, lastCheckedAt: "2026-01-05T22:10:00.000Z" }] });
     render(<NotificationsSection availability={READY} storage={storageWith(null).storage} />);
-    expect(await screen.findByText("NOT CHECKED")).toBeTruthy();
+    expect(await screen.findByText("Not checked")).toBeTruthy();
     expect(screen.getByText("Nothing has been checked for over a day. Look at the Bank page of the desktop app.")).toBeTruthy();
     expect(screen.getByText(/^Last checked /)).toBeTruthy();
-    expect(screen.queryByText("WORKING")).toBeNull();
+    expect(screen.queryByText("Working")).toBeNull();
   });
 });

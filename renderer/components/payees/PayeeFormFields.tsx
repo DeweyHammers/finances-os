@@ -25,7 +25,7 @@ export const PayeeFormFields = ({ formProps }: PayeeFormFieldsProps) => {
       <Grid size={{ xs: 12 }}>
         <TextField
           {...register("name", { required: "Required" })}
-          label="Payee Name"
+          label="Name"
           fullWidth
           variant="outlined"
           slotProps={{ inputLabel: { shrink: true } }}
