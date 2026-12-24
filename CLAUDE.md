@@ -353,7 +353,7 @@ The user asked for a full redesign of both apps ("a Modern Financial app with Da
 
 ## Audit fixes (Dec 23 2026)
 
-A full audit of 0.26.0 found the bugs below; they were fixed together, each with a test, on made-up data. Older notes in this file may still describe the behaviour before; where they do, this section and the code win. Which decisions are the user's is said at each.
+A full audit of 0.26.0 found the bugs below; they were fixed together in 0.26.1, each with a test, on made-up data. Older notes in this file may still describe the behaviour before; where they do, this section and the code win. Which decisions are the user's is said at each.
 
 **Money and planning**
 - **Ready to Assign counts past overspending** (user decision): an envelope that ended a FINISHED month below zero starts the next one at zero, so that money is taken off Ready to Assign (`budget-utils.ts → pastOverspending`; `computeReadyToAssign` now needs `month`). Before, it was counted twice and Ready to Assign was too high for good. `npx tsx scripts/ready-to-assign-check.ts` (read only, the app must be open) prints the difference and where it comes from.
