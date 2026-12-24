@@ -95,7 +95,8 @@ import {
   type Statement,
 } from "../shared/data";
 import { clearSyncSettings, loadSyncSettings, saveSyncSettings, type SyncSettings } from "./sync-settings";
-import { WriteJournal, type JournalEntry } from "./sync-journal";
+import { WriteJournal, compactForReplay, type JournalEntry } from "./sync-journal";
+import { carryCloudChanges } from "./keep-merge";
 // Circular with main/sandbox.ts on purpose (it calls the pause/resume/keep
 // hooks below); both sides only use the other at call time, never at load.
 import { isSandboxActive } from "./sandbox";
@@ -171,6 +172,12 @@ export interface SyncStatus {
    * the data from before sync was set up is shown read-only until it is.
    */
   readOnly: boolean;
+  /**
+   * Sync is set up here but could not be opened at the start (its settings
+   * file cannot be read, or the local copy could not be opened), in words for
+   * the user. The data from before sync is then shown read-only.
+   */
+  problem: string | null;
   /** Why writes are refused right now (schema gate, the read-only corner), null when they are allowed. */
   writesBlocked: string | null;
   /**
@@ -349,6 +356,8 @@ interface State {
   pausedBy: "sandbox" | null;
   schemaGate: { app: number; database: number } | null;
   readOnly: boolean;
+  /** See SyncStatus.problem. */
+  problem: string | null;
   /** The last sync could not reach the cloud (or failed on the way). */
   offline: boolean;
   /**
@@ -371,6 +380,7 @@ const INITIAL: State = {
   pausedBy: null,
   schemaGate: null,
   readOnly: false,
+  problem: null,
   offline: false,
   conflict: null,
   lastReplay: null,
@@ -387,6 +397,12 @@ let afterWriteTimer: NodeJS.Timeout | null = null;
 const journal = new WriteJournal(() => `${replicaDbPath()}.unpushed.jsonl`);
 /** A replay under way; the few things that replace the copy themselves wait for it. */
 let replaying: Promise<void> | null = null;
+/**
+ * A sandbox is being entered. No sync or replay may start meanwhile: a
+ * replay ends by putting the API back on the real copy, which would leave
+ * the user editing real data under the sandbox banner.
+ */
+let enteringSandbox = false;
 
 // ── The door of the data routes (main/api-server.ts) ────────────────────────
 // A replay ends by throwing the local copy away and fetching the cloud's.
@@ -428,6 +444,39 @@ function reopenDoor(): void {
   openDoor = null;
   open?.();
 }
+
+/** Longest that saves are held back below; then they go through as they always did. */
+const HOLD_SAVES_MS = 60_000;
+
+/**
+ * Run something that replaces the rows under the API (an import, connecting,
+ * settling a conflict, entering or keeping a sandbox) with the data routes
+ * waiting at the door. A save that lands in the middle would be answered
+ * "saved" and be gone with the rows it was added to.
+ */
+async function holdingSaves<T>(run: () => Promise<T>): Promise<T> {
+  // Someone else's door (a replay): go on when that is over.
+  while (door) await door;
+  closeDoor();
+  const mine = door;
+  const release = () => {
+    if (door === mine) reopenDoor();
+  };
+  const bound = setTimeout(release, HOLD_SAVES_MS);
+  bound.unref?.();
+  try {
+    if (!(await writesSettled())) throw new SyncError("A save is still in progress. Try again in a moment.");
+    return await run();
+  } finally {
+    clearTimeout(bound);
+    release();
+  }
+}
+
+/** Test hooks: hold the door by hand, and count the saves believed to be inside. */
+export const __closeDoorForTests = (): void => closeDoor();
+export const __openDoorForTests = (): void => reopenDoor();
+export const __savesInsideForTests = (): number => writesInside;
 
 /** Wait for the saves that got in before the door closed. False when one is still going after the bound. */
 async function writesSettled(): Promise<boolean> {
@@ -558,6 +607,7 @@ export function isSyncConfigured(): boolean {
  * schema gate and the read-only corner (no local copy, cloud unreachable).
  */
 export function writeBlockReason(): string | null {
+  if (state.problem && !state.pausedBy) return state.problem;
   if (!state.settings) return null;
   if (state.schemaGate) return schemaVersionGate(state.schemaGate.database);
   if (state.readOnly && !state.pausedBy) {
@@ -567,7 +617,8 @@ export function writeBlockReason(): string | null {
 }
 
 export function getSyncStatus(): SyncStatus {
-  const configured = isSyncConfigured();
+  // Settings that cannot be read are still settings: this PC IS synced, and saying "local only" would hide the trouble.
+  const configured = isSyncConfigured() || state.problem !== null;
   let syncState: SyncState = "local";
   if (configured) {
     if (state.pausedBy) syncState = "paused";
@@ -589,6 +640,7 @@ export function getSyncStatus(): SyncStatus {
     pausedBy: state.pausedBy,
     schemaGate: state.schemaGate,
     readOnly: state.readOnly,
+    problem: state.problem,
     writesBlocked: writeBlockReason(),
     pendingChanges: configured ? state.pendingChanges : 0,
     pendingPush: configured && state.pendingChanges > 0,
@@ -645,7 +697,7 @@ async function dataVersion(): Promise<number | null> {
  * reached), conflict (the cloud moved on while this device had unpushed
  * changes), or synced — and rethrows failures for callers that answer HTTP.
  */
-async function runSync(): Promise<void> {
+async function runSync(options: { keepJournal?: boolean } = {}): Promise<void> {
   if (!state.settings) throw new SyncError("Sync is not set up on this device.");
   state.syncing = true;
   // Every write noted so far committed before this sync can begin, so a push
@@ -665,7 +717,7 @@ async function runSync(): Promise<void> {
     state.lastSyncedAt = new Date().toISOString();
     state.pendingChanges = 0;
     state.conflict = null;
-    journal.dropFirst(journaled);
+    if (!options.keepJournal) journal.dropFirst(journaled);
     // Did the pull bring in another device's rows? (See dataVersion.)
     const versionAfter = await dataVersion();
     if (versionBefore !== null && versionAfter !== null && versionAfter !== versionBefore) {
@@ -697,6 +749,14 @@ async function fallBackReadOnly(beforeConnect?: () => void): Promise<void> {
   await switchDatabase({ url: getRealDatabaseUrl(), readOnly: true }, beforeConnect);
 }
 
+/** Sync could not be opened at the start: refuse writes first, whatever happens after, then show the old file. */
+async function openReadOnly(problem: string): Promise<void> {
+  console.error("[Sync]", problem);
+  state.problem = problem;
+  await fallBackReadOnly();
+  state.lastError = problem;
+}
+
 /**
  * Put the API on the local copy. With the copy's files present this needs no
  * network (libsql opens them as they are); without them libsql bootstraps the
@@ -718,14 +778,22 @@ async function activateReplica(beforeConnect?: () => void): Promise<void> {
     // marker was written): keep its rows as a .bak and fetch it again.
     console.log("[Sync] the local copy was not written by this sync mode; fetching it again");
     await getStore().close();
-    await backupReplicaFile();
-    await removeReplicaFiles();
+    await setReplicaAside();
     fresh = true;
   }
 
   if (fresh && !(await reachableNow(settings))) {
     await fallBackReadOnly(beforeConnect);
     return;
+  }
+
+  if (fresh && fs.existsSync(replicaDbPath())) {
+    // The copy without libsql's bookkeeping beside it: its rows are good, and
+    // may hold changes the cloud never got. It counted as "no copy yet" until
+    // Dec 2026 and was deleted without a trace.
+    console.warn("[Sync] the local copy has lost its bookkeeping file; fetching it again");
+    await getStore().close();
+    await setReplicaAside();
   }
 
   await switchDatabase(target, beforeConnect);
@@ -747,8 +815,7 @@ async function activateReplica(beforeConnect?: () => void): Promise<void> {
     // another libsql version. With both files present libsql used no
     // network, so this is always a local-state problem: keep whatever the
     // copy holds as a .bak, then start over from the cloud.
-    await backupReplicaFile();
-    await removeReplicaFiles();
+    await setReplicaAside();
     if (!(await reachableNow(settings))) {
       await fallBackReadOnly();
       return;
@@ -772,9 +839,14 @@ async function activateReplica(beforeConnect?: () => void): Promise<void> {
     console.warn("[Sync] could not write the mode marker:", errorMessage(e));
   }
   state.readOnly = false;
+  state.problem = null;
   state.pendingChanges = Math.max(state.pendingChanges, unpushedFramesEstimate());
+  // Changes the cloud never got, noted by an earlier run, while the copy that
+  // held them is gone: they are made again below, so this first sync (which
+  // has nothing to push) must not take them for sent.
+  const lost = fresh ? journal.snapshot() : [];
   try {
-    await runSync();
+    await runSync({ keepJournal: lost.length > 0 });
   } catch (e) {
     console.warn("[Sync] first sync after open failed:", errorMessage(e));
   }
@@ -786,7 +858,34 @@ async function activateReplica(beforeConnect?: () => void): Promise<void> {
     await removeReplicaFiles();
     state.conflict = null;
     await fallBackReadOnly();
+    return;
   }
+  if (lost.length > 0) await makeLostChangesAgain(lost);
+}
+
+/** This PC's unpushed changes, made again on a copy fetched a moment ago; the next sync sends them. */
+async function makeLostChangesAgain(lost: readonly JournalEntry[]): Promise<void> {
+  try {
+    const { applied, skipped } = await replayOn(getStore(), lost);
+    state.pendingChanges += applied;
+    state.lastReplay = { at: new Date().toISOString(), applied, skipped, backupPath: null };
+    console.log(`[Sync] ${applied} unsent changes made again on the new copy, ${skipped} left out`);
+  } catch (e) {
+    // Their rows are in the .bak written when the old copy was set aside.
+    state.lastError = `Some of this PC's changes that had not reached the cloud no longer fit its data (${errorMessage(e)}). They are in the newest backup.`;
+    console.warn("[Sync]", state.lastError);
+  }
+}
+
+/** Take a copy that cannot be used out of the way, its rows kept: as a .bak, else the files as they are. */
+async function setReplicaAside(): Promise<void> {
+  if (fs.existsSync(replicaDbPath()) && !(await backupReplicaFile())) {
+    const name = backupFilePath();
+    for (const suffix of ["", "-wal"]) {
+      if (fs.existsSync(`${replicaDbPath()}${suffix}`)) fs.copyFileSync(`${replicaDbPath()}${suffix}`, `${name}${suffix}`);
+    }
+  }
+  await removeReplicaFiles();
 }
 
 /** Copy the closed local copy's rows into a fresh `.bak` (best effort). */
@@ -881,6 +980,18 @@ function toOperations(entries: readonly JournalEntry[]): BatchOperation[] {
   });
 }
 
+/** Make journaled writes again on a store. Throws when one no longer fits; then none of them is made. */
+async function replayOn(store: DataStore, entries: readonly JournalEntry[]): Promise<{ applied: number; skipped: number }> {
+  const { entries: kept, madeAndDeleted } = compactForReplay(entries);
+  const results = await store.batch(toOperations(kept), { replay: true });
+  let skipped = 0;
+  results.forEach((result, i) => {
+    // A row made and deleted here leaves only its delete, which has nothing to delete: not "left out".
+    if ((result as { skipped?: boolean }).skipped && !madeAndDeleted.has(kept[i].id)) skipped += 1;
+  });
+  return { applied: entries.length - skipped, skipped };
+}
+
 type ReplayResult =
   | { kind: "done"; applied: number; skipped: number }
   /** The cloud went away in the middle. Nothing changed; try again later. */
@@ -933,11 +1044,9 @@ async function replayAttempt(settings: SyncSettings): Promise<ReplayResult> {
     let skipped = 0;
     const makeAgain = async (entries: readonly JournalEntry[]): Promise<string | null> => {
       try {
-        const results = await scratch.batch(toOperations(entries), { replay: true });
-        for (const result of results) {
-          if ((result as { skipped?: boolean }).skipped) skipped += 1;
-          else applied += 1;
-        }
+        const made = await replayOn(scratch, entries);
+        applied += made.applied;
+        skipped += made.skipped;
         return null;
       } catch (e) {
         return `One of this PC's changes no longer fits the cloud's data (${errorMessage(e)}).`;
@@ -974,13 +1083,16 @@ async function replayAttempt(settings: SyncSettings): Promise<ReplayResult> {
     state.remoteChanges += 1;
     return { kind: "done", applied, skipped };
   } finally {
+    // The door first: closing the working copy waits for a sync that may
+    // still be on the wire, for as long as that takes, and nothing of it
+    // concerns the copy the app is on.
+    if (doorClosed) reopenDoor();
     try {
       await scratch.close();
       await removeDatabaseFiles(replayDbPath());
     } catch (e) {
       console.warn("[Sync] could not remove the replay's working copy:", errorMessage(e));
     }
-    if (doorClosed) reopenDoor();
   }
 }
 
@@ -993,7 +1105,7 @@ async function replayAttempt(settings: SyncSettings): Promise<ReplayResult> {
  */
 async function settleConflict(): Promise<void> {
   const settings = state.settings;
-  if (!settings || !state.conflict || state.conflict.manual !== null || state.pausedBy || state.syncing) return;
+  if (!settings || !state.conflict || state.conflict.manual !== null || state.pausedBy || enteringSandbox || state.syncing) return;
   state.syncing = true;
   const run = (async () => {
     const askTheUser = (reason: string) => {
@@ -1079,7 +1191,7 @@ async function syncAndSettle(): Promise<void> {
 /** One idle-time sync attempt. */
 async function tick(): Promise<void> {
   // A conflict the user has to settle stops the syncing; one the app is still combining does not.
-  if (!state.settings || state.pausedBy || state.schemaGate || state.conflict?.manual || state.syncing) return;
+  if (!state.settings || state.pausedBy || enteringSandbox || state.schemaGate || state.conflict?.manual || state.syncing) return;
   try {
     if (state.readOnly) {
       if (await reachableNow(state.settings)) {
@@ -1216,10 +1328,17 @@ export async function syncBeforeQuit(
 export async function initSync(): Promise<SyncStatus> {
   try {
     state.settings = loadSyncSettings();
+    state.problem = null;
   } catch (e) {
+    // This PC is synced and the file that says with what cannot be read. The
+    // plain local file still holds the data from BEFORE sync: opened for
+    // writing (until Dec 2026) it looked like the real thing, months old, and
+    // everything saved into it was apart from the cloud for good.
     state.settings = null;
-    state.lastError = `Could not read the sync settings: ${errorMessage(e)}`;
-    console.error("[Sync]", state.lastError);
+    await openReadOnly(
+      `The saved sync settings on this PC can't be read (${errorMessage(e)}). The data from before sync was set up is shown read-only. Your cloud data is not affected. To fix it, open Settings → Phone & sync, choose "Forget this device", then connect again.`,
+    );
+    return getSyncStatus();
   }
   if (state.settings) {
     // What the previous run left unpushed, and whether the journal knows all
@@ -1229,9 +1348,16 @@ export async function initSync(): Promise<SyncStatus> {
     if (journal.length === 0 && !journal.incomplete && replicaFilesPresent() && unpushedFramesEstimate() > 0) {
       journal.markIncomplete();
     }
-    await activateReplica();
-    // The cloud moved on while the app was closed with changes waiting.
-    await settleConflict();
+    try {
+      await activateReplica();
+      // The cloud moved on while the app was closed with changes waiting.
+      await settleConflict();
+    } catch (e) {
+      // The timer tries again (state.readOnly).
+      await openReadOnly(
+        `The local copy of your cloud database could not be opened (${errorMessage(e)}). The data from before sync was set up is shown read-only. The app tries again every minute; restarting it may help.`,
+      );
+    }
     startTimer();
     console.log(`[Sync] synced with ${state.settings.url} (${getSyncStatus().state}, ${state.pendingChanges} pending)`);
   }
@@ -1258,6 +1384,8 @@ export async function __resetSyncForTests(options: { keepFiles?: boolean } = {})
   reopenDoor();
   writesInside = 0;
   replayCutShort = false;
+  enteringSandbox = false;
+  cloudBeforeKeep = null;
   Object.assign(state, INITIAL);
   lastWriteAt = 0;
 }
@@ -1334,6 +1462,7 @@ export async function connectSync(
   input: Partial<SyncSettings> & { source?: "local" | "cloud" },
 ): Promise<SyncStatus> {
   if (state.settings) throw new SyncError("This device is already synced. Forget this device first to connect elsewhere.");
+  if (state.problem) throw new SyncError("Forget this device first, then connect again.");
   if (sandboxOn()) throw new SyncError("Finish the sandbox (Keep or Discard) before setting up sync.");
   const settings = validateSettings(input);
   if (!(await transport.isReachable(settings))) {
@@ -1341,8 +1470,8 @@ export async function connectSync(
   }
 
   const remote = transport.openRemote(settings);
+  let facts: RemoteFacts;
   try {
-    let facts: RemoteFacts;
     try {
       facts = await probe(remote);
     } catch (e) {
@@ -1358,20 +1487,28 @@ export async function connectSync(
         facts,
       );
     }
-    if (facts.empty || input.source === "local") {
-      try {
-        await replaceRemote(remote, await dumpDatabase(storeExecutor()));
-      } catch (e) {
-        throw new SyncError(`Uploading this device's data failed: ${errorMessage(e)}`, 502);
-      }
-    }
+  } catch (e) {
+    remote.close();
+    throw e;
+  }
+
+  return holdingSaves(() => joinCloud(settings, remote, facts.empty || input.source === "local"));
+}
+
+/** The part of connecting that replaces rows; saves wait for it. */
+async function joinCloud(settings: SyncSettings, remote: RemoteDatabase, upload: boolean): Promise<SyncStatus> {
+  try {
+    if (upload) await replaceRemote(remote, await dumpDatabase(storeExecutor()));
+  } catch (e) {
+    throw new SyncError(`Uploading this device's data failed: ${errorMessage(e)}`, 502);
   } finally {
     remote.close();
   }
 
   // The local file is left exactly as it was — it is the "before sync" copy.
   Object.assign(state, INITIAL, { settings });
-  await removeReplicaFiles();
+  // A copy left from an earlier setup is not this cloud's; its rows are kept.
+  await setReplicaAside();
   journal.clear();
   await activateReplica();
   if (state.readOnly || state.offline || state.conflict) {
@@ -1392,6 +1529,12 @@ export async function connectSync(
 
 /** "Sync now": push + pull. Cloud problems come back as a 502 and in the status; a conflict as 409. */
 export async function syncNow(): Promise<SyncStatus> {
+  if (state.problem && !state.settings) {
+    // The settings could not be read at the start: look again.
+    await initSync();
+    if (state.problem) throw new SyncError(state.problem);
+    return getSyncStatus();
+  }
   if (!state.settings) throw new SyncError("Sync is not set up on this device.");
   if (state.pausedBy) throw new SyncError("Sync is paused while the sandbox is active.");
   if (state.schemaGate) throw new SyncError(schemaVersionGate(state.schemaGate.database)!, 409, "SCHEMA_NEWER");
@@ -1436,12 +1579,15 @@ export async function resolveConflict(keep: "cloud" | "local"): Promise<SyncStat
   if (!(await reachableNow(state.settings))) {
     throw new SyncError("Settling the conflict needs the cloud database, which can't be reached right now.", 502);
   }
+  const settings = state.settings;
   const backupPath = backupFilePath();
-  if (keep === "cloud") {
-    await writePlainCopy(backupPath, await dumpDatabase(storeExecutor()));
-    await rebootstrapReplica();
-  } else {
-    const remote = transport.openRemote(state.settings);
+  await holdingSaves(async () => {
+    if (keep === "cloud") {
+      await writePlainCopy(backupPath, await dumpDatabase(storeExecutor()));
+      await rebootstrapReplica();
+      return;
+    }
+    const remote = transport.openRemote(settings);
     try {
       await writePlainCopy(backupPath, await dumpDatabase(remote));
       await replaceRemote(remote, await dumpDatabase(storeExecutor()));
@@ -1451,7 +1597,7 @@ export async function resolveConflict(keep: "cloud" | "local"): Promise<SyncStat
       remote.close();
     }
     await rebootstrapReplica();
-  }
+  });
   if (state.conflict || state.readOnly) {
     throw new SyncError(`Could not fetch the local copy after settling: ${state.lastError ?? "unknown error"}`, 502);
   }
@@ -1466,7 +1612,7 @@ export async function resolveConflict(keep: "cloud" | "local"): Promise<SyncStat
  * is gone.
  */
 export async function disconnectSync(): Promise<SyncStatus & { backupPath: string | null }> {
-  if (!state.settings) throw new SyncError("Sync is not set up on this device.");
+  if (!state.settings && !state.problem) throw new SyncError("Sync is not set up on this device.");
   if (state.pausedBy) throw new SyncError("Finish the sandbox (Keep or Discard) before forgetting this device.");
   stopTimer();
   await replaying;
@@ -1474,8 +1620,21 @@ export async function disconnectSync(): Promise<SyncStatus & { backupPath: strin
   const real = realDbPath();
   const onReplica = getCurrentTarget().url !== getRealDatabaseUrl();
   let backupPath: string | null = null;
-  if (onReplica) {
-    const dump = await dumpDatabase(storeExecutor());
+  // Sync could not be opened, but the copy is there: its rows are the ones to
+  // go on with, not the file from before sync that is on screen. It is opened
+  // as the plain SQLite file it is.
+  let copied: DatabaseDump | null = null;
+  if (!onReplica && state.problem && fs.existsSync(replicaDbPath())) {
+    await getStore().close();
+    const replica = openLibsql(replicaDbPath(), { readOnly: true });
+    try {
+      copied = await dumpDatabase(replica);
+    } finally {
+      await replica.close();
+    }
+  }
+  if (onReplica || copied) {
+    const dump = copied ?? (await dumpDatabase(storeExecutor()));
     backupPath = backupFilePath();
     await switchDatabase(getRealDatabaseUrl(), () => {
       if (fs.existsSync(real)) fs.copyFileSync(real, backupPath!);
@@ -1514,16 +1673,34 @@ async function writePlainCopy(targetPath: string, dump: DatabaseDump): Promise<v
  */
 export async function pauseSyncForSandbox(sandboxPath: string): Promise<void> {
   if (!state.settings) throw new SyncError("Sync is not set up on this device.");
-  await replaying;
-  await writePlainCopy(sandboxPath, await dumpDatabase(storeExecutor()));
-  await switchDatabase(pathToDatabaseUrl(sandboxPath));
-  state.pausedBy = "sandbox";
+  enteringSandbox = true;
+  try {
+    while (replaying) await replaying;
+    await holdingSaves(async () => {
+      await writePlainCopy(sandboxPath, await dumpDatabase(storeExecutor()));
+      await switchDatabase(pathToDatabaseUrl(sandboxPath));
+      state.pausedBy = "sandbox";
+    });
+  } finally {
+    enteringSandbox = false;
+  }
 }
+
+/** Called before any sandbox is entered (main/sandbox.ts): on the read-only data from before sync, Keep would push OLD rows over the cloud's. */
+export function assertSandboxAllowed(): void {
+  if (state.readOnly || state.problem) {
+    throw new SyncError("A sandbox can't be started right now: this PC shows the data from before sync was set up. It works again once the cloud's copy is here.", 409);
+  }
+}
+
+/** The cloud's rows as a Keep that then failed half-way found them; what is up there now is no longer another device's doing. */
+let cloudBeforeKeep: DatabaseDump | null = null;
 
 /** Sandbox discard while synced: back on the local copy (no network needed). */
 export async function resumeSyncAfterSandbox(): Promise<void> {
   if (!state.settings) throw new SyncError("Sync is not set up on this device.");
   state.pausedBy = null;
+  cloudBeforeKeep = null;
   await activateReplica();
   // The cloud may have moved on while the sandbox was open with changes waiting.
   await settleConflict();
@@ -1535,31 +1712,63 @@ export async function resumeSyncAfterSandbox(): Promise<void> {
  * the cloud's, then the local copy is fetched again so it agrees with the
  * cloud frame for frame. Needs the cloud: when it is unreachable the sandbox
  * stays active and the caller gets a 502 to retry.
+ *
+ * What other devices wrote to the cloud while the sandbox was open is taken
+ * over (keep-merge.ts), and the cloud's rows go into a .bak of their own
+ * before they are replaced.
  */
 export async function keepSandboxToSync(sandboxPath: string, backupPath: string): Promise<void> {
   if (!state.settings) throw new SyncError("Sync is not set up on this device.");
   if (!(await reachableNow(state.settings))) {
     throw new SyncError("Keep needs the cloud database, which can't be reached right now. Try again when you're online.", 502);
   }
-  if (fs.existsSync(replicaDbPath())) {
-    const replica = openLibsql(replicaDbPath(), { readOnly: true });
-    try {
-      await writePlainCopy(backupPath, await dumpDatabase(replica));
-    } finally {
-      await replica.close();
+  const settings = state.settings;
+  await holdingSaves(async () => {
+    // This PC's copy as it was when the sandbox was entered.
+    let base: DatabaseDump | null = null;
+    if (fs.existsSync(replicaDbPath())) {
+      const replica = openLibsql(replicaDbPath(), { readOnly: true });
+      try {
+        base = await dumpDatabase(replica);
+        await writePlainCopy(backupPath, base);
+      } finally {
+        await replica.close();
+      }
     }
-  }
-  const dump = await dumpDatabase(storeExecutor());
-  const remote = transport.openRemote(state.settings);
-  try {
-    await replaceRemote(remote, dump);
-  } catch (e) {
-    throw new SyncError(`Pushing the kept data to the cloud failed: ${errorMessage(e)}`, 502);
-  } finally {
-    remote.close();
-  }
-  state.pausedBy = null;
-  await rebootstrapReplica();
+    const remote = transport.openRemote(settings);
+    try {
+      const cloud = cloudBeforeKeep ?? (await dumpDatabase(remote));
+      const gate = schemaVersionGate(cloud.schemaVersion);
+      if (gate) throw new SyncError(gate, 409, "SCHEMA_NEWER");
+      await writePlainCopy(backupPath.replace(/\.bak$/, "-cloud.bak"), cloud);
+
+      let dump = await dumpDatabase(storeExecutor());
+      // Only what can be told apart: a cloud of another shape differs in every
+      // row, and without a full journal this PC's own unpushed changes cannot
+      // be told from another device's. The .bak above holds the cloud's rows then.
+      if (base && base.schemaVersion === cloud.schemaVersion && !journal.incomplete) {
+        const merged = await carryCloudChanges({
+          base,
+          theirs: cloud,
+          mine: dump,
+          ownIds: new Set(journal.snapshot().map((entry) => `${resolveModel(entry.resource)?.name ?? entry.resource}:${entry.id}`)),
+          scratchPath: `${replicaDbPath()}.keep`,
+        });
+        dump = merged.dump;
+        if (merged.carried > 0) console.log(`[Sync] Keep took over ${merged.carried} changes other devices made meanwhile`);
+      }
+      cloudBeforeKeep = cloud;
+      await replaceRemote(remote, dump);
+    } catch (e) {
+      if (e instanceof SyncError) throw e;
+      throw new SyncError(`Pushing the kept data to the cloud failed: ${errorMessage(e)}`, 502);
+    } finally {
+      remote.close();
+    }
+    cloudBeforeKeep = null;
+    state.pausedBy = null;
+    await rebootstrapReplica();
+  });
 }
 
 // ── Snapshots, export, import ───────────────────────────────────────────────
@@ -1618,6 +1827,7 @@ export async function importDatabase(filePath: string): Promise<ImportResult> {
   await replaying;
   if (sandboxOn()) throw new SyncError("Finish the sandbox (Keep or Discard) before importing.");
   if (state.schemaGate) throw new SyncError(schemaVersionGate(state.schemaGate.database)!, 409, "SCHEMA_NEWER");
+  if (state.problem) throw new SyncError(state.problem);
   const header = Buffer.alloc(16);
   const fd = fs.openSync(filePath, "r");
   try {
@@ -1632,6 +1842,11 @@ export async function importDatabase(filePath: string): Promise<ImportResult> {
   let dump: DatabaseDump;
   try {
     if (await hasNoTables(source)) throw new SyncError("That database has no tables.", 400);
+    // Any other program's database reads as "no rows" here, and importing
+    // that would empty this one. These two tables have been in the app's own
+    // files from the start.
+    const own = await source.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('Bill', 'AppSettings')");
+    if (own.length < 2) throw new SyncError("That file is not a Finances OS database.", 400);
     dump = await dumpDatabase(source);
   } catch (e) {
     if (e instanceof SyncError) throw e;
@@ -1642,6 +1857,11 @@ export async function importDatabase(filePath: string): Promise<ImportResult> {
   const gate = schemaVersionGate(dump.schemaVersion);
   if (gate) throw new SyncError(gate, 409, "SCHEMA_NEWER");
 
+  return holdingSaves(() => replaceEverythingWith(dump));
+}
+
+/** The part of an import that replaces the rows; saves wait for it. */
+async function replaceEverythingWith(dump: DatabaseDump): Promise<ImportResult> {
   const backupPath = backupFilePath();
   await snapshotCurrentDatabase(backupPath);
 

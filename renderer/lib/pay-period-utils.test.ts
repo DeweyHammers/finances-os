@@ -6,6 +6,7 @@ import {
   computeIncomePerPeriodCents,
   withLegacyIncomeFallback,
   getBillPeriodKey,
+  fixedPersonalFiresInPeriod,
   getBillOccurrencesInView,
   getBillAllocationsForBill,
   getBillAllocationCentsForPeriod,
@@ -228,6 +229,16 @@ describe("getBillAllocationCentsForPeriod", () => {
     expect(getBillAllocationCentsForPeriod("b1", 30, 50, periods, mk, splits, "P2")).toBe(3000);
     expect(getBillAllocationCentsForPeriod("b1", 30, 50, periods, mk, splits, "P3")).toBe(2000);
   });
+
+  it("adds up two payments of one bill in the same week", () => {
+    // Due the 3rd: this month's payment, and a slice for Oct 3, both in P1.
+    const splits = [
+      { billId: "b1", monthKey: mk, weekIndex: 0, amountCents: 13800, occurrenceCoord: 3 },
+      { billId: "b1", monthKey: mk, weekIndex: 0, amountCents: 2760, occurrenceCoord: 33 },
+      { billId: "b1", monthKey: mk, weekIndex: 4, amountCents: 11040, occurrenceCoord: 33 },
+    ];
+    expect(getBillAllocationCentsForPeriod("b1", 3, 138, periods, mk, splits, "P1")).toBe(16560);
+  });
 });
 
 describe("distributeBillLevel", () => {
@@ -437,6 +448,37 @@ describe("balancePayWeeks — Phase 2 (auto-split large bills)", () => {
 // has 5 Wed paydays with P5 forward-extending to Oct 6. A bill due on the
 // 5th or 6th fires TWICE in this view (Sep 5/6 in P1 AND Oct 5/6 in P5), so
 // both occurrences must be allocated — never silently collapsed to just one.
+
+describe("balancePayWeeks — one week that cannot be fixed", () => {
+  // November 2026: Wednesdays 4, 11, 18, 25.
+  const periods = getPayPeriodsForMonth(2026, 10, WED);
+  const balance = (bills: any[], incomePerPeriodCents: number[], extra: object = {}) => {
+    const result = balancePayWeeks({
+      bills,
+      periods,
+      incomePerPeriodCents,
+      fixedExpensesPerPeriodCents: [0, 0, 0, 0],
+      targetSurplusCents: 30000,
+      ...extra,
+    } as any);
+    expect(result.underfunded).toEqual([]);
+    return result.perWeekBillCents;
+  };
+  const car = { id: "car", amount: 1200, dueDate: 27 };
+
+  it("a started week with a short paycheck does not stop the other weeks from being levelled", () => {
+    // Nov 5: the first week has started and its paycheck was only $200.
+    const locked = { todayCoord: 5, lockedAllocations: [{ billId: "car", weekIndex: 0, amountCents: 30000, occurrenceCoord: 27 }] };
+    expect(balance([car], [20000, 90000, 90000, 90000], locked)).toEqual([30000, 30000, 30000, 30000]);
+  });
+
+  it("nor does a bill that may never be split", () => {
+    const rent = { id: "rent", amount: 1100, dueDate: 8, neverSplit: true };
+    const weeks = balance([rent, { id: "car", amount: 1000, dueDate: 28 }], [90000, 90000, 90000, 90000]);
+    expect(weeks[0]).toBe(110000);
+    expect(Math.max(...weeks.slice(1))).toBeLessThanOrEqual(33334);
+  });
+});
 
 describe("getBillOccurrencesInView", () => {
   it("September 2026: dueDate=5 returns 2 occurrences (Sep 5 in P1, Oct 5 in P5)", () => {
@@ -1058,9 +1100,12 @@ describe("computeIncomePerPeriodCents", () => {
         return total;
       });
     };
+    // Every source pays on the grid's own weekday: the old loop looked at the
+    // viewed month's paydays only, which is wrong for another weekday (see
+    // "a second income on another weekday" below).
     const sources = [
-      { amount: 650.25, payDay: 2, paymentCycle: "WEEKLY", isPrimary: true },
-      { amount: "812.5", payDay: 5, paymentCycle: "BI_WEEKLY", payWeekOffset: 1 },
+      { amount: 650.25, payDay: null, paymentCycle: "WEEKLY", isPrimary: true },
+      { amount: "812.5", payDay: null, paymentCycle: "BI_WEEKLY", payWeekOffset: 1 },
       { amount: 50, payDay: null, paymentCycle: null, payWeekOffset: null },
     ];
     for (const [payDay, cycle] of [[2, "WEEKLY"], [5, "BI_WEEKLY"]] as const) {
@@ -1073,6 +1118,46 @@ describe("computeIncomePerPeriodCents", () => {
         );
       }
     }
+  });
+});
+
+describe("a second income on another weekday", () => {
+  // Primary Wednesday, second Friday. December's last pay week runs Dec 30 – Jan 5.
+  const second = { id: "s", amount: 500, payDay: 5, paymentCycle: "WEEKLY" };
+  const december = getPayPeriodsForMonth(2026, 11, WED);
+
+  it("its payday in the next month's first days counts in the pay week that runs into them", () => {
+    expect(computeIncomePerPeriodCents([second], december, 2026, 11, { payDay: WED })).toEqual([50000, 50000, 50000, 50000, 50000]);
+    expect(getIncomeSourcesForPeriod([second], december[4], 2026, 11, { payDay: WED })).toHaveLength(1);
+  });
+
+  it("an override for that paycheck is found by its real date", () => {
+    const overrides = [{ incomeId: "s", payDate: 20270101, amount: 120 }];
+    expect(computeIncomePerPeriodCents([second], december, 2026, 11, { payDay: WED }, overrides)[4]).toBe(12000);
+  });
+
+  it("every paycheck of a year is counted in exactly one pay week", () => {
+    let counted = 0;
+    for (let m = 0; m < 12; m++) {
+      counted += computeIncomePerPeriodCents([second], getPayPeriodsForMonth(2027, m, WED), 2027, m, { payDay: WED }).filter((c) => c > 0).length;
+    }
+    // The first pay week of 2027's views starts Jan 6 and the last one ends Jan 4 2028: 52 weeks, 52 Fridays.
+    expect(counted).toBe(52);
+  });
+});
+
+describe("fixedPersonalFiresInPeriod", () => {
+  const weeksOf = (y: number, m: number, item: object) =>
+    getPayPeriodsForMonth(y, m, WED).filter((p, _, all) => fixedPersonalFiresInPeriod(item, p.key, all)).map((p) => p.dateRange);
+
+  it("a day the month's pay weeks hold twice fires twice", () => {
+    expect(weeksOf(2026, 8, { dueDate: 5 })).toEqual(["Sep 2 – Sep 8", "Sep 30 – Oct 6"]);
+    // …and October's view, which starts on the 7th, has none: September had it.
+    expect(weeksOf(2026, 9, { dueDate: 5 })).toEqual([]);
+  });
+
+  it("its own pay week wins over the day", () => {
+    expect(weeksOf(2026, 8, { dueDate: 5, weekOfMonth: 3 })).toEqual(["Sep 16 – Sep 22"]);
   });
 });
 

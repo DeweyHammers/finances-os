@@ -38,7 +38,7 @@ import {
   getBillAllocationCentsForPeriod,
   getBillAllocationsForBill,
   getBillOccurrenceInPeriod,
-  getBillPeriodKey,
+  fixedPersonalFiresInPeriod,
   getIncomePaymentsForPeriod,
   getPayPeriodsForMonth,
   monthKeyOf,
@@ -272,11 +272,7 @@ export function computeCashFlow({
       .filter((b) => {
         if (b.splitAcrossWeeks) return false;
         if (b.repeatWeekly) return true;
-        const key =
-          b.weekOfMonth != null
-            ? `P${b.weekOfMonth}`
-            : getBillPeriodKey(Number(b.dueDate), periods);
-        return key === period.key;
+        return fixedPersonalFiresInPeriod(b, period.key, periods);
       })
       .reduce((acc, p) => acc + (Number(p.amount) || 0), 0);
   });
@@ -569,6 +565,30 @@ export interface PersonalModel<P extends OverviewPersonal = OverviewPersonal> {
   weeks: PersonalWeek<P>[];
   /** The pay weeks that have at least one card (the desktop sizes its grid by these). */
   activePeriods: PayPeriod[];
+  /** Split-monthly items the month has no room for, and how much of each was left out. */
+  unplaced: UnplacedPersonal[];
+}
+
+/** What a split-monthly item asks for beyond what the month's pay weeks can give. */
+export interface UnplacedPersonal {
+  name: string;
+  cents: number;
+}
+
+/**
+ * The amber line for split-monthly items that do not fit: "$200.00 of
+ * Groceries does not fit this month." Null when everything fits.
+ *
+ * Such an item only gets the room each week has above the surplus target, so
+ * in a tight month its slices add up to less than its amount. The weeks stay
+ * as planned; saying so is the whole fix (user decision, Dec 23 2026) — until
+ * then the item shrank without a word.
+ */
+export function unplacedPersonalNote(unplaced: readonly UnplacedPersonal[]): string | null {
+  if (unplaced.length === 0) return null;
+  const parts = unplaced.map((u) => `${formatMoney(u.cents)} of ${u.name}`);
+  const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+  return `${list} ${parts.length === 1 ? "does" : "do"} not fit this month.`;
 }
 
 export interface PersonalArgs<P extends OverviewPersonal = OverviewPersonal> {
@@ -652,11 +672,7 @@ export function computePersonalWeeks<P extends OverviewPersonal>({
     fixedPersonals
       .filter((b) => {
         if (b.repeatWeekly) return true;
-        const key =
-          b.weekOfMonth != null
-            ? `P${b.weekOfMonth}`
-            : getBillPeriodKey(Number(b.dueDate), periods);
-        return key === period.key;
+        return fixedPersonalFiresInPeriod(b, period.key, periods);
       })
       .reduce((acc, p) => acc + Math.round((Number(p.amount) || 0) * 100), 0),
   );
@@ -672,17 +688,10 @@ export function computePersonalWeeks<P extends OverviewPersonal>({
     splits: splitPersonals.map((p) => ({ id: p.id, amount: Number(p.amount) || 0 })),
   });
 
-  // Two ways to bind a fixed personal to a pay week:
-  //   - explicit `weekOfMonth` (user override, always wins) → `P{n}`
-  //   - fallback to natural attribution by `dueDate` via `getBillPeriodKey`
-  //     which handles forward-extension across the view boundary.
-  const getFixedPeriodKey = (b: P) => {
-    if (b.weekOfMonth != null) return `P${b.weekOfMonth}`;
-    return getBillPeriodKey(Number(b.dueDate), periods);
-  };
-
+  // A one-shot item sits in its own "pay week N", else in every pay week that
+  // holds its day of the month (the shared rule).
   const getPeriodFixedBills = (period: PayPeriod) =>
-    fixedPersonals.filter((b) => b.repeatWeekly || getFixedPeriodKey(b) === period.key);
+    fixedPersonals.filter((b) => b.repeatWeekly || fixedPersonalFiresInPeriod(b, period.key, periods));
 
   // Drop zero-cent split slices — a split can legitimately allocate $0 to a
   // week if all room is consumed by bills, and a $0 card is noise.
@@ -720,7 +729,11 @@ export function computePersonalWeeks<P extends OverviewPersonal>({
 
   const activePeriods = weeks.filter((w) => w.fixed.length > 0 || w.splits.length > 0).map((w) => w.period);
 
-  return { periods, weeks, activePeriods };
+  const unplaced = splitPersonals
+    .map((sp) => ({ name: sp.name, cents: splitAlloc.unallocatedPerSplit.get(sp.id) ?? 0 }))
+    .filter((u) => u.cents > 0);
+
+  return { periods, weeks, activePeriods, unplaced };
 }
 
 /** The line under a fixed personal card's name: "Every week", "Week 2", or nothing. */

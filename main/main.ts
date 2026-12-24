@@ -1,14 +1,28 @@
 import path from "path";
 import fs from "fs";
 import { execSync } from "child_process";
-import { app, ipcMain, protocol, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } from "electron";
 import serve from "electron-serve";
 import { createWindow } from "./helpers/create-window";
-import { startServer, API_PORT } from "./api-server";
+import { startServer, API_HOST, API_PORT } from "./api-server";
 import { cleanupStaleSandbox } from "./sandbox";
 import { initSync, hasUnpushedChanges, syncBeforeQuit } from "./sync";
 
 const isProd = process.env.NODE_ENV === "production";
+
+// One copy of the installed app at a time: two would sync the same local copy
+// of the cloud database and answer on the same port. A second start brings the
+// open window to the front instead. Not in dev, which shares the app's data
+// folder (Electron keeps the lock there) and must start beside it.
+const isOnlyCopy = !isProd || app.requestSingleInstanceLock();
+if (!isOnlyCopy) app.quit();
+app.on("second-instance", () => {
+  const [open] = BrowserWindow.getAllWindows();
+  if (!open) return;
+  if (open.isMinimized()) open.restore();
+  open.show();
+  open.focus();
+});
 
 // 1. MUST register schemes at the very top
 if (isProd) {
@@ -44,6 +58,7 @@ function windowIconPath(): string {
 }
 
 (async () => {
+  if (!isOnlyCopy) return;
   console.log("App starting...");
   await app.whenReady();
 
@@ -59,11 +74,20 @@ function windowIconPath(): string {
   try {
     await initSync();
   } catch (e: any) {
-    console.error("[Sync] startup failed, continuing on the local database:", e?.message ?? e);
+    // initSync falls back to a read-only view by itself; writes stay refused.
+    console.error("[Sync] startup failed:", e?.message ?? e);
   }
 
   // 3. Start API server after ready
-  startServer(API_PORT);
+  startServer(API_PORT, API_HOST, (error) => {
+    // Without its own API the window would show nothing, or talk to whatever
+    // else answers on that port.
+    dialog.showErrorBox(
+      "Finances OS could not start",
+      `Another program is using port ${API_PORT}, which the app needs. Close it (it may be a second copy of Finances OS) and start the app again.\n\n${error.message}`,
+    );
+    app.quit();
+  });
 
   if (isProd) {
     // Setup logging

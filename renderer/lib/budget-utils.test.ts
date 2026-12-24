@@ -19,6 +19,7 @@ import {
   BILL_EARLY_PAYMENT_DAYS,
   hasPaycheckForPeriod,
 } from "./budget-utils";
+import { computeAvailableByItemId } from "./category-picker";
 import { getPayPeriodsForMonth, getBillAllocationsForBill } from "./pay-period-utils";
 
 describe("monthKey", () => {
@@ -178,8 +179,11 @@ describe("computeReadyToAssign", () => {
         outflowCents: 0,
       },
     ];
-    const assignments = [{ assignedCents: 100000 }, { assignedCents: 50000 }];
-    expect(computeReadyToAssign({ transactions: txns, assignments })).toBe(
+    const assignments = [
+      { categoryItemId: "a", month: "2026-05-01", assignedCents: 100000 },
+      { categoryItemId: "b", month: "2026-05-01", assignedCents: 50000 },
+    ];
+    expect(computeReadyToAssign({ transactions: txns, assignments, month: "2026-05-01" })).toBe(
       350000,
     );
   });
@@ -200,7 +204,7 @@ describe("computeReadyToAssign", () => {
       },
     ];
     expect(
-      computeReadyToAssign({ transactions: txns, assignments: [] }),
+      computeReadyToAssign({ transactions: txns, assignments: [], month: "2026-05-01" }),
     ).toBe(70000);
   });
 
@@ -220,14 +224,62 @@ describe("computeReadyToAssign", () => {
       },
     ];
     expect(
-      computeReadyToAssign({ transactions: txns, assignments: [] }),
+      computeReadyToAssign({ transactions: txns, assignments: [], month: "2026-05-01" }),
     ).toBe(100000);
   });
 
   it("returns 0 for nothing", () => {
     expect(
-      computeReadyToAssign({ transactions: [], assignments: [] }),
+      computeReadyToAssign({ transactions: [], assignments: [], month: "2026-05-01" }),
     ).toBe(0);
+  });
+});
+
+describe("Ready to Assign takes back what past months overspent", () => {
+  const paid = { date: "2026-10-02", categoryItemId: null, inflowCents: 100000, outflowCents: 0 };
+  const spent = (date: string, cents: number, item = "fun") => ({ date, categoryItemId: item, inflowCents: 0, outflowCents: cents });
+  const assigned = (month: string, cents: number, item = "fun") => ({ categoryItemId: item, month: `${month}-01T00:00:00.000Z`, assignedCents: cents });
+  const rta = (transactions: any[], assignments: any[], month: string) => computeReadyToAssign({ transactions, assignments, month: `${month}-01T00:00:00.000Z` });
+
+  it("$1,000 in, $100 to Fun, $120 spent: $900 this month, $880 (the money in the bank) from the next one on", () => {
+    const txns = [paid, spent("2026-10-20", 12000)];
+    const rows = [assigned("2026-10", 10000)];
+    // In its own month the envelope itself still shows the -$20.
+    expect(rta(txns, rows, "2026-10")).toBe(90000);
+    expect(rta(txns, rows, "2026-11")).toBe(88000);
+    expect(rta(txns, rows, "2027-03")).toBe(88000);
+  });
+
+  it("an envelope that still had money from before is not overspent", () => {
+    const txns = [paid, spent("2026-11-20", 12000)];
+    expect(rta(txns, [assigned("2026-10", 10000), assigned("2026-11", 5000)], "2026-12")).toBe(85000);
+  });
+
+  it("spending in an envelope that was never given money counts whole", () => {
+    expect(rta([paid, spent("2026-10-20", 3000)], [], "2026-11")).toBe(97000);
+    // ... also when its first row comes months later.
+    expect(rta([paid, spent("2026-10-20", 3000)], [assigned("2026-12", 4000)], "2026-12")).toBe(93000);
+  });
+
+  it("Ready to Assign and every Available together are the money in the accounts, whatever happened", () => {
+    // A small random history (fixed seed): four envelopes over eight months.
+    let seed = 7;
+    const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    for (let run = 0; run < 60; run++) {
+      const txns: any[] = [paid];
+      const rows: any[] = [];
+      for (let m = 3; m <= 10; m++) {
+        const month = `2026-${String(m).padStart(2, "0")}`;
+        for (const item of ["a", "b", "c", "d"]) {
+          if (rnd(3) > 0) rows.push(assigned(month, rnd(20000), item));
+          if (rnd(3) > 0) txns.push(spent(`${month}-1${rnd(9)}`, rnd(25000), item));
+          if (rnd(9) === 0) txns.push({ date: `${month}-20`, categoryItemId: item, inflowCents: rnd(9000), outflowCents: 0 });
+        }
+      }
+      const now = new Date(Date.UTC(2026, 9, 1));
+      const available = Array.from(computeAvailableByItemId([{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }], rows, txns, now).values()).reduce((x, y) => x + y, 0);
+      expect(rta(txns, rows, "2026-10") + available).toBe(computeAccountBalance(txns));
+    }
   });
 });
 

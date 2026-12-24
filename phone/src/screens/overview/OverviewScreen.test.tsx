@@ -62,6 +62,15 @@ function modelOf(viewed: MonthRef): OverviewModel {
   )!;
 }
 
+it("says in amber what a split-monthly item has no room for, and nothing when all fits", () => {
+  const { unmount } = render(<OverviewScreen />);
+  expect(screen.queryByTestId("overview-unplaced")).toBeNull();
+  unmount();
+  answerFromFixture({ Personal: { data: [...FIXTURE_ROWS.Personal, { id: "p-party", name: "Party", amount: 9000, dueDate: 1, splitAcrossWeeks: true }] } });
+  render(<OverviewScreen />);
+  expect(screen.getByTestId("overview-unplaced")).toHaveTextContent(/of Party .*not fit this month\./);
+});
+
 const NOVEMBER: MonthRef = { year: 2026, month: 10 };
 /** The month picture's bars, one per pay week, in the order they are drawn. */
 const bars = () => screen.getAllByTestId("pay-week-bar");

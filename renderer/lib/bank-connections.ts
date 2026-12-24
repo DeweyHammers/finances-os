@@ -24,6 +24,7 @@
  * it writes a `skip` flag.
  */
 import type { BatchOperation } from "./batch-api";
+import { isPendingRow, type LedgerRow } from "./bank-matching";
 import { NOTHING_CHECKED_AFTER_MS } from "./bank-notify";
 
 // ── Connections ─────────────────────────────────────────────────────────────
@@ -311,12 +312,39 @@ export function mappingOperations(input: {
  * stop being fed. (Everything already imported stays; this only empties the
  * mapping, so the unique ids are free and the tiles of a later reconnect
  * start clean.)
+ *
+ * The rows of those accounts that are still PENDING let go of their bank id
+ * and count as cleared: nothing will ever report on them under that id again.
+ * A bank that is added again reports the same purchases under new ids, and
+ * only a row without one can be recognised as the same purchase (the
+ * matching's "typed in already" step). Until Dec 2026 they came in a second
+ * time and the old rows stayed Pending for good. One that still waits in the
+ * inbox also gives up its import mark, or it would read as "dropped by your
+ * bank".
+ *
+ * Posted rows keep theirs: they are not reported again (an import begins on
+ * the day the bank is added), and without an id one of them could be taken
+ * for tomorrow's purchase of the same price.
  */
-export function unmapConnectionOperations(connection: BankConnectionRow, appAccounts: readonly AppAccountRow[]): BatchOperation[] {
+export function unmapConnectionOperations(
+  connection: BankConnectionRow,
+  appAccounts: readonly AppAccountRow[],
+  transactions: readonly LedgerRow[] = [],
+): BatchOperation[] {
   const ids = new Set(parseBankAccounts(connection.accounts).map((a) => a.id));
-  return appAccounts
-    .filter((a) => a.bankAccountId && ids.has(a.bankAccountId))
-    .map((a) => ({ op: "update" as const, resource: "Account", id: a.id, values: { bankAccountId: null } }));
+  const fed = appAccounts.filter((a) => a.bankAccountId && ids.has(a.bankAccountId));
+  const fedIds = new Set(fed.map((a) => a.id));
+  return [
+    ...fed.map((a) => ({ op: "update" as const, resource: "Account", id: a.id, values: { bankAccountId: null } })),
+    ...transactions
+      .filter((t) => fedIds.has(t.accountId) && isPendingRow(t))
+      .map((t) => ({
+        op: "update" as const,
+        resource: "AccountTransaction",
+        id: t.id,
+        values: { bankTransactionId: null, cleared: true, ...(t.needsReview === true ? { importedAt: null } : {}) },
+      })),
+  ];
 }
 
 /** The names of the app accounts a bank feeds, for the Remove confirm ("Everyday and Rainy Day"). */

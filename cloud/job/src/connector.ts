@@ -60,6 +60,8 @@ export interface LoginResult {
 export interface LoginState {
   /** A session of the page ended (with or without a bank). */
   finished: boolean;
+  /** … and at least one of them was gone through, not just closed. */
+  completed: boolean;
   results: LoginResult[];
 }
 
@@ -220,8 +222,13 @@ export function createPlaidConnector(baseUrl: string, keys: ConnectorKeys, fetch
       const sessions: any[] = Array.isArray(answer.link_sessions) ? answer.link_sessions : [];
       const results: LoginResult[] = [];
       let finished = false;
+      let completed = false;
       for (const session of sessions) {
-        if (session?.finished_at) finished = true;
+        if (session?.finished_at) {
+          finished = true;
+          // `exit` (once `on_exit`) is there only when the user left without finishing.
+          if (!session.exit && !session.on_exit) completed = true;
+        }
         for (const added of session?.results?.item_add_results ?? []) {
           const publicToken = text(added?.public_token);
           if (!publicToken) continue;
@@ -232,7 +239,7 @@ export function createPlaidConnector(baseUrl: string, keys: ConnectorKeys, fetch
           });
         }
       }
-      return { finished, results };
+      return { finished, completed, results };
     },
 
     async exchange(publicToken) {

@@ -352,6 +352,13 @@ export const OverviewBoard = ({ model, targetCents, monthName, yearly }: Overvie
         />
       </Box>
 
+      {/* A split-monthly item the month has no room for shrinks in the weeks above: say by how much. */}
+      {model.unplacedNote && (
+        <Box data-testid="overview-unplaced" sx={{ flexShrink: 0, color: UI.warning, fontSize: "0.8125rem" }}>
+          {model.unplacedNote}
+        </Box>
+      )}
+
       {/* ── What is shown under it ── */}
       <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 1.5, flexShrink: 0 }}>
         <Box sx={{ fontWeight: 600, fontSize: "1rem" }}>

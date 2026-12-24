@@ -48,6 +48,7 @@ import {
   isDroppedByBank,
   isImportedRow,
   isPendingRow,
+  memoIsBankLine,
   rowDirection,
   rowMerchantKey,
   type BankDirection,
@@ -341,7 +342,7 @@ function rowValuesFor(answer: InboxAnswer, payeeId: string | null): Record<strin
 function isStillAsImported(row: LedgerRow, rulePayeeId: string | null): boolean {
   if (!isWaitingRow(row) || row.importedAt == null || !row.bankTransactionId) return false;
   if (row.categoryItemId) return false;
-  if ((row.memo ?? null) !== (row.bankDescription ?? null)) return false;
+  if (!memoIsBankLine(row)) return false;
   const payeeId = row.payeeId ?? null;
   return payeeId === null || payeeId === rulePayeeId;
 }
@@ -541,27 +542,38 @@ export interface EditedValues {
 }
 
 /**
- * What the edit form must NOT do to a row from the bank, as extra values laid
- * over what it saves. The form was written for typed rows:
+ * What the edit form writes on a row from the bank: ONLY what the user
+ * changed in it (Dec 2026, audit D3). `opened` is what the untouched form
+ * would have saved, `saved` what it saves now — both from
+ * lib/transaction-form.ts → stateToValues.
  *
- *   - it always saves `cleared: true`. A row the bank has not posted yet is
- *     the one kind of row with `cleared: false`, and only the import decides
- *     when that ends — so a pending row keeps it;
- *   - it knows nothing of the inbox. A waiting row that the user gave a Plan
- *     item, made a transfer or labelled Income in the form has been dealt
- *     with: it leaves the inbox.
+ * Why not every field, as for a typed row: the import may touch the same row
+ * while the form is open — the purchase is posted, with its final amount (a
+ * restaurant's tip, a petrol pump's real total). A save of every field put the
+ * old amount and "still pending" back over that, and nothing ever corrected
+ * them: the bank reports a posting once.
  *
- * Empty for a row the bank has nothing to do with.
+ *   - `cleared` belongs to the import, so the form leaves it alone. The one
+ *     exception is a row the bank dropped: it has no bank id any more, so no
+ *     import will ever clear it, and an edit does, as it always did;
+ *   - a waiting row that the user gave a Plan item, made a transfer or
+ *     labelled Income in the form has been dealt with: it leaves the inbox.
+ *
+ * Empty = nothing was changed and there is nothing to write.
  */
-export function bankEditOverrides(before: LedgerRow, saved: EditedValues): Record<string, unknown> {
-  const overrides: Record<string, unknown> = {};
-  if (isPendingRow(before)) overrides.cleared = false;
+export function bankEditPatch(before: LedgerRow, opened: EditedValues, saved: EditedValues): Record<string, unknown> {
+  const patch: Record<string, unknown> = {};
+  const was = opened as Record<string, unknown>;
+  for (const [key, value] of Object.entries(saved)) {
+    if (key !== "cleared" && value !== was[key]) patch[key] = value;
+  }
+  if (before.cleared === false && !isPendingRow(before)) patch.cleared = true;
   if (isWaitingRow(before)) {
     const memo = (saved.memo ?? "").trim();
     const dealtWith = !!saved.categoryItemId || memo === INCOME_MEMO || memo.startsWith("Transfer to ") || memo.startsWith("Transfer from ");
-    if (dealtWith) overrides.needsReview = false;
+    if (dealtWith) patch.needsReview = false;
   }
-  return overrides;
+  return patch;
 }
 
 /** The question after the edit form changed the Plan item of a row from the bank. */

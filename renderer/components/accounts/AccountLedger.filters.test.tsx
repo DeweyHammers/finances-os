@@ -37,6 +37,7 @@ vi.mock("@refinedev/core", () => ({
     return { query: { data: { data: accountId ? all.filter((r) => r.accountId === accountId) : all }, isLoading: false } };
   },
   useDelete: () => ({ mutate: vi.fn() }),
+  useInvalidate: () => vi.fn(),
 }));
 vi.mock("@mui/x-data-grid", () => ({
   DataGrid: ({ rows: given }: { rows: any[] }) => (

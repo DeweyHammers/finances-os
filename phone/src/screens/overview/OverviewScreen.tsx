@@ -128,6 +128,12 @@ function Summary({ model }: { model: OverviewModel }) {
           {dollars(monthSurplus)}
         </Typography>
       </Box>
+      {/* A split-monthly item the month has no room for: how much was left out of the weeks. */}
+      {model.unplacedNote && (
+        <Box data-testid="overview-unplaced" sx={{ px: 2, pb: 1.5, color: UI.warning, fontSize: "0.875rem" }}>
+          {model.unplacedNote}
+        </Box>
+      )}
     </Box>
   );
 }

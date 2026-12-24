@@ -76,6 +76,12 @@ interface TransactionFormFieldsProps {
    * nothing changes there.
    */
   bankRow?: boolean;
+  /**
+   * The row being edited already is one half of a transfer. Its other half
+   * lives in the account its memo names, so the picker offers no OTHER
+   * account: picking one could only leave the two halves apart.
+   */
+  transferLeg?: boolean;
 }
 
 export const TransactionFormFields = ({
@@ -84,6 +90,7 @@ export const TransactionFormFields = ({
   onChange,
   onCreatingChange,
   bankRow = false,
+  transferLeg = false,
 }: TransactionFormFieldsProps) => {
   // Merge a patch into the LATEST state via a functional updater, never into
   // the `state` prop captured by this render. PayeeAutocomplete emits its
@@ -140,8 +147,10 @@ export const TransactionFormFields = ({
   const allTxns = (txnsQuery.data?.data as any[]) || [];
   const bills = (billsQuery.data?.data as any[]) || [];
   const personals = (personalsQuery.data?.data as any[]) || [];
+  // The account a transfer already goes to stays in the list even when it was
+  // closed since, or the field would have nothing to show.
   const otherAccounts = accounts.filter(
-    (a) => a.id !== accountId && !a.closed,
+    (a) => a.id === state.transferAccountId || (a.id !== accountId && !a.closed && !transferLeg),
   );
 
   // Per-category "available" as of the current month, and the Plan's items
@@ -169,6 +178,10 @@ export const TransactionFormFields = ({
       personals,
     ).displayName;
 
+  /** A deposit the bank reported: as a transfer it is "from" the other account. */
+  const moneyIn = bankRow && state.outflow === "" && state.inflow !== "";
+  const transferLabel = (name: string) => `Transfer ${moneyIn ? "from" : "to"} ${name}`;
+
   const selectedValue = state.transferAccountId
     ? `${TRANSFER_PREFIX}${state.transferAccountId}`
     : state.categoryItemId || "";
@@ -184,12 +197,14 @@ export const TransactionFormFields = ({
     }
     if (raw.startsWith(TRANSFER_PREFIX)) {
       const targetId = raw.slice(TRANSFER_PREFIX.length);
-      // Transfers are inherently outflows on this account; clear inflow.
-      set({
-        categoryItemId: null,
-        transferAccountId: targetId,
-        inflow: "",
-      });
+      // Transfers are inherently outflows on this account; clear inflow. Not
+      // for a deposit from the bank: its amount is the bank's, and it can only
+      // be money that came FROM the other account.
+      set(
+        moneyIn
+          ? { categoryItemId: null, transferAccountId: targetId }
+          : { categoryItemId: null, transferAccountId: targetId, inflow: "" },
+      );
       return;
     }
     // Regular category selected — outflow only; clear inflow. Not for a row
@@ -255,7 +270,7 @@ export const TransactionFormFields = ({
                 if (val.startsWith(TRANSFER_PREFIX)) {
                   const targetId = val.slice(TRANSFER_PREFIX.length);
                   const a = accounts.find((x) => x.id === targetId);
-                  return a ? `Transfer to ${a.name}` : "";
+                  return a ? transferLabel(a.name) : "";
                 }
                 const item = items.find((x) => x.id === val);
                 if (!item) return "";
@@ -278,7 +293,9 @@ export const TransactionFormFields = ({
           }}
           helperText={
             state.transferAccountId
-              ? "Money moved to another account."
+              ? moneyIn
+                ? "Money moved here from another account."
+                : "Money moved to another account."
               : state.categoryItemId
               ? "Outflow against this budget category."
               : "Leave blank for an inflow that funds Ready-to-Assign."
@@ -292,7 +309,7 @@ export const TransactionFormFields = ({
             <MenuItem key={a.id} value={`${TRANSFER_PREFIX}${a.id}`} sx={{ py: 0.75 }}>
               <Box sx={{ display: "flex", alignItems: "center", gap: 1, width: "100%" }}>
                 <SwapHorizOutlinedIcon sx={{ fontSize: 18, color: UI.textMuted }} />
-                <Typography sx={{ color: UI.text, fontWeight: 500 }}>Transfer to {a.name}</Typography>
+                <Typography sx={{ color: UI.text, fontWeight: 500 }}>{transferLabel(a.name)}</Typography>
               </Box>
             </MenuItem>
           ))}

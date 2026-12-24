@@ -566,6 +566,21 @@ describe("while synced", () => {
     expect(await billNames()).toEqual(["During hang", "Seed"]);
   }, 15_000);
 
+  it("a save made while a stuck sync is still on the wire is sent by the next one, not taken for sent", async () => {
+    await api().post("/api/Bill").send({ name: "Before", amount: 1, dueDate: 1 });
+    await cloud.set("hang", true);
+    expect((await api().post("/api/sync/now")).status).toBe(502); // gave up waiting; the native call goes on
+    await api().post("/api/Bill").send({ name: "Meanwhile", amount: 1, dueDate: 1 });
+    const next = api().post("/api/sync/now").then((r) => r);
+    await new Promise((r) => setTimeout(r, 200));
+    await cloud.set("hang", false);
+    const answer = await next;
+    // Whatever that sync says, a save counted as sent IS in the cloud.
+    if (answer.status === 200 && answer.body.pendingChanges === 0) expect(await billNames()).toContain("Meanwhile");
+    await expect.poll(async () => (await api().post("/api/sync/now")).body.state, { timeout: 15_000 }).toBe("synced");
+    expect(await billNames()).toEqual(["Before", "Meanwhile", "Seed"]);
+  });
+
   describe("quitting the app (syncBeforeQuit — the cloud is never left behind this PC)", () => {
     it("pushes a save that had not been sent yet, and does nothing when nothing is waiting", async () => {
       // Nothing unpushed after the connect: quitting must not touch the cloud.
@@ -804,6 +819,50 @@ describe("while synced", () => {
       expect(await billNames()).toEqual(["Mine", "Seed", "Theirs"]);
     });
 
+    it("two Optimize runs replayed onto a cloud that already has them (the app died in between) ask nobody", async () => {
+      const billId = (await api().post("/api/Bill").send({ name: "Rent", amount: 100, dueDate: 4 })).body.id;
+      await api().post("/api/sync/now");
+      const row = { billId, monthKey: "2026-11", weekIndex: 0, amountCents: 100, occurrenceCoord: 4 };
+      const first = (await api().post("/api/batch").send({ operations: [{ op: "create", resource: "BillSplit", values: row }] })).body.results[0].id;
+      await api().post("/api/batch").send({ operations: [{ op: "delete", resource: "BillSplit", id: first }, { op: "create", resource: "BillSplit", values: row }] });
+      // Pushed, but the app "dies" before its journal hears of it …
+      const journalFile = fs.readFileSync(sync.__journalPathForTests(), "utf8");
+      expect((await api().post("/api/sync/now")).status).toBe(200);
+      await sync.__resetSyncForTests({ keepFiles: true });
+      fs.writeFileSync(sync.__journalPathForTests(), journalFile);
+      // … and after the restart, offline at first, both sides change something.
+      await cloud.set("reachable", false);
+      await sync.initSync();
+      await api().post("/api/Bill").send({ name: "Mine", amount: 1, dueDate: 1 });
+      await cloud.set("reachable", true);
+      other = await otherDevice();
+      await other.addBill("Theirs");
+      const settled = await api().post("/api/sync/now");
+      expect(settled.status).toBe(200);
+      expect(settled.body).toMatchObject({ state: "synced", conflict: null });
+      expect(await billNames()).toEqual(["Mine", "Rent", "Seed", "Theirs"]);
+      expect((await cloudRows('SELECT id FROM "BillSplit"')).length).toBe(1);
+    });
+
+    it("a sandbox entered while the two sides are being combined is a sandbox: the edits in it stay in it", async () => {
+      other = await otherDevice();
+      await other.addBill("Theirs");
+      await api().post("/api/Bill").send({ name: "Mine", amount: 1, dueDate: 1 });
+      await whileListening(async () => {
+        const settling = api().post("/api/sync/now").then((r) => r.status);
+        await new Promise((r) => setTimeout(r, 40));
+        expect((await api().post("/api/sandbox/enter")).status).toBe(200);
+        await settling;
+      });
+      expect((await api().get("/api/sync")).body.state).toBe("paused");
+      expect(db.getCurrentDatabaseUrl()).toMatch(/sandbox\.db$/);
+      await api().post("/api/Bill").send({ name: "Only a try", amount: 1, dueDate: 1 });
+      expect((await api().post("/api/sandbox/discard")).status).toBe(200);
+      await api().post("/api/sync/now");
+      expect(await apiBillNames()).toEqual(["Mine", "Seed", "Theirs"]);
+      expect(await billNames()).toEqual(["Mine", "Seed", "Theirs"]);
+    });
+
     it("the journal outlives the app: closed with changes waiting, the next start combines them", async () => {
       other = await otherDevice();
       await api().post("/api/Bill").send({ name: "Saved, then closed", amount: 1, dueDate: 1 });
@@ -1008,6 +1067,44 @@ describe("while synced", () => {
     expect(fs.existsSync(sandboxFile)).toBe(false);
   });
 
+  it("Keep takes over what other devices wrote while the sandbox was open, and backs up the cloud's rows first", async () => {
+    // Two rows everyone has: the phone edits one and deletes the other.
+    const edited = (await api().post("/api/Bill").send({ name: "Edited by the phone", amount: 5, dueDate: 5 })).body.id;
+    const both = (await api().post("/api/Bill").send({ name: "Edited on both", amount: 5, dueDate: 5 })).body.id;
+    const gone = (await api().post("/api/Bill").send({ name: "Deleted by the phone", amount: 5, dueDate: 5 })).body.id;
+    await api().post("/api/sync/now");
+
+    await api().post("/api/sandbox/enter");
+    await api().post("/api/Bill").send({ name: "Kept", amount: 3, dueDate: 3 });
+    await api().patch(`/api/Bill/${both}`).send({ name: "Edited on both, sandbox" });
+    // The phone, straight to the cloud, meanwhile:
+    await cloud.exec(`INSERT INTO "Bill" ("id", "name", "amount", "dueDate") VALUES ('phone-1', 'From the phone', 9, 9)`);
+    await cloud.exec(`UPDATE "Bill" SET "amount" = 55 WHERE "id" = '${edited}'`);
+    await cloud.exec(`UPDATE "Bill" SET "name" = 'Edited on both, phone' WHERE "id" = '${both}'`);
+    await cloud.exec(`DELETE FROM "Bill" WHERE "id" = '${gone}'`);
+
+    const kept = await api().post("/api/sandbox/keep");
+    expect(kept.status).toBe(200);
+    const names = ["Edited by the phone", "Edited on both, sandbox", "From the phone", "Kept", "Seed"];
+    expect(await billNames()).toEqual(names);
+    expect(await apiBillNames()).toEqual(names);
+    expect((await api().get(`/api/Bill/${edited}`)).body.amount).toBe(55);
+    // Whatever the sandbox won over is in the cloud's own backup.
+    const cloudBackup = fs.readdirSync(tmpDir).find((f) => f.endsWith("-cloud.bak"))!;
+    const saved = libsql.openLibsql(path.join(tmpDir, cloudBackup), { readOnly: true });
+    expect((await saved.exec(`SELECT name FROM "Bill" WHERE "id" = '${both}'`))[0].name).toBe("Edited on both, phone");
+    await saved.close();
+  });
+
+  it("Keep does not bring back this PC's own unsent changes that the sandbox undid", async () => {
+    // Saved but not sent when the sandbox opens: the cloud's copy still lacks it.
+    const unsent = (await api().post("/api/Bill").send({ name: "Unsent", amount: 1, dueDate: 1 })).body.id;
+    await api().post("/api/sandbox/enter");
+    await api().patch(`/api/Bill/${unsent}`).send({ name: "Unsent, renamed" });
+    expect((await api().post("/api/sandbox/keep")).status).toBe(200);
+    expect(await billNames()).toEqual(["Seed", "Unsent, renamed"]);
+  });
+
   it("Keep needs the cloud and leaves the sandbox active when it is away", async () => {
     await api().post("/api/sandbox/enter");
     await cloud.set("reachable", false);
@@ -1108,6 +1205,111 @@ describe("while synced", () => {
     const status = await sync.initSync();
     expect(status).toMatchObject({ configured: true, state: "synced", readOnly: false });
     expect(fs.readdirSync(tmpDir).filter((f) => f.endsWith(".bak"))).toHaveLength(1);
+    expect(await apiBillNames()).toEqual(["Seed"]);
+  });
+
+  it("a copy that lost its bookkeeping file is backed up, and unsent changes are made again on the new one", async () => {
+    await api().post("/api/Bill").send({ name: "Unsent", amount: 1, dueDate: 1 });
+    await sync.__resetSyncForTests({ keepFiles: true });
+    fs.rmSync(`${replicaDb}-info`);
+    const status = await sync.initSync();
+    expect(status).toMatchObject({ configured: true, readOnly: false });
+    expect(fs.readdirSync(tmpDir).filter((f) => f.endsWith(".bak"))).toHaveLength(1);
+    expect(await apiBillNames()).toEqual(["Seed", "Unsent"]);
+    expect((await api().post("/api/sync/now")).body.state).toBe("synced");
+    expect(await billNames()).toEqual(["Seed", "Unsent"]);
+  });
+
+  describe("sync cannot be opened at the start: read-only, and it says so", () => {
+    it("sync.json cannot be read: no save is accepted, no sandbox; Forget keeps the copy's rows and connecting works again", async () => {
+      await api().post("/api/Bill").send({ name: "Only in the copy", amount: 1, dueDate: 1 });
+      await sync.__resetSyncForTests({ keepFiles: true });
+      fs.writeFileSync(settingsFile, "{ damaged");
+      const status = await sync.initSync();
+      expect(status.configured).toBe(true);
+      expect(status.problem).toMatch(/can't be read/);
+      const write = await api().post("/api/Bill").send({ name: "Nope", amount: 1, dueDate: 1 });
+      expect(write.status).toBe(409);
+      expect(write.body.code).toBe("WRITES_BLOCKED");
+      expect((await api().post("/api/sandbox/enter")).status).toBe(409);
+      expect((await connect()).status).toBe(409);
+
+      expect((await api().post("/api/sync/disconnect")).status).toBe(200);
+      expect((await api().get("/api/sync")).body).toMatchObject({ configured: false, problem: null });
+      expect(await apiBillNames()).toEqual(["Only in the copy", "Seed"]);
+      expect((await connect({ source: "local" })).status).toBe(200);
+      expect(await billNames()).toEqual(["Only in the copy", "Seed"]);
+    });
+
+    it("the copy cannot be opened: read-only until it can", async () => {
+      await sync.__resetSyncForTests({ keepFiles: true });
+      const openReal = (target: any) => libsql.openLibsql(db.databaseUrlToPath(target.url), { sync: target.sync, readOnly: target.readOnly });
+      db.__setConnectionOpenerForTests((target: any) => {
+        if (target.sync) throw new Error("disk trouble");
+        return openReal(target);
+      });
+      try {
+        const status = await sync.initSync();
+        expect(status).toMatchObject({ configured: true, readOnly: true });
+        expect(status.writesBlocked).toMatch(/disk trouble/);
+        expect((await api().post("/api/Bill").send({ name: "Nope", amount: 1, dueDate: 1 })).status).toBe(409);
+      } finally {
+        db.__setConnectionOpenerForTests(null);
+      }
+      expect((await api().post("/api/sync/now")).body).toMatchObject({ state: "synced", readOnly: false, problem: null });
+      expect((await api().post("/api/Bill").send({ name: "Works again", amount: 1, dueDate: 1 })).status).toBe(200);
+    });
+  });
+
+  it("a sandbox is refused while the old pre-sync data is on screen", async () => {
+    await sync.__resetSyncForTests({ keepFiles: true });
+    for (const f of fs.readdirSync(tmpDir).filter((f) => f.startsWith("replica.db"))) fs.rmSync(path.join(tmpDir, f), { force: true });
+    await cloud.set("reachable", false);
+    expect((await sync.initSync()).readOnly).toBe(true);
+    const res = await api().post("/api/sandbox/enter");
+    expect(res.status).toBe(409);
+    expect((await api().get("/api/sandbox")).body.active).toBe(false);
+  });
+
+  it("a save sent while an import replaces the data waits for it and lands on the new data", async () => {
+    const file = (
+      await api().get("/api/sync/export").buffer(true).parse((res: any, cb: any) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c: Buffer) => chunks.push(c));
+        res.on("end", () => cb(null, Buffer.concat(chunks)));
+      })
+    ).body as Buffer;
+    await whileListening(async () => {
+      const importing = api().post("/api/sync/import").set("Content-Type", "application/octet-stream").send(file).then((r) => r);
+      const saves = [];
+      for (let i = 0; i < 8; i++) {
+        saves.push(api().post("/api/Bill").send({ name: `During ${i}`, amount: 1, dueDate: 1 }).then((r) => r.status));
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      expect((await importing).status).toBe(200);
+      expect(await Promise.all(saves)).toEqual(Array(8).fill(200));
+    });
+    // Saved before the import began = replaced by it; from the moment it holds saves back, none is lost.
+    const names = await apiBillNames();
+    expect(names).toContain("Seed");
+    expect(names).toContain("During 7");
+  });
+
+  it("a request given up while it waits does not count as a save in progress for ever", async () => {
+    await whileListening(async () => {
+      sync.__closeDoorForTests();
+      const { port } = server.address() as { port: number };
+      const { default: http } = await import("http");
+      const req = http.request({ host: "127.0.0.1", port, path: "/api/Bill", method: "POST", headers: { Host: HOST, "Content-Type": "application/json" } });
+      req.on("error", () => {});
+      req.end(JSON.stringify({ name: "Given up", amount: 1, dueDate: 1 }));
+      await new Promise((r) => setTimeout(r, 150));
+      req.destroy();
+      await new Promise((r) => setTimeout(r, 100));
+      sync.__openDoorForTests();
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(sync.__savesInsideForTests()).toBe(0);
     expect(await apiBillNames()).toEqual(["Seed"]);
   });
 
@@ -1270,6 +1472,16 @@ describe("export / import", () => {
 
   it("refuses files that are not a database, or come from a newer app", async () => {
     expect((await importDb(Buffer.from("hello"))).status).toBe(400);
+    // A SQLite file of some other program would have imported as "no rows at all".
+    await api().post("/api/Bill").send({ name: "Still here", amount: 1, dueDate: 1 });
+    const foreign = path.join(tmpDir, "foreign.db");
+    const f = libsql.openLibsql(foreign);
+    await f.exec('CREATE TABLE "bookmarks" ("id" TEXT)');
+    await f.close();
+    const refused = await importDb(fs.readFileSync(foreign));
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toMatch(/not a Finances OS database/);
+    expect(await apiBillNames()).toEqual(["Still here"]);
     expect((await api().post("/api/sync/import").send()).status).toBe(400);
     const newer = path.join(tmpDir, "newer.db");
     const { createEmptyDatabase } = await import("../scripts/empty-db.mjs");

@@ -23,6 +23,7 @@ import {
   isPendingRow,
   matchBankTransaction,
   matchRemovedTransaction,
+  memoIsBankLine,
   planBankSync,
   readConnectorTransaction,
   rowDirection,
@@ -283,6 +284,16 @@ describe("step 1 — gone: a pending transaction the bank dropped", () => {
 });
 
 // ── Step 2 ──────────────────────────────────────────────────────────────────
+
+describe("a bank line longer than a memo", () => {
+  it("still counts as the bank's own, not as something the user wrote", () => {
+    const line = "PURCHASE CORNER MARKET ".padEnd(180, "X");
+    expect(memoIsBankLine({ memo: line.slice(0, 140), bankDescription: line })).toBe(true);
+    expect(memoIsBankLine({ memo: "for the party", bankDescription: line })).toBe(false);
+    expect(memoIsBankLine({ memo: null, bankDescription: line })).toBe(false);
+    expect(memoIsBankLine({ memo: null, bankDescription: null })).toBe(true);
+  });
+});
 
 describe("step 2 — a bank id the app already has", () => {
   it("nothing changed at the bank: nothing to write", () => {

@@ -33,6 +33,7 @@ vi.mock("@refinedev/core", () => ({
     },
   }),
   useCreate: () => ({ mutate: vi.fn() }),
+  useInvalidate: () => vi.fn(),
 }));
 
 import { EditTransactionModal } from "./EditTransactionModal";
@@ -92,14 +93,14 @@ describe("editing a row that came from the bank", () => {
     const dialog = open(fromBank({ cleared: false }));
     pickCategory(dialog, /Gas/);
     save(dialog);
-    expect(savedValues()).toMatchObject({ categoryItemId: "c-gas", cleared: false, outflowCents: 2340 });
+    // Only the change is written: neither the amount nor "cleared" is put back over what the import may have written meanwhile.
+    expect(savedValues()).toEqual({ categoryItemId: "c-gas" });
   });
 
-  it("a posted row is saved cleared, as every row is", () => {
+  it("a row saved without a change writes nothing over it", () => {
     const dialog = open(fromBank());
     save(dialog);
-    expect(savedValues().cleared).toBe(true);
-    expect(savedValues()).not.toHaveProperty("needsReview");
+    expect(savedValues()).toEqual({});
   });
 
   it("a row that waited in the inbox leaves it once it is given a Plan item here", () => {
@@ -108,7 +109,7 @@ describe("editing a row that came from the bank", () => {
     expect(within(dialog).getByLabelText("Outflow")).toHaveValue(23.4);
     pickCategory(dialog, /Groceries/);
     save(dialog);
-    expect(savedValues()).toMatchObject({ categoryItemId: "c-groceries", needsReview: false, outflowCents: 2340, inflowCents: 0 });
+    expect(savedValues()).toEqual({ categoryItemId: "c-groceries", needsReview: false });
   });
 
   it("a waiting row saved without a Plan item keeps waiting", () => {
@@ -123,7 +124,7 @@ describe("editing a row that came from the bank", () => {
     expect(within(dialog).getByLabelText("Inflow")).toHaveValue(15);
     pickCategory(dialog, /Gas/);
     save(dialog);
-    expect(savedValues()).toMatchObject({ categoryItemId: "c-gas", inflowCents: 1500, outflowCents: 0 });
+    expect(savedValues()).toEqual({ categoryItemId: "c-gas" });
   });
 
   it("tells the ledger what the row was and what was saved, then closes", () => {

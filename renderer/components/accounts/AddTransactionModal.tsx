@@ -8,11 +8,15 @@
  *  - Transfer to another account: write TWO paired AccountTransactions (outflow
  *    on this account, inflow on the target) whose memos are prefixed
  *    "Transfer to <name>" / "Transfer from <name>" so AccountLedger can
- *    identify them as transfers instead of regular txns.
+ *    identify them as transfers instead of regular txns (lib/transfers.ts).
+ *
+ * A save that fails, or a transfer without an amount, keeps the dialog open
+ * and says why; it closes only when everything was written.
  */
 
 import { useEffect, useState } from "react";
 import {
+  Alert,
   Dialog,
   DialogContent,
   DialogActions,
@@ -20,8 +24,11 @@ import {
   Box,
   CircularProgress,
 } from "@mui/material";
-import { useCreate, useList } from "@refinedev/core";
+import { useCreate, useInvalidate, useList } from "@refinedev/core";
+import { applyBatch } from "../../lib/batch-api";
 import { toCents } from "../../lib/cents";
+import { transferPairOperations } from "../../lib/transfers";
+import { notifyLocalWrite } from "../../lib/use-connection-status";
 import {
   TransactionFormFields,
   TransactionFormState,
@@ -49,7 +56,10 @@ export const AddTransactionModal = ({
   );
   const [submitting, setSubmitting] = useState(false);
   const [creatingPayee, setCreatingPayee] = useState(false);
+  /** Why the last try was not saved. The dialog closes only on a save that worked. */
+  const [error, setError] = useState<string | null>(null);
   const { mutateAsync: createTxn } = useCreate();
+  const invalidate = useInvalidate();
   const { query: accountsQuery } = useList({
     resource: "Account",
     pagination: { mode: "off" },
@@ -65,6 +75,7 @@ export const AddTransactionModal = ({
       setState(emptyTransactionState());
       setSubmitting(false);
       setCreatingPayee(false);
+      setError(null);
     }
   }, [open]);
 
@@ -75,58 +86,36 @@ export const AddTransactionModal = ({
 
   const handleSubmit = async () => {
     if (submitting) return;
+    setError(null);
+
+    // ── What a transfer needs, checked before anything is sent ──
+    const targetAccount = state.transferAccountId ? accounts.find((a) => a.id === state.transferAccountId) : null;
+    const cents = toCents(state.outflow);
+    if (state.transferAccountId) {
+      if (!targetAccount) return setError("That account is not there any more. Pick another one.");
+      if (!(cents > 0)) return setError("Enter the amount to move.");
+    }
+
     setSubmitting(true);
-
     try {
-      if (state.transferAccountId) {
-        // ── Transfer branch: write two paired transactions atomically ──
-        // Uses Promise.allSettled (not Promise.all) so a partial failure still
-        // resolves and closes the modal — the user will see whichever side did
-        // land on next re-fetch and can reconcile from there.
-        const targetAccount = accounts.find(
-          (a) => a.id === state.transferAccountId,
-        );
-        const cents = toCents(state.outflow);
-        if (!targetAccount || cents <= 0) {
-          setSubmitting(false);
-          return;
-        }
+      if (targetAccount) {
+        // ── Transfer branch: both halves in ONE transaction ──
+        // All or nothing: one half alone would make the total of all accounts
+        // wrong (until Dec 2026 they were two requests and a half could stay).
         const sourceAccount = accounts.find((a) => a.id === accountId);
-        // Share one composed ISO across both writes so ledger rows sort/reconcile as a pair.
-        const dateIso = composeTransactionDateIso(state.date);
-
-        await Promise.allSettled([
-          createTxn({
-            resource: "AccountTransaction",
-            values: {
-              accountId,
-              date: dateIso,
-              payeeId: null,
-              categoryItemId: null,
-              memo: `Transfer to ${targetAccount.name}${state.memo.trim() ? `: ${state.memo.trim()}` : ""}`,
-              inflowCents: 0,
-              outflowCents: cents,
-              isAdjustment: false,
-              cleared: true,
-            },
-            successNotification: false,
+        await applyBatch(
+          transferPairOperations({
+            from: { id: accountId, name: sourceAccount?.name ?? "another account" },
+            to: targetAccount,
+            cents,
+            // One composed ISO for both, so the ledgers sort them as a pair.
+            dateIso: composeTransactionDateIso(state.date),
+            note: state.memo,
           }),
-          createTxn({
-            resource: "AccountTransaction",
-            values: {
-              accountId: state.transferAccountId,
-              date: dateIso,
-              payeeId: null,
-              categoryItemId: null,
-              memo: `Transfer from ${sourceAccount?.name ?? "another account"}${state.memo.trim() ? `: ${state.memo.trim()}` : ""}`,
-              inflowCents: cents,
-              outflowCents: 0,
-              isAdjustment: false,
-              cleared: true,
-            },
-            successNotification: false,
-          }),
-        ]);
+        );
+        // The batch bypasses Refine: tell the sync line and reload the lists.
+        notifyLocalWrite();
+        void invalidate({ resource: "AccountTransaction", invalidates: ["list", "many", "detail"] });
       } else {
         await createTxn({
           resource: "AccountTransaction",
@@ -134,10 +123,14 @@ export const AddTransactionModal = ({
           successNotification: false,
         });
       }
-    } finally {
+    } catch (e) {
+      // Not saved: the dialog stays open with everything that was typed.
       setSubmitting(false);
-      onClose();
+      setError(`Not saved. ${(e as Error)?.message || "Try again."}`);
+      return;
     }
+    setSubmitting(false);
+    onClose();
   };
 
   return (
@@ -158,6 +151,11 @@ export const AddTransactionModal = ({
             onChange={setState}
             onCreatingChange={setCreatingPayee}
           />
+          {error && (
+            <Alert severity="error" sx={{ mt: 2 }}>
+              {error}
+            </Alert>
+          )}
         </Box>
       </DialogContent>
       <DialogActions sx={FORM_DIALOG_ACTIONS_SX}>

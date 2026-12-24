@@ -12,7 +12,7 @@
  *     while a background create is in flight (prevents saving with a stale null id).
  */
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef } from "react";
 import { Autocomplete, TextField } from "@mui/material";
 import { useList, useCreate } from "@refinedev/core";
 
@@ -46,6 +46,10 @@ export const PayeeAutocomplete = ({
   // Tracked separately from useCreate's own state so we can bubble it to the parent
   // form via onCreatingChange (parent uses this to gate submit).
   const [isCreating, setIsCreating] = useState(false);
+
+  // The payee made a moment ago: the list does not have it until it is read again,
+  // and leaving the field meanwhile must not make it a second time.
+  const justCreated = useRef<PayeeOption | null>(null);
 
   const payees = useMemo<PayeeOption[]>(
     () => (query.data?.data || []) as any,
@@ -83,7 +87,7 @@ export const PayeeAutocomplete = ({
       }
 
       // Case-insensitive dedupe so "Amazon" and "amazon" collapse to the same Payee row.
-      const existing = payees.find(
+      const existing = [...payees, ...(justCreated.current ? [justCreated.current] : [])].find(
         (p) => p.name.toLowerCase() === trimmed.toLowerCase(),
       );
       if (existing) {
@@ -103,7 +107,10 @@ export const PayeeAutocomplete = ({
         {
           onSuccess: (created) => {
             const id = (created as any)?.data?.id;
-            if (id) onChange(id);
+            if (id) {
+              justCreated.current = { id, name: trimmed };
+              onChange(id);
+            }
             setCreating(false);
           },
           // On failure we still release the creating flag so the parent form doesn't
@@ -133,9 +140,11 @@ export const PayeeAutocomplete = ({
       onBlur={(e) => {
         // Blur-to-create: if the user typed a name and clicked away without pressing
         // Enter, treat it as a freeSolo submission so the payee still gets created.
-        // Guarded by !selected so blurring a picked option is a no-op.
+        // Leaving the field with the picked payee's own name in it is a no-op;
+        // another name typed over it counts (until Dec 2026 it did not, and the
+        // old payee was saved while the field had shown the new one).
         const text = (e.target as HTMLInputElement).value?.trim();
-        if (text && !selected) handleChange(null, text);
+        if (text && text !== selected?.name && !isCreating) handleChange(null, text);
       }}
       loading={query.isLoading || isCreating}
       renderInput={(params) => (

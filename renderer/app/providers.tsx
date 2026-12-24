@@ -54,6 +54,7 @@ import { SettingsDialog } from "../components/settings/SettingsDialog";
 import { SyncStatusProvider, withSyncWriteNotices } from "../lib/use-connection-status";
 import { SyncPullRefresh } from "../lib/sync-pull-refresh";
 import { AutoOptimizeProvider, withAutoOptimizeTriggers } from "../lib/auto-optimize";
+import { LOCAL_API_QUERY_CONFIG } from "../lib/query-client-config";
 
 // IPC bridge address — the Electron main process spins up an in-memory REST
 // server on this port that translates HTTP calls into Prisma queries against
@@ -240,6 +241,9 @@ function App({ children }: { children: ReactNode }) {
           // Off: our forms handle their own dirty state; the built-in modal
           // interrupts the Nextron nav flow.
           warnWhenUnsavedChanges: false,
+          // Reads and saves go to the API on this PC, so they never wait for the
+          // internet — see lib/query-client-config.ts.
+          reactQuery: { clientConfig: LOCAL_API_QUERY_CONFIG },
         }}
       >
         {/* One poller for the sync status (sider row + Settings); see

@@ -61,9 +61,15 @@ export interface SignatureInputs {
  * there are any: with no overrides the string is exactly what it was before
  * Nov 2026, so a baseline saved by an older build still matches and the
  * upgrade itself starts no re-plan. `hours` is display-only and left out.
+ *
+ * WHICH income is the primary one is an input too: its payday defines the pay
+ * weeks. It is appended only when there is more than one income, for the same
+ * reason (with one there is nothing to switch). Until Dec 2026 it was left
+ * out, so switching the primary income re-planned nothing.
  */
 function incomesSignature(incomes: any[], incomeOverrides: any[]): string {
-  const base = incomes.map((i: any) => `${i.id}:${i.amount}:${i.payDay}:${i.paymentCycle}:${i.payWeekOffset ?? 0}`).sort().join(",");
+  const base = incomes.map((i: any) => `${i.id}:${i.amount}:${i.payDay}:${i.paymentCycle}:${i.payWeekOffset ?? 0}`).sort().join(",") +
+    (incomes.length > 1 ? `|primary=${incomes.find((i: any) => i.isPrimary)?.id ?? ""}` : "");
   if (incomeOverrides.length === 0) return base;
   const overrides = incomeOverrides.map((o: any) => `${o.incomeId}@${o.payDate}:${o.amount}`).sort().join(",");
   return `${base}|${overrides}`;

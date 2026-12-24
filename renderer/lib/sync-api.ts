@@ -37,6 +37,8 @@ export interface SyncStatus {
   schemaGate: { app: number; database: number } | null;
   /** No local copy yet and the cloud can't be reached: the pre-sync data is shown read-only. */
   readOnly: boolean;
+  /** Sync is set up but could not be opened at the start; the old data is shown read-only. */
+  problem?: string | null;
   writesBlocked: string | null;
   /** Changes saved on this PC that have not reached the cloud yet. */
   pendingChanges: number;

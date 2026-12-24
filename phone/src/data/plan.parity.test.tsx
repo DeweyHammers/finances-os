@@ -275,7 +275,8 @@ describe("the phone's Plan equals the desktop's Plan page", () => {
       ["Everyday", 5700, 0],
       ["Goals", 3800, 0],
     ]);
-    expect(view.readyToAssign).toEqual({ cents: 291100, state: "to-assign", label: "Ready to Assign" });
+    // Fun money was overspent by $10 in October: that is off Ready to Assign since November.
+    expect(view.readyToAssign).toEqual({ cents: 290100, state: "to-assign", label: "Ready to Assign" });
     expect(view.model.paydayPending).toBe(false);
     expect(view.model.currentPayWeekIdx).toBe(2);
   });
@@ -361,6 +362,8 @@ describe("the phone's Plan equals the desktop's Plan page", () => {
         BudgetCategorySubsection: () => [],
         BudgetCategoryItem: () => [],
         BudgetMonth: () => [],
+        // Without envelopes no transaction can point at one (the database clears the link).
+        AccountTransaction: (rows) => rows.filter((row) => !row.categoryItemId),
       }),
       FIXTURE_TODAY,
     );

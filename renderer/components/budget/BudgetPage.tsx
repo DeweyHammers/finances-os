@@ -376,8 +376,9 @@ export const BudgetPage = () => {
       computeReadyToAssign({
         transactions: allTxns,
         assignments: allMonths,
+        month,
       }),
-    [allTxns, allMonths],
+    [allTxns, allMonths, month],
   );
 
   // Set the total assigned amount for this item this month. Upserts because

@@ -53,6 +53,7 @@ import AddIcon from "@mui/icons-material/AddOutlined";
 import AssuredWorkloadIcon from "@mui/icons-material/AssuredWorkloadOutlined";
 import { useDelete, useInvalidate, useList, useUpdate } from "@refinedev/core";
 import { Page } from "../shared/Page";
+import type { LedgerRow } from "../../lib/bank-matching";
 import { UI, thinScrollSx } from "../../lib/ui";
 import { EmptyState } from "../shared/EmptyState";
 import { CancelButton } from "../shared/CancelButton";
@@ -271,7 +272,7 @@ export const BankPage = () => {
     if (!bank) return;
     setBusyId(bank.id);
     try {
-      const operations = unmapConnectionOperations(bank, appAccounts);
+      const operations = unmapConnectionOperations(bank, appAccounts, (transactionsQuery.data?.data as unknown as LedgerRow[] | undefined) ?? []);
       try {
         await removeBank(bank.connectionId);
       } catch (e) {
@@ -283,7 +284,7 @@ export const BankPage = () => {
       }
       // The app accounts the bank fed stop being fed (ordinary rows, one batch).
       if (operations.length > 0) await applyBatch(operations);
-      await afterBatch("BankSync", "Account");
+      await afterBatch("BankSync", "Account", "AccountTransaction");
       toast(`${bank.bankName} was removed. Everything it imported is still here.`);
     } catch (e: any) {
       toast(`Could not remove ${bank.bankName}: ${e?.message || e}`);

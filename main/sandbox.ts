@@ -30,6 +30,7 @@ import {
 } from "../shared/db";
 import { getModelByName } from "../shared/data";
 import {
+  assertSandboxAllowed,
   backupFilePath,
   isSyncConfigured,
   keepSandboxToSync,
@@ -101,6 +102,7 @@ export async function getSandboxStatus(): Promise<SandboxStatus> {
 
 export async function enterSandbox(): Promise<SandboxStatus> {
   if (isSandboxActive()) throw new SandboxError("Sandbox is already active");
+  assertSandboxAllowed();
   const sandbox = sandboxDbPath();
   // The baseline is counted on the real file before the copy so the two agree.
   baselineTxnCount = await getStore().count(getModelByName("AccountTransaction"));

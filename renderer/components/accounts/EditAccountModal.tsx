@@ -1,12 +1,21 @@
 "use client";
 
 /**
- * EditAccountModal — edit an existing Account or close it entirely.
+ * EditAccountModal — edit an existing Account, close it, or delete it.
  *
  * Name/notes updates are straightforward. Working-balance changes trigger a
  * "Manual Balance Adjustment" AccountTransaction (built via buildBalanceAdjustment)
  * so the running balance matches the new target without touching historical
- * transactions. Delete is a two-click confirm to avoid accidental account removal.
+ * transactions.
+ *
+ * CLOSE AND DELETE are two things (user decision, Dec 2026):
+ *   - Close sets `Account.closed`. The account leaves the sider's list, the
+ *     Cash total and the pickers, and keeps every transaction, so no number of
+ *     the Plan or the Statistics moves. "Closed accounts" in the sider opens
+ *     it again, and this dialog then offers Reopen.
+ *   - Delete removes the account AND its transactions (the database cascades),
+ *     which changes past months. It asks first and says how many go.
+ * Until then the button named "Close account" was the delete.
  */
 
 import { useState, useEffect } from "react";
@@ -18,6 +27,7 @@ import {
   TextField,
   Box,
   CircularProgress,
+  Typography,
 } from "@mui/material";
 import {
   useOne,
@@ -34,9 +44,18 @@ import {
 import { CancelButton } from "../shared/CancelButton";
 import { DialogHeader } from "../shared/DialogHeader";
 import { FORM_DIALOG_ACTIONS_SX, FORM_DIALOG_BODY_SX, FORM_DIALOG_WIDTH, savingButtonSx } from "../shared/form-dialog";
-import { UI } from "../../lib/ui";
+import { ConfirmDeleteDialog } from "../shared/ConfirmDeleteDialog";
+import { FormSection } from "../shared/FormSection";
+import { formatMoney } from "../../lib/cents";
+import { UI, ghostButtonSx } from "../../lib/ui";
 
-const deletingButtonSx = { "&.Mui-disabled": { bgcolor: UI.negative, color: UI.onNegative } } as const;
+const noteSx = { fontSize: "0.8125rem", color: UI.warning, lineHeight: 1.5 } as const;
+
+/** What a delete takes with it, in a sentence. */
+const deleteSentence = (transactions: number, closed: boolean): string =>
+  transactions === 0
+    ? "It has no transactions. This cannot be undone."
+    : `Its ${transactions === 1 ? "one transaction is" : `${transactions} transactions are`} deleted with it, and past months of the plan and the statistics change. This cannot be undone.${closed ? "" : " To keep the history, close the account instead."}`;
 
 interface EditAccountModalProps {
   open: boolean;
@@ -73,6 +92,7 @@ export const EditAccountModal = ({
   const account = accountQuery.data?.data as any;
   const transactions = (txnsQuery.data?.data as any[]) || [];
   const currentBalanceCents = computeAccountBalance(transactions);
+  const closed = account?.closed === true;
 
   // Populate local state from the fetched account. Also re-runs when
   // currentBalanceCents changes (e.g., a background txn write) so the working
@@ -141,15 +161,28 @@ export const EditAccountModal = ({
     );
   };
 
+  /** Hide the account, or bring it back. Only the flag changes; nothing else in the form is saved. */
+  const setClosed = (closed: boolean) => {
+    if (!accountId || submitting) return;
+    setSubmitting(true);
+    updateAccount(
+      { resource: "Account", id: accountId, values: { closed }, successNotification: false },
+      {
+        onSuccess: () => onClose(),
+        onSettled: () => setSubmitting(false),
+      },
+    );
+  };
+
   const handleDelete = () => {
     if (!accountId || submitting) return;
+    setConfirmDelete(false);
     setSubmitting(true);
     deleteAccount(
       { resource: "Account", id: accountId, successNotification: false },
       {
         onSettled: () => {
           setSubmitting(false);
-          setConfirmDelete(false);
           onClose();
         },
       },
@@ -205,42 +238,55 @@ export const EditAccountModal = ({
               slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "decimal" } }}
               helperText="An adjustment transaction will be created automatically if you change this amount."
             />
+            <FormSection
+              title={closed ? "This account is closed" : "Close or delete"}
+              description={
+                closed
+                  ? "It is out of the accounts list and the pickers. Its transactions still count in the plan."
+                  : "Closing hides the account and keeps its transactions. You can reopen it. Deleting removes its transactions too."
+              }
+            >
+              {/* What closing does not settle: the money in it, and a bank that keeps feeding it. */}
+              {!closed && currentBalanceCents !== 0 && (
+                <Typography sx={noteSx}>
+                  It still holds {formatMoney(currentBalanceCents)}. That stays in the plan&apos;s numbers after closing.
+                </Typography>
+              )}
+              {!closed && account?.bankAccountId && (
+                <Typography sx={noteSx}>Your bank feeds this account and keeps doing so after closing. Stop that on the Bank page first.</Typography>
+              )}
+              <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, mt: 1.5, alignItems: "center" }}>
+                <Button onClick={() => setClosed(!closed)} disabled={submitting} sx={ghostButtonSx}>
+                  {closed ? "Reopen account" : "Close account"}
+                </Button>
+                <Button onClick={() => setConfirmDelete(true)} disabled={submitting} color="error">
+                  Delete account
+                </Button>
+              </Box>
+            </FormSection>
           </Box>
         )}
       </DialogContent>
       <DialogActions sx={FORM_DIALOG_ACTIONS_SX}>
-        {/* Two-click delete confirmation: first click flips the button label
-            and reveals a rose Delete button on the right side. Prevents a stray
-            click from wiping the account. `mr: auto` keeps this button at the
-            band's left end, away from Cancel and Save. */}
-        <Button onClick={() => setConfirmDelete(true)} color="error" variant="outlined" disabled={submitting} sx={{ mr: "auto" }}>
-          {confirmDelete ? "Click again to confirm delete" : "Close account"}
-        </Button>
         <CancelButton onClick={handleClose} disabled={submitting} />
-        {confirmDelete ? (
-          <Button
-            onClick={handleDelete}
-            variant="contained"
-            color="error"
-            disabled={submitting}
-            // While it works the button keeps its colour and shows a small spinner after its label.
-            sx={submitting ? deletingButtonSx : undefined}
-          >
-            Delete
-            {submitting && <CircularProgress size={14} sx={{ ml: 1, color: "inherit" }} />}
-          </Button>
-        ) : (
-          <Button
-            onClick={handleSubmit}
-            variant="contained"
-            disabled={!name.trim() || submitting}
-            sx={submitting ? savingButtonSx : undefined}
-          >
-            Save
-            {submitting && <CircularProgress size={14} sx={{ ml: 1, color: "inherit" }} />}
-          </Button>
-        )}
+        <Button
+          onClick={handleSubmit}
+          variant="contained"
+          disabled={!name.trim() || submitting}
+          sx={submitting ? savingButtonSx : undefined}
+        >
+          Save
+          {submitting && <CircularProgress size={14} sx={{ ml: 1, color: "inherit" }} />}
+        </Button>
       </DialogActions>
+      <ConfirmDeleteDialog
+        open={confirmDelete}
+        title={`Delete ${account?.name ?? "this account"}?`}
+        description={deleteSentence(transactions.length, closed)}
+        confirmLabel="Delete account"
+        onConfirm={handleDelete}
+        onClose={() => setConfirmDelete(false)}
+      />
     </Dialog>
   );
 };

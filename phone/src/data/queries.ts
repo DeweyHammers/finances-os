@@ -62,6 +62,13 @@ export function useList<T extends Record_ = Record_>(resource: string, query: Li
 /** The writes a screen can make. Each one refreshes the lists of the resources it touched. */
 export interface Writer {
   create(resource: string, values: Record_): Promise<Record_>;
+  /**
+   * Create a row under an id the caller chose — and when a row with that id is
+   * already there, give it these values instead. For a form that may be saved
+   * twice: the first save can have reached the database while its answer got
+   * lost on the way back (transaction-form.ts → saveTransaction).
+   */
+  createOnce(resource: string, id: string, values: Record_): Promise<Record_>;
   update(resource: string, id: string, values: Record_): Promise<Record_>;
   remove(resource: string, id: string): Promise<void>;
   /**
@@ -98,6 +105,11 @@ export async function runBatch(store: DataStore, operations: readonly BatchOpera
   return (await store.batch(toStoreOperations(operations))) as Record_[];
 }
 
+/** `Writer.createOnce` on a store: the data layer's replay mode is exactly "this create may have happened before". */
+export async function runCreateOnce(store: DataStore, resource: string, id: string, values: Record_): Promise<Record_> {
+  return (await store.batch([{ op: "create", model: modelOf(resource), id, values }], { replay: true }))[0] as Record_;
+}
+
 /**
  * Writes through the shared data layer — the same `DataStore.create` /
  * `update` / `remove` / `batch` the desktop's API routes call, so validation,
@@ -122,6 +134,11 @@ export function useWriter(): Writer {
     return {
       async create(resource, values) {
         const row = await connection.run((store) => store.create(modelOf(resource), values));
+        await refresh(resource);
+        return asApiRows<Record_>([row])[0];
+      },
+      async createOnce(resource, id, values) {
+        const row = await connection.run((store) => runCreateOnce(store, resource, id, values));
         await refresh(resource);
         return asApiRows<Record_>([row])[0];
       },
