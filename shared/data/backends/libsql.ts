@@ -217,6 +217,7 @@ export function openLibsql(filePath: string, options: LibsqlOpenOptions = {}): L
       const asyncSync = loadNativeAsyncSync();
       // The native handle lives in `db.db` on the JS wrapper (libsql/index.js).
       const nativeHandle = (handle as unknown as { db: unknown }).db;
+      let givenUp = false;
       const run = async (): Promise<SyncResult> => {
         // ONE native sync at a time. A sync that timed out below is still on
         // the wire and holds libsql's native sync lock; a second native call
@@ -224,18 +225,20 @@ export function openLibsql(filePath: string, options: LibsqlOpenOptions = {}): L
         // JS thread — no timer, no Vitest timeout, nothing can fire until the
         // first one settles (the Oct 30 2026 CI run hung 18 min that way, in
         // sync.routes.test.ts right after a re-bootstrap on the slow runner).
-        // So join the one in flight instead; close() below does the same.
-        // Its result is slightly stale for a write made since it started —
-        // the next tick syncs again, as it would anyway.
-        let native = syncInFlight;
-        if (!native) {
-          native = asyncSync && nativeHandle ? asyncSync.call(nativeHandle) : Promise.resolve(handle.sync() as unknown);
-          syncInFlight = native;
-          const clear = () => {
-            if (syncInFlight === native) syncInFlight = null;
-          };
-          native.then(clear, clear);
-        }
+        // So wait for the one in flight; close() below does the same. Then
+        // start one of our own: the old one cannot have sent a write made
+        // after it began, and its caller takes "done" to mean everything
+        // written so far is in the cloud (main/sync.ts drops those writes
+        // from its journal). Until Dec 2026 its result was handed on instead.
+        while (syncInFlight) await syncInFlight.catch(() => {});
+        // Our caller stopped waiting meanwhile and may have closed the file.
+        if (givenUp) return { framesSynced: 0 };
+        const native = asyncSync && nativeHandle ? asyncSync.call(nativeHandle) : Promise.resolve(handle.sync() as unknown);
+        syncInFlight = native;
+        const clear = () => {
+          if (syncInFlight === native) syncInFlight = null;
+        };
+        native.then(clear, clear);
         const result = (await native) as { frames_synced?: number } | undefined;
         return { framesSynced: Number(result?.frames_synced ?? 0) };
       };
@@ -249,7 +252,10 @@ export function openLibsql(filePath: string, options: LibsqlOpenOptions = {}): L
         return await Promise.race([
           run(),
           new Promise<SyncResult>((_, reject) => {
-            timer = setTimeout(() => reject(new Error(`Sync timed out after ${syncOptions.timeoutMs} ms`)), syncOptions.timeoutMs);
+            timer = setTimeout(() => {
+              givenUp = true;
+              reject(new Error(`Sync timed out after ${syncOptions.timeoutMs} ms`));
+            }, syncOptions.timeoutMs);
             timer.unref?.();
           }),
         ]);

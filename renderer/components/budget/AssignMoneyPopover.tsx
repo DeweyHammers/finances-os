@@ -22,7 +22,7 @@
  *     pay week whose payday naturally covers the bill's due date.
  */
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   Popover,
   Box,
@@ -74,11 +74,17 @@ export const AssignMoneyPopover = ({
   const [tab, setTab] = useState<"manually" | "auto">("manually");
   const [destOption, setDestOption] = useState<AssignTargetOption | null>(null);
   const [amount, setAmount] = useState<string>("");
+  // One assignment per opening. The popover fades out for a moment after its
+  // button was pressed, and the button still takes clicks until it is gone:
+  // the second click of a double click added the money a second time. A ref,
+  // not state: the second click can arrive before the next render.
+  const spent = useRef(false);
 
   useEffect(() => {
     // Reset local state on open so a re-open never surfaces a stale selection
     // (e.g., user cancelled last time on the Auto tab; next open starts fresh).
     if (open) {
+      spent.current = false;
       setTab("manually");
       setAmount("");
       setDestOption(null);
@@ -89,10 +95,14 @@ export const AssignMoneyPopover = ({
     if (!destOption) return;
     const cents = toCents(amount);
     if (!Number.isFinite(cents) || cents <= 0) return;
+    if (spent.current) return;
+    spent.current = true;
     onManualAssign({ itemId: destOption.itemId, amountCents: cents });
   };
 
   const handleAutoAssign = (period: PayPeriod) => {
+    if (spent.current) return;
+    spent.current = true;
     onAutoAssign(period);
     onClose();
   };

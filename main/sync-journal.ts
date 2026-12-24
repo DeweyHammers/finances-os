@@ -61,6 +61,39 @@ function isEntry(value: unknown): value is JournalEntry {
   );
 }
 
+/**
+ * Records nothing else points at and that the app deletes and makes anew
+ * under the SAME unique key: Optimize's rows above all, and the per-month and
+ * per-paycheck exceptions.
+ */
+const REMADE = new Set(["billsplit", "billoverride", "billnocharge", "incomeoverride"]);
+
+/**
+ * The entries to replay: of a REMADE row that was made and later deleted in
+ * the same journal only the delete is kept.
+ *
+ * Why: a journal may be replayed onto a cloud that already has it (the app
+ * died between the push and the swap of the copy). Making the FIRST of two
+ * Optimize runs again there meets the second run's rows, which hold the same
+ * bill, month and pay week: a unique key refuses it, and the user was asked
+ * to choose a side for nothing. Nothing points at these rows, so leaving out
+ * one that is gone at the end changes nothing else.
+ */
+export function compactForReplay(entries: readonly JournalEntry[]): { entries: JournalEntry[]; madeAndDeleted: Set<string> } {
+  const remade = (entry: JournalEntry) => REMADE.has(entry.resource.toLowerCase());
+  const deletedAt = new Map<string, number>();
+  entries.forEach((entry, i) => {
+    if (entry.op === "delete" && remade(entry)) deletedAt.set(entry.id, i);
+  });
+  const madeAndDeleted = new Set<string>();
+  const kept = entries.filter((entry, i) => {
+    if (entry.op === "delete" || !remade(entry) || !((deletedAt.get(entry.id) ?? -1) > i)) return true;
+    if (entry.op === "create") madeAndDeleted.add(entry.id);
+    return false;
+  });
+  return { entries: kept, madeAndDeleted };
+}
+
 export class WriteJournal {
   private entries: JournalEntry[] = [];
   private flaggedIncomplete = false;

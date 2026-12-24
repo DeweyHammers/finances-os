@@ -12,7 +12,7 @@
 import { describe, it, expect } from "vitest";
 import {
   assignSentence,
-  bankEditOverrides,
+  bankEditPatch,
   deleteDroppedOperations,
   describeInboxRow,
   droppedSettledMessage,
@@ -518,26 +518,32 @@ describe("a row the bank dropped", () => {
 
 // ── The ordinary edit form on a row from the bank ───────────────────────────
 
-describe("the edit form's extra values for a row from the bank", () => {
-  it("a pending row stays pending (the form itself always saves cleared: true)", () => {
-    const row = waiting({ cleared: false, needsReview: false, categoryItemId: "c-groceries" });
-    expect(bankEditOverrides(row, { categoryItemId: "c-dining" })).toEqual({ cleared: false });
+describe("what the edit form writes on a row from the bank", () => {
+  /** What the untouched form of a waiting row would save. */
+  const opened = { payeeId: null, categoryItemId: null, memo: "BRIGHT PHARMACY #114", outflowCents: 1249, inflowCents: 0, cleared: true };
+  const patch = (row: any, changed: Record<string, unknown>) => bankEditPatch(row, opened, { ...opened, ...changed });
+
+  it("only what was changed: a posting that arrived meanwhile keeps its amount and its state", () => {
+    const row = waiting({ cleared: false, needsReview: false });
+    expect(patch(row, { categoryItemId: "c-dining" })).toEqual({ categoryItemId: "c-dining" });
+    expect(patch(row, { outflowCents: 1300 })).toEqual({ outflowCents: 1300 });
+    expect(patch(row, {})).toEqual({});
+  });
+
+  it("a row the bank dropped is cleared by an edit, because no import will ever do it", () => {
+    const dropped = waiting({ cleared: false, bankTransactionId: null });
+    expect(patch(dropped, { memo: "kept" })).toEqual({ memo: "kept", cleared: true });
   });
 
   it("a waiting row that was given a Plan item, made a transfer or labelled Income leaves the inbox", () => {
-    expect(bankEditOverrides(waiting(), { categoryItemId: "c-dining" })).toEqual({ needsReview: false });
-    expect(bankEditOverrides(waiting(), { categoryItemId: null, memo: "Transfer to Rainy Day" })).toEqual({ needsReview: false });
-    expect(bankEditOverrides(waiting(), { categoryItemId: null, memo: "Transfer from Everyday: rent" })).toEqual({ needsReview: false });
-    expect(bankEditOverrides(waiting({ inflowCents: 100, outflowCents: 0 }), { categoryItemId: null, memo: " Income " })).toEqual({ needsReview: false });
+    expect(patch(waiting(), { categoryItemId: "c-dining" })).toMatchObject({ needsReview: false });
+    expect(patch(waiting(), { memo: "Transfer to Rainy Day" })).toMatchObject({ needsReview: false });
+    expect(patch(waiting(), { memo: "Transfer from Everyday: rent" })).toMatchObject({ needsReview: false });
+    expect(patch(waiting({ inflowCents: 100, outflowCents: 0 }), { memo: " Income " })).toMatchObject({ needsReview: false });
   });
 
   it("a waiting row saved with nothing decided keeps waiting", () => {
-    expect(bankEditOverrides(waiting(), { categoryItemId: null, memo: "what was this?" })).toEqual({});
-  });
-
-  it("nothing for a row the bank has nothing to do with", () => {
-    const typed = waiting({ importedAt: null, bankTransactionId: null, bankMerchant: null, bankDescription: null, needsReview: false });
-    expect(bankEditOverrides(typed, { categoryItemId: "c-dining" })).toEqual({});
+    expect(patch(waiting(), { memo: "what was this?" })).toEqual({ memo: "what was this?" });
   });
 });
 

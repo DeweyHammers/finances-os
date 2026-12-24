@@ -115,7 +115,7 @@ const everythingSent = () => JSON.stringify(job.seen);
 describe("the transport, straight to the job", () => {
   it("proves the address is the job, then asks — and the key itself is never sent", async () => {
     const facts = await createBankJob(httpsTransport(job.url, key)).verify();
-    expect(facts).toEqual({ jobVersion: "4", connectorKeys: false, database: false, schemaVersion: expect.any(Number), pushKey: false, settings: { askMinutes: 30, suggestOnly: true } });
+    expect(facts).toEqual({ jobVersion: "5", connectorKeys: false, database: false, schemaVersion: expect.any(Number), pushKey: false, settings: { askMinutes: 30, suggestOnly: true } });
     expect(job.seen.map((r) => `${r.method} ${r.path.split("?")[0]}`)).toEqual(["GET /whoami", "POST /app/verify"]);
     expect(everythingSent()).not.toContain(key);
   });

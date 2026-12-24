@@ -378,6 +378,16 @@ describe("the page's actions", () => {
     await waitFor(() => expect(applyBatchMock).toHaveBeenCalledWith([{ op: "update", resource: "Account", id: "a-every", values: { bankAccountId: null } }]));
   });
 
+  it("Remove also lets go of the purchases that are still pending there", async () => {
+    rows.BankSync = [EXAMPLE_BANK];
+    rows.AccountTransaction = [{ id: "t-pending", accountId: "a-every", date: "2026-12-18T15:00:00.000Z", inflowCents: 0, outflowCents: 450, cleared: false, bankTransactionId: "old-id" }];
+    await show(READY);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Example Bank" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(applyBatchMock).toHaveBeenCalledTimes(1));
+    expect(applyBatchMock.mock.calls[0][0]).toContainEqual({ op: "update", resource: "AccountTransaction", id: "t-pending", values: { bankTransactionId: null, cleared: true } });
+  });
+
   it("a bank the job no longer knows is taken off the list here", async () => {
     rows.BankSync = [EXAMPLE_BANK];
     removeMock.mockRejectedValueOnce(new BankApiError("The cloud job no longer knows that bank connection.", 404, "UNKNOWN_CONNECTION"));

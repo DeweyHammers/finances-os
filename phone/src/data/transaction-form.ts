@@ -20,7 +20,7 @@
  * or edited there (the plan: transactions only; a transfer is two rows and an
  * adjustment belongs to the account dialogs on the desktop).
  */
-import { bankEditOverrides } from "../../../renderer/lib/bank-inbox";
+import { bankEditPatch, rowBadges } from "../../../renderer/lib/bank-inbox";
 import type { LedgerRow } from "../../../renderer/lib/bank-matching";
 import {
   emptyTransactionState,
@@ -29,6 +29,7 @@ import {
   type TransactionFormState,
 } from "../../../renderer/lib/transaction-form";
 import { toCents } from "../../../renderer/lib/cents";
+import { cuid } from "../../../shared/data";
 
 export type Direction = "out" | "in";
 
@@ -248,6 +249,8 @@ export function transactionValues(form: PhoneTransactionForm, payeeId: string | 
 /** The functions `saveTransaction` writes with (the data layer, injected so tests can run it on a real store). */
 export interface TransactionWriter {
   create(resource: string, values: Record<string, unknown>): Promise<Record<string, unknown>>;
+  /** Create under an id chosen here; the same id again changes that row instead of adding another (queries.ts). */
+  createOnce(resource: string, id: string, values: Record<string, unknown>): Promise<Record<string, unknown>>;
   update(resource: string, id: string, values: Record<string, unknown>): Promise<Record<string, unknown>>;
 }
 
@@ -259,12 +262,18 @@ export interface TransactionWriter {
  * A new payee that was created before a failing transaction write stays —
  * harmless (it is a name in a list), and the retry then finds it by name.
  *
- * `before` is the row being edited, as it was. It matters for a row that
- * came from the BANK (plans/bank-import.md): the form always says "posted"
- * (`cleared: true`), which is wrong for a purchase the bank still shows as
- * pending, and a waiting row that gets its Plan item here has to leave the
- * inbox. The desktop's edit form has the same two corrections, from the same
- * function (`bankEditOverrides`). A typed row is saved exactly as before.
+ * `newId` is the id a NEW transaction gets: one per opened form, made when it
+ * opens. On a weak connection the row can be stored while its answer is lost;
+ * the form then says "Not saved" and Save is tapped again. With the same id
+ * the second save lands on the same row, where it used to make a second
+ * purchase.
+ *
+ * `before` is the row being edited, as it was WHEN THE FORM WAS FILLED. It
+ * matters for a row that came from the BANK (plans/bank-import.md): only what
+ * was changed in the form is written, so a posting that arrived meanwhile
+ * keeps its final amount, and a waiting row that gets its Plan item here
+ * leaves the inbox — the desktop's edit form does the same, with the same
+ * function (`bankEditPatch`). A typed row is saved whole.
  */
 export async function saveTransaction(
   writer: TransactionWriter,
@@ -272,6 +281,7 @@ export async function saveTransaction(
   payees: readonly PayeeRow[],
   editingId: string | null,
   before: TransactionRow | null = null,
+  newId: string = cuid(),
 ): Promise<Record<string, unknown>> {
   const problem = formProblem(form);
   if (problem) throw new Error(problem);
@@ -283,7 +293,9 @@ export async function saveTransaction(
     payeeId = existing ? existing.id : String((await writer.create("Payee", { name })).id);
   }
   const values = transactionValues(form, payeeId);
-  if (!editingId) return writer.create("AccountTransaction", values);
-  const overrides = before ? bankEditOverrides(before as unknown as LedgerRow, values) : {};
-  return writer.update("AccountTransaction", editingId, { ...values, ...overrides });
+  if (!editingId) return writer.createOnce("AccountTransaction", newId, values);
+  const row = before as unknown as LedgerRow | null;
+  if (!before || !row || !rowBadges(row).bank) return writer.update("AccountTransaction", editingId, values);
+  const opened = transactionValues(formFromRow(before, payees), before.payeeId);
+  return writer.update("AccountTransaction", editingId, bankEditPatch(row, opened, values));
 }

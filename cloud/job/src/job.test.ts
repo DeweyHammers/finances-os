@@ -301,6 +301,39 @@ describe("adding a bank", () => {
   });
 });
 
+describe("a connector that fails while a login finishes", () => {
+  const start = async () => {
+    await h.setUp();
+    const started = await h.app("connections/start", { today: TODAY });
+    return h.connector.finishLogin(String(started.body.url).split("/").pop()!);
+  };
+
+  it("trading the login fails: the bank is not lost, the next run finishes it", async () => {
+    const { report, item } = await start();
+    h.connector.failNext.set("/item/public_token/exchange", 1);
+    expect((await h.report(report)).status).toBe(200);
+    expect(h.cloud.rows("BankSync")).toHaveLength(0);
+    expect((await h.kv.list({ prefix: "link:" })).keys).toHaveLength(1);
+
+    await tick(h.deps);
+    expect(h.bank(item!.itemId)).toMatchObject({ bankName: "Example Bank" });
+    expect((await h.kv.list({ prefix: "link:" })).keys).toHaveLength(0);
+  });
+
+  it("reading its accounts fails: the bank's token is kept, and the accounts arrive with the next run", async () => {
+    const { report, item } = await start();
+    h.connector.failNext.set("/accounts/get", 1);
+    await h.report(report);
+    expect(h.kv.json("connections")[item!.itemId].accessToken).toBe(item!.accessToken);
+    expect(JSON.parse(h.bank(item!.itemId).accounts)).toEqual([]);
+
+    await tick(h.deps);
+    const row = h.bank(item!.itemId);
+    expect(row.bankName).toBe("Example Bank");
+    expect(JSON.parse(row.accounts).map((a: any) => a.name)).toEqual(["Everyday Checking", "Rainy Day Savings"]);
+  });
+});
+
 // ── Importing ───────────────────────────────────────────────────────────────
 
 describe("importing", () => {
@@ -537,6 +570,16 @@ describe("log in again", () => {
     expect(row).toMatchObject({ needsReconnect: 0, lastError: null });
     expect(JSON.parse(row.accounts).find((a: any) => a.id === savings).skip).toBe(true);
     expect((await h.app("connections/reconnect", { connectionId: "no-such" })).status).toBe(404);
+  });
+
+  it("closing the page without logging in leaves an early warning standing", async () => {
+    const { item } = await h.connected();
+    await h.report({ webhook_type: "ITEM", webhook_code: "PENDING_EXPIRATION", item_id: item.itemId });
+    expect(h.bank(item.itemId)).toMatchObject({ needsReconnect: 1, lastError: "PENDING_EXPIRATION" });
+    const started = await h.app("connections/reconnect", { connectionId: item.itemId });
+    h.connector.leaveLogin(String(started.body.url).split("/").pop()!);
+    await h.app("connections/check");
+    expect(h.bank(item.itemId)).toMatchObject({ needsReconnect: 1, lastError: "PENDING_EXPIRATION" });
   });
 
   it("an import that the bank refuses says so once, and a later one that works takes it back", async () => {

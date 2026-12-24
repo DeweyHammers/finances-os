@@ -31,7 +31,7 @@
  *     inbox block and the header's balances always read every row.
  */
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Box,
   Typography,
@@ -51,7 +51,8 @@ import DeleteOutlinedIcon from "@mui/icons-material/DeleteOutlined";
 import AddIcon from "@mui/icons-material/Add";
 import SearchIcon from "@mui/icons-material/Search";
 import CloseIcon from "@mui/icons-material/Close";
-import { useOne, useList, useDelete } from "@refinedev/core";
+import { useOne, useList, useDelete, useInvalidate } from "@refinedev/core";
+import { applyBatch } from "../../lib/batch-api";
 import { computeAccountBalance } from "../../lib/budget-utils";
 import { formatMoney } from "../../lib/cents";
 import { formatDate } from "../../lib/date-utils";
@@ -72,7 +73,9 @@ import {
   type LedgerSourceFilter,
 } from "../../lib/bank-inbox";
 import { rowMerchantKey, type LedgerRow } from "../../lib/bank-matching";
+import { describeTransactionDelete, findTransferPartner } from "../../lib/transfers";
 import { UI, cardSx, moneySx, subLineSx } from "../../lib/ui";
+import { notifyLocalWrite } from "../../lib/use-connection-status";
 
 /** One line that ends in "…" instead of wrapping (a long payee, category or memo). */
 const oneLineSx = { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const;
@@ -179,7 +182,18 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
     resource: "BudgetCategoryItem",
     pagination: { mode: "off" },
   });
+  // Every account's rows: only for deleting a transfer, whose other half is in
+  // another account (the sider loads the same two lists, so this costs nothing).
+  const { query: allTxnsQuery } = useList({
+    resource: "AccountTransaction",
+    pagination: { mode: "off" },
+  });
+  const { query: accountsQuery } = useList({
+    resource: "Account",
+    pagination: { mode: "off" },
+  });
   const { mutate: deleteMutate } = useDelete();
+  const invalidate = useInvalidate();
 
   const [addOpen, setAddOpen] = useState(false);
   const [editTxnId, setEditTxnId] = useState<string | null>(null);
@@ -234,6 +248,44 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
     [transactions],
   );
   const uncleared = balance - cleared;
+
+  // ── Deleting ──
+  // A transfer is two rows; deleting one half alone would leave the total of
+  // all accounts wrong. So the other half is looked up and goes with it, or
+  // the question says that it could not be found. The question's words outlive
+  // `deleteId`, which is null while the dialog still fades out.
+  const lastDeleteId = useRef<string | null>(null);
+  if (deleteId) lastDeleteId.current = deleteId;
+  const rowToDelete = transactions.find((t) => t.id === lastDeleteId.current) as LedgerRow | undefined;
+  const otherHalf = useMemo(
+    () => (rowToDelete ? findTransferPartner(rowToDelete, ((allTxnsQuery.data?.data as any[]) || []) as LedgerRow[], ((accountsQuery.data?.data as any[]) || [])) : ({ kind: "none" } as const)),
+    [rowToDelete, allTxnsQuery.data?.data, accountsQuery.data?.data],
+  );
+  const accountName = (id: string) => ((accountsQuery.data?.data as any[]) || []).find((a) => a.id === id)?.name as string | undefined;
+  const question = describeTransactionDelete(rowToDelete, otherHalf, accountName);
+
+  const confirmDelete = async () => {
+    const id = deleteId;
+    setDeleteId(null);
+    if (!id) return;
+    if (otherHalf.kind !== "partner") {
+      deleteMutate({
+        resource: "AccountTransaction",
+        id,
+        successNotification: false,
+      });
+      return;
+    }
+    try {
+      await applyBatch([id, otherHalf.row.id].map((rowId) => ({ op: "delete" as const, resource: "AccountTransaction", id: rowId })));
+      // The batch bypasses Refine: tell the sync line and reload the lists.
+      notifyLocalWrite();
+      toast("Transfer deleted from both accounts");
+    } catch (e) {
+      toast(`Not deleted. ${(e as Error)?.message || "Try again."}`);
+    }
+    void invalidate({ resource: "AccountTransaction", invalidates: ["list", "many", "detail"] });
+  };
 
   const payeeName = (id: string | null) =>
     payees.find((p) => p.id === id)?.name || "";
@@ -580,18 +632,9 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
       )}
       <ConfirmDeleteDialog
         open={!!deleteId}
-        title="Delete transaction?"
-        description="Are you sure? This cannot be undone."
-        onConfirm={() => {
-          if (deleteId) {
-            deleteMutate({
-              resource: "AccountTransaction",
-              id: deleteId,
-              successNotification: false,
-            });
-          }
-          setDeleteId(null);
-        }}
+        title={question.title}
+        description={question.description}
+        onConfirm={() => void confirmDelete()}
         onClose={() => setDeleteId(null)}
       />
       <Snackbar

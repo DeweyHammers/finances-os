@@ -49,7 +49,8 @@ describe("the Plan tab", () => {
     render(<PlanScreen />);
     const bar = screen.getByTestId("ready-to-assign");
     expect(bar.dataset.state).toBe("to-assign");
-    expect(screen.getByTestId("ready-amount")).toHaveTextContent("$2,911.00");
+    // $10 less than what is assigned suggests: October overspent Fun money by $10 (pastOverspending).
+    expect(screen.getByTestId("ready-amount")).toHaveTextContent("$2,901.00");
     expect(bar).toHaveTextContent("Ready to Assign");
     expect(bar).toHaveTextContent("November 2026");
     expect(screen.getByTestId("plan-pay-week")).toHaveTextContent("Pay Week 3");
@@ -234,17 +235,17 @@ describe("the Plan tab — other states", () => {
     expect(bar.dataset.state).toBe("over-assigned");
     expect(bar).toHaveTextContent("Over-Assigned");
     // The amount without a minus sign: the words carry it, as on the desktop.
-    expect(screen.getByTestId("ready-amount")).toHaveTextContent("$1,845.00");
+    expect(screen.getByTestId("ready-amount")).toHaveTextContent("$1,855.00");
     expect(screen.getByTestId("ready-amount")).not.toHaveTextContent("-");
   });
 
   it("says All money assigned at exactly zero", () => {
-    // One paycheck of exactly what was ever assigned.
+    // One paycheck of exactly what was ever assigned, plus the $10 October overspent.
     answerFrom(
       planRowsWith({
         AccountTransaction: (rows) =>
           rows.filter((row) => !String(row.id).startsWith("t-pay-")).concat([
-            { id: "t-pay-all", accountId: "acc-check", date: "2026-11-18T18:00:00.000Z", categoryItemId: null, memo: "Income", inflowCents: 184500, outflowCents: 0 },
+            { id: "t-pay-all", accountId: "acc-check", date: "2026-11-18T18:00:00.000Z", categoryItemId: null, memo: "Income", inflowCents: 185500, outflowCents: 0 },
           ]),
       }),
     );

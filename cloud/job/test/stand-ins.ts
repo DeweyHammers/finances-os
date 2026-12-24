@@ -131,6 +131,8 @@ interface FakeLink {
   update: FakeItem | null;
   webhook: string;
   finished: boolean;
+  /** The page was closed without logging in. */
+  left?: boolean;
   results: { public_token: string; institution: { name: string }; accounts: FakeBank["accounts"] }[];
 }
 
@@ -152,6 +154,8 @@ export class FakeConnector {
   readonly calls: string[] = [];
   /** How "read the bank now" is answered: null = accepted, else the refusal code. */
   refuseReads: string | null = null;
+  /** Endpoint → how many of its next calls fail, as a connector that is down for a moment. */
+  readonly failNext = new Map<string, number>();
   /** Called a moment after an accepted "read the bank now", like the real one reporting what the read found. */
   onRead: ((item: FakeItem) => void) | null = null;
   private publicTokens = new Map<string, FakeItem>();
@@ -178,6 +182,11 @@ export class FakeConnector {
     const endpoint = url.slice(this.baseUrl.length);
     const body = JSON.parse(String(init?.body ?? "{}"));
     this.calls.push(endpoint);
+    const failures = this.failNext.get(endpoint) ?? 0;
+    if (failures > 0) {
+      this.failNext.set(endpoint, failures - 1);
+      return new Response(JSON.stringify({ error_type: "API_ERROR", error_code: "INTERNAL_SERVER_ERROR" }), { status: 500, headers: { "Content-Type": "application/json" } });
+    }
     const answer = await this.answer(endpoint, body);
     const { __status = 200, ...payload } = answer as any;
     return new Response(JSON.stringify(payload), { status: __status, headers: { "Content-Type": "application/json" } });
@@ -210,7 +219,7 @@ export class FakeConnector {
       case "/link/token/get": {
         const link = this.links.get(body.link_token);
         if (!link) return this.error("INVALID_LINK_TOKEN");
-        return { link_token: link.token, link_sessions: link.finished ? [{ link_session_id: "s1", finished_at: new Date().toISOString(), results: { item_add_results: link.results } }] : [] };
+        return { link_token: link.token, link_sessions: link.finished ? [{ link_session_id: "s1", finished_at: new Date().toISOString(), ...(link.left ? { exit: { error: null, metadata: null } } : {}), results: { item_add_results: link.results } }] : [] };
       }
 
       case "/item/public_token/exchange": {
@@ -303,6 +312,11 @@ export class FakeConnector {
     this.publicTokens.set(publicToken, item);
     link.results.push({ public_token: publicToken, institution: { name: item.bankName }, accounts: item.accounts });
     return { report: { webhook_type: "LINK", webhook_code: "SESSION_FINISHED", status: "success", link_session_id: "s1", link_token: token, public_tokens: [publicToken], environment: "sandbox" }, item };
+  }
+
+  /** The "user" closes a hosted page without logging in. */
+  leaveLogin(token: string): void {
+    Object.assign(this.links.get(token)!, { finished: true, left: true });
   }
 
   /** The bank has something new for this connection. Returns the report the connector sends. */

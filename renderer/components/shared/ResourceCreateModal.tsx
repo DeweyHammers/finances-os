@@ -15,7 +15,7 @@
  * sentence case: "New bill", "Save bill".
  */
 
-import { FC, ReactNode } from "react";
+import { FC, FormEvent, ReactNode } from "react";
 import { UseModalFormReturnType } from "@refinedev/react-hook-form";
 import { BaseRecord, HttpError } from "@refinedev/core";
 import {
@@ -70,6 +70,12 @@ export const ResourceCreateModal: FC<ResourceCreateModalProps> = ({
             through their JSX manually. */}
         <Box
           component="form"
+          // Enter in a field saves, like the button. Without this the browser
+          // sends the form itself, which reloads the page and saves nothing.
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            if (!saveButtonProps.disabled) saveButtonProps.onClick(e as any);
+          }}
           sx={FORM_DIALOG_BODY_SX}
         >
           {typeof children === "function" ? children(register) : children}

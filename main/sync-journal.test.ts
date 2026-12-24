@@ -9,7 +9,7 @@ import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { WriteJournal, type JournalEntry } from "./sync-journal";
+import { compactForReplay, WriteJournal, type JournalEntry } from "./sync-journal";
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "finances-os-journal-test-"));
 const file = path.join(tmpDir, "replica.db.unpushed.jsonl");
@@ -30,6 +30,22 @@ beforeEach(() => {
 
 afterAll(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+describe("compactForReplay — the entries to make again", () => {
+  const split = (id: string): JournalEntry => ({ op: "create", resource: "BillSplit", id, values: { id, billId: "b", monthKey: "2026-11", weekIndex: 0, amountCents: 100, occurrenceCoord: 4 } });
+
+  it("of two Optimize runs only the second one's rows are made: both hold the same bill, month and week", () => {
+    const entries: JournalEntry[] = [split("first"), { op: "delete", resource: "BillSplit", id: "first" }, split("second")];
+    const { entries: kept, madeAndDeleted } = compactForReplay(entries);
+    expect(kept).toEqual(entries.slice(1));
+    expect(Array.from(madeAndDeleted)).toEqual(["first"]);
+  });
+
+  it("everything else stays, in order", () => {
+    const entries = [created, edited, removed, { op: "update", resource: "BillSplit", id: "old", values: { amountCents: 5 } } as JournalEntry];
+    expect(compactForReplay(entries).entries).toEqual(entries);
+  });
 });
 
 describe("the journal of unpushed writes", () => {

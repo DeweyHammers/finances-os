@@ -122,17 +122,94 @@ export const computeAvailable = (params: {
   return carry + params.assignedCents - params.activityCents;
 };
 
+/** One envelope's overspending of one finished month (negative: money that came back before the envelope existed). */
+export interface PastOverspending {
+  categoryItemId: string;
+  /** "YYYY-MM". */
+  month: string;
+  cents: number;
+}
+
+/**
+ * What the envelopes spent beyond their money in the months BEFORE `month`.
+ *
+ * An envelope that ends a month below zero starts the next one at zero
+ * (computeAvailable), so the missing money has to come from somewhere: Ready
+ * to Assign. Until Dec 2026 nothing took it from there, and every past
+ * overspend stayed in Ready to Assign for good as money that was not in the
+ * bank ($1,000 in, $100 to Fun, $120 spent: $900 was offered, $880 was there).
+ *
+ * Walks each envelope exactly as its Available does (plan-model.ts →
+ * computeAvailableChain), including that walk's start: it begins at the
+ * envelope's first BudgetMonth row, so what was spent before that row is
+ * missing from Available too and is taken whole. With both,
+ *
+ *   Ready to Assign + every envelope's Available = the money in the accounts
+ *
+ * (apart from money assigned or spent in later months). The current month's
+ * own overspending is not counted yet: it still shows on its envelope.
+ */
+export const pastOverspending = (params: {
+  transactions: BudgetTransaction[];
+  assignments: { categoryItemId: string; month: string | Date; assignedCents: number }[];
+  month: string | Date;
+}): PastOverspending[] => {
+  const current = monthKey(params.month);
+  // Per envelope and past month: what was assigned and what was spent.
+  const envelopes = new Map<string, { start: string; months: Map<string, { assigned: number; activity: number }> }>();
+  const entry = (itemId: string, month: string) => {
+    let envelope = envelopes.get(itemId);
+    if (!envelope) envelopes.set(itemId, (envelope = { start: current, months: new Map() }));
+    let sums = envelope.months.get(month);
+    if (!sums) envelope.months.set(month, (sums = { assigned: 0, activity: 0 }));
+    return { envelope, sums };
+  };
+  for (const a of params.assignments) {
+    const month = monthKey(a.month);
+    if (month >= current) continue;
+    const { envelope, sums } = entry(a.categoryItemId, month);
+    sums.assigned += a.assignedCents || 0;
+    // Where the envelope's Available starts counting: its first row, whatever amount it holds.
+    if (month < envelope.start) envelope.start = month;
+  }
+  for (const t of params.transactions) {
+    if (t.categoryItemId == null) continue;
+    const month = monthKey(t.date);
+    if (month >= current) continue;
+    entry(t.categoryItemId, month).sums.activity += (t.outflowCents || 0) - (t.inflowCents || 0);
+  }
+
+  const result: PastOverspending[] = [];
+  envelopes.forEach(({ start, months }, categoryItemId) => {
+    let available = 0;
+    // A month without a row or a transaction changes nothing, so only the others are walked.
+    for (const month of Array.from(months.keys()).sort()) {
+      const { assigned, activity } = months.get(month)!;
+      if (month < start) {
+        if (activity !== 0) result.push({ categoryItemId, month, cents: activity });
+        continue;
+      }
+      available = computeAvailable({ priorAvailable: available, assignedCents: assigned, activityCents: activity });
+      if (available < 0) result.push({ categoryItemId, month, cents: -available });
+    }
+  });
+  return result;
+};
+
 /**
  * Ready to Assign = total inflows minus outflows for un-categorized transactions
  * (categoryItemId === null) across all time, minus total assigned across all
- * months and items.
+ * months and items, minus what the envelopes overspent in the months before
+ * `month` (pastOverspending).
  *
  * categoryItemId-null inflows include income and balance-adjustment inflows.
  * categoryItemId-null outflows include balance-adjustment debits.
  */
 export const computeReadyToAssign = (params: {
   transactions: BudgetTransaction[];
-  assignments: { assignedCents: number }[];
+  assignments: { categoryItemId: string; month: string | Date; assignedCents: number }[];
+  /** The Plan's month: overspending of the months before it is taken off. */
+  month: string | Date;
 }): number => {
   const uncategorized = params.transactions
     .filter((t) => t.categoryItemId == null)
@@ -144,7 +221,8 @@ export const computeReadyToAssign = (params: {
     (acc, a) => acc + (a.assignedCents || 0),
     0,
   );
-  return uncategorized - totalAssigned;
+  const overspent = pastOverspending(params).reduce((acc, o) => acc + o.cents, 0);
+  return uncategorized - totalAssigned - overspent;
 };
 
 /**
@@ -217,6 +295,7 @@ export const resolveAutoAssignAmount = (params: {
 import {
   PayPeriod,
   getBillPeriodKey,
+  fixedPersonalFiresInPeriod,
   getBillAllocationsForBill,
   BillSplitRecord,
   BillOverrideLike,
@@ -306,13 +385,9 @@ export const resolveAutoAssignAmountForPeriod = (params: {
     // each pay week — deliberately NOT a cumulative top-up. See CLAUDE.md.
     if (match.repeatWeekly) return Math.round(match.amount * 100);
     // Single-fire personals attribute either by explicit weekOfMonth (P1..P4)
-    // or by dueDate via getBillPeriodKey (with the same forward-extension
-    // rules as bills).
-    const attributedKey =
-      match.weekOfMonth != null
-        ? `P${match.weekOfMonth}`
-        : getBillPeriodKey(Number(match.dueDate ?? 1), periods);
-    if (attributedKey !== periodKey) return 0;
+    // or by their day of the month, in every pay week that holds it (the
+    // rule the Overview uses).
+    if (!fixedPersonalFiresInPeriod(match, periodKey, periods)) return 0;
     return Math.round(match.amount * 100);
   }
 

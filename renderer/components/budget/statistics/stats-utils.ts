@@ -98,7 +98,8 @@ export const listYearsForData = (transactions: StatsTransaction[]): number[] => 
 // Rules:
 //  - `cents = outflow - inflow` per txn; refunds (positive inflow against a
 //    category) reduce that item's spend total for the month.
-//  - Only positive net-outflow transactions count toward spending.
+//  - An item whose refunds outweigh its spending in a month is left out of
+//    that month: a bar or a slice cannot be negative.
 //  - Live categories (still in the budget) resolve to their current name.
 //  - Deleted categories fall back to the snapshot `categoryName` and bucket
 //    into the synthetic "Removed Items" group.
@@ -122,9 +123,9 @@ export const computeYearlySpending = (params: {
       if (!Number.isFinite(d.getTime())) return;
       if (d.getUTCFullYear() !== year || d.getUTCMonth() !== monthIndex) return;
 
-      // Net-of-refund spend for this transaction. Skip zero/negative rows.
+      // Negative for a refund, which then lowers its item's total below.
       const cents = (t.outflowCents || 0) - (t.inflowCents || 0);
-      if (cents <= 0) return;
+      if (cents === 0) return;
 
       const liveItem = t.categoryItemId ? itemById.get(t.categoryItemId) : undefined;
       const snapshotName = (t.categoryName || "").trim();
@@ -165,7 +166,7 @@ export const computeYearlySpending = (params: {
 
     // Descending sort → biggest categories render at the bottom of each
     // stacked bar and appear first in the pie legend.
-    const ordered = Array.from(itemMap.values()).sort(
+    const ordered = Array.from(itemMap.values()).filter((it) => it.cents > 0).sort(
       (a, b) => b.cents - a.cents,
     );
 

@@ -79,6 +79,27 @@ describe("PayeeAutocomplete", () => {
     expect(onChange).toHaveBeenCalledWith("p1");
   });
 
+  it("another name typed over the picked payee replaces it on Tab", async () => {
+    setListData([{ id: "p1", name: "Steam" }, { id: "p2", name: "Old Navy" }]);
+    const onChange = vi.fn();
+    render(<PayeeAutocomplete value="p1" onChange={onChange} />);
+    const input = screen.getByLabelText(/payee/i);
+    await userEvent.tripleClick(input);
+    await userEvent.keyboard("Old Navy");
+    await userEvent.tab();
+    expect(onChange).toHaveBeenLastCalledWith("p2");
+  });
+
+  it("leaving the field with the picked payee in it changes nothing", async () => {
+    setListData([{ id: "p1", name: "Steam" }]);
+    const onChange = vi.fn();
+    render(<PayeeAutocomplete value="p1" onChange={onChange} />);
+    await userEvent.click(screen.getByLabelText(/payee/i));
+    await userEvent.tab();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(createMutate).not.toHaveBeenCalled();
+  });
+
   it("clears to null when value is removed", async () => {
     setListData([{ id: "p1", name: "Steam" }]);
 

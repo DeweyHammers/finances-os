@@ -9,6 +9,13 @@
  * WebView page is hidden then; `visibilitychange` fires on Android as it does
  * in a browser tab). The desktop's `GET /api/sync` has no counterpart here:
  * the phone asks the cloud itself.
+ *
+ * A check that finds the database well also reloads what is on screen, so
+ * that "checked just now" is true of the numbers and not only of the
+ * connection: always when the app comes back to the front or online, and
+ * from the timer once the numbers are LIST_REFRESH_MS old (not every 30 s:
+ * a reload is every transaction, over the phone's data plan). Until Dec 2026
+ * the lists were only reloaded after the connection had been away.
  */
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -18,6 +25,9 @@ import { openTurso } from "./turso-executor";
 
 /** How often the open app asks the database how it is. */
 export const STATUS_CHECK_INTERVAL_MS = 30_000;
+
+/** The oldest the lists on screen get while the app is open. */
+export const LIST_REFRESH_MS = 2 * 60_000;
 
 const ConnectionContext = createContext<Connection | null>(null);
 
@@ -32,18 +42,27 @@ export function ConnectionProvider({ children, connection }: { children: ReactNo
   useEffect(() => {
     void value.start();
 
-    const checkIfVisible = () => {
-      if (document.visibilityState === "visible") void value.check();
+    let refreshedAt = Date.now();
+    const checkIfVisible = async (olderThanMs: number) => {
+      if (document.visibilityState !== "visible") return;
+      // Coming back from "offline" reloads by itself, in the effect below.
+      const wasConnected = value.getStatus().state === "connected";
+      await value.check();
+      if (!wasConnected || value.getStatus().state !== "connected" || Date.now() - refreshedAt < olderThanMs) return;
+      refreshedAt = Date.now();
+      void queryClient.invalidateQueries();
     };
-    const timer = window.setInterval(checkIfVisible, STATUS_CHECK_INTERVAL_MS);
-    window.addEventListener("online", checkIfVisible);
-    document.addEventListener("visibilitychange", checkIfVisible);
+    const onTimer = () => void checkIfVisible(LIST_REFRESH_MS);
+    const onReturn = () => void checkIfVisible(0);
+    const timer = window.setInterval(onTimer, STATUS_CHECK_INTERVAL_MS);
+    window.addEventListener("online", onReturn);
+    document.addEventListener("visibilitychange", onReturn);
     return () => {
       window.clearInterval(timer);
-      window.removeEventListener("online", checkIfVisible);
-      document.removeEventListener("visibilitychange", checkIfVisible);
+      window.removeEventListener("online", onReturn);
+      document.removeEventListener("visibilitychange", onReturn);
     };
-  }, [value]);
+  }, [value, queryClient]);
 
   // Whenever the phone gets (back) to "connected", every screen reloads its
   // data: after a cold start, after an offline spell, after Connect — and

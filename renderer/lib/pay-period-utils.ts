@@ -431,6 +431,27 @@ export function getBillPeriodKey(
   return (nextMonth ?? occs[0]).periodKey;
 }
 
+/** What a one-shot personal item is placed by. */
+export interface FixedPersonalLike {
+  weekOfMonth?: number | string | null;
+  dueDate?: number | string | null;
+}
+
+/**
+ * Whether a personal item that comes out ONCE a month falls into this pay
+ * week: by its own "pay week N", else by its day of the month.
+ *
+ * By day it asks for EVERY firing in the view, as the bills do. A month's pay
+ * weeks can hold the same day twice (Sep 5 in the first week and Oct 5 in the
+ * last one); taking only one of them dropped the other from every view, so
+ * the money for it was never planned (Dec 2026 audit). Shared by the Overview,
+ * the Plan and Auto-assign, which must agree.
+ */
+export function fixedPersonalFiresInPeriod(personal: FixedPersonalLike, periodKey: string, periods: PayPeriod[]): boolean {
+  if (personal.weekOfMonth != null) return `P${personal.weekOfMonth}` === periodKey;
+  return getBillOccurrencesInView(Number(personal.dueDate ?? 1), periods).some((o) => o.periodKey === periodKey);
+}
+
 // ── BillSplit schema + allocation helpers ──
 
 /**
@@ -906,8 +927,11 @@ export function getBillAllocationCentsForPeriod(
     splits,
     overrides,
   );
-  const hit = allocs.find((a) => a.periodKey === periodKey);
-  return hit ? hit.amountCents : 0;
+  // The SUM, not the first row: one week can hold two payments of the same
+  // bill (this month's, and a slice saved ahead for next month's). Counting
+  // only the first made the week's surplus too high and different from the
+  // list of bills under it (Dec 2026 audit).
+  return allocs.reduce((sum, a) => (a.periodKey === periodKey ? sum + a.amountCents : sum), 0);
 }
 
 // ── Auto-balance algorithm (balancePayWeeks) ──
@@ -1139,8 +1163,9 @@ export function distributeBillLevel(
  * Phase 2 walks the plan looking for pay weeks below target. In each pass it
  * takes the largest splittable bill in the most-shorted week, redistributes
  * its cents across ALL its eligible weeks using distributeBillLevel to level
- * the total per-week bills. Stops when no shortfall remains or a pass fails
- * to reduce the max shortfall.
+ * the total per-week bills. A week nothing more can be moved out of is set
+ * aside and the next most-shorted one is worked on, so one hopeless week (or
+ * one that has already started) never keeps the others from being levelled.
  */
 export function balancePayWeeks(inputs: BalanceInputs): BalanceResult {
   const {
@@ -1411,8 +1436,8 @@ export function balancePayWeeks(inputs: BalanceInputs): BalanceResult {
   //      eligible weeks).
   //   3. Redistribute its cents across ALL eligible weeks using
   //      distributeBillLevel (levels the total bill load per week).
-  //   4. If the new max shortfall isn't lower, roll back and stop — we've
-  //      converged to whatever the constraints allow.
+  //   4. If the shortfalls did not get better, roll that move back and try
+  //      the week's next bill; a week without one left is set aside.
   // The virtual week takes part like any other: when it is the most-shorted
   // week, its pre-save units get leveled back across this view's open weeks.
   const shortfallOf = (i: number) => Math.max(0, -( budget[i] - perWeek[i]));
@@ -1422,13 +1447,31 @@ export function balancePayWeeks(inputs: BalanceInputs): BalanceResult {
     return m;
   };
 
-  const splitAttempted = new Set<string>();
-  let lastMax = maxShortfall();
+  // "Better" compares ALL the weeks' shortfalls, largest first: a lower
+  // largest one always wins, and with an equal largest one the next decides.
+  // Looking at the largest alone (until Dec 2026) meant that a week nobody
+  // can fix hid every improvement elsewhere: with this week's paycheck short,
+  // a $1,200 bill due on the 27th stayed whole in its own week instead of
+  // being saved for in the weeks before it.
+  const shortfallsNow = (): number[] => Array.from({ length: W }, (_, i) => shortfallOf(i)).sort((a, b) => b - a);
+  const isBetter = (now: number[], before: number[]): boolean => {
+    for (let i = 0; i < now.length; i++) {
+      if (now[i] !== before[i]) return now[i] < before[i];
+    }
+    return false;
+  };
 
-  while (lastMax > 0) {
+  const splitAttempted = new Set<string>();
+  // Weeks nothing can be moved out of. A started week is one from the outset:
+  // its rows are committed, and what it is short of cannot be helped here.
+  const setAside = new Set<number>(lockedWeeks);
+  let lastShortfalls = shortfallsNow();
+
+  for (;;) {
     let worstWeek = -1;
     let worstShort = 0;
     for (let i = 0; i < W; i++) {
+      if (setAside.has(i)) continue;
       const s = shortfallOf(i);
       if (s > worstShort) {
         worstShort = s;
@@ -1452,7 +1495,10 @@ export function balancePayWeeks(inputs: BalanceInputs): BalanceResult {
       )
       .sort((a, b) => b.w.amountCents - a.w.amountCents);
 
-    if (candidates.length === 0) break;
+    if (candidates.length === 0) {
+      setAside.add(worstWeek);
+      continue;
+    }
 
     const pick = candidates[0];
     splitAttempted.add(pick.key);
@@ -1487,23 +1533,22 @@ export function balancePayWeeks(inputs: BalanceInputs): BalanceResult {
     }
     if (newAllocs.length === 0) {
       // Distribution collapsed to zero cents everywhere (degenerate case) —
-      // restore original placement and bail.
+      // restore original placement and go on with the week's next bill.
       for (const a of pick.allocs) perWeek[a.weekIndex] += a.cents;
-      break;
+      continue;
     }
     placement.set(pick.key, newAllocs);
 
-    const newMax = maxShortfall();
-    if (newMax >= lastMax) {
-      // Splitting this bill didn't reduce the max shortfall — roll back to
-      // preserve the strictly-better previous state and stop. Prevents
-      // infinite oscillation when constraints are already saturated.
+    const newShortfalls = shortfallsNow();
+    if (!isBetter(newShortfalls, lastShortfalls)) {
+      // Splitting this bill helped nobody — roll back to the previous state.
+      // It is in `splitAttempted`, so it is not tried again and the loop ends.
       for (const a of newAllocs) perWeek[a.weekIndex] -= a.cents;
       for (const a of pick.allocs) perWeek[a.weekIndex] += a.cents;
       placement.set(pick.key, pick.allocs);
-      break;
+      continue;
     }
-    lastMax = newMax;
+    lastShortfalls = newShortfalls;
   }
 
   // Rows in the virtual week belong to the next view (its own balance writes
@@ -1814,6 +1859,43 @@ export function getIncomePaydays(
 }
 
 /**
+ * One income's paydays inside a pay period, each as the date key an override
+ * is saved under. `startDay` / `endDay` are days of the viewed month, and the
+ * LAST period runs on into the next month (endDay past the month's length),
+ * so the next month's first days are looked at too.
+ *
+ * They were not until Dec 2026: a second income paid on another weekday than
+ * the primary one lost its paycheck whenever that fell between the 1st and
+ * the primary's first payday. This month's view did not list it, and the next
+ * month's view starts later (4 of 53 paychecks in 2027 for a Friday income
+ * beside a Wednesday one). The primary's own paydays are unaffected: the last
+ * period ends the day before its next one.
+ */
+function incomePaydaysInPeriod(
+  income: IncomeSourceLike,
+  period: Pick<PayPeriod, "startDay" | "endDay">,
+  year: number,
+  month: number,
+  defaults: IncomeDefaults,
+): number[] {
+  const payDay = Number(income.payDay ?? defaults.payDay);
+  const isBiWeekly = (income.paymentCycle ?? defaults.paymentCycle) === "BI_WEEKLY";
+  const offset = Number(income.payWeekOffset ?? 0);
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const keys = getIncomePaydays(year, month, payDay, isBiWeekly, offset)
+    .filter((d) => d >= period.startDay && d <= period.endDay)
+    .map((d) => payDateKey(year, month, d));
+  if (period.endDay > daysInMonth) {
+    const nextYear = month === 11 ? year + 1 : year;
+    const nextMonth = month === 11 ? 0 : month + 1;
+    for (const d of getIncomePaydays(nextYear, nextMonth, payDay, isBiWeekly, offset)) {
+      if (d + daysInMonth <= period.endDay) keys.push(payDateKey(nextYear, nextMonth, d));
+    }
+  }
+  return keys;
+}
+
+/**
  * The sources that pay out at least once inside `period` (a payday falling in
  * [startDay, endDay]). Returned in input order so callers can build per-source
  * breakdowns (the Overview's income lines) as well as totals.
@@ -1825,14 +1907,7 @@ export function getIncomeSourcesForPeriod<T extends IncomeSourceLike>(
   month: number,
   defaults: IncomeDefaults,
 ): T[] {
-  return sources.filter((income) => {
-    const payDay = Number(income.payDay ?? defaults.payDay);
-    const isBiWeekly = (income.paymentCycle ?? defaults.paymentCycle) === "BI_WEEKLY";
-    const offset = Number(income.payWeekOffset ?? 0);
-    return getIncomePaydays(year, month, payDay, isBiWeekly, offset).some(
-      (d) => d >= period.startDay && d <= period.endDay,
-    );
-  });
+  return sources.filter((income) => incomePaydaysInPeriod(income, period, year, month, defaults).length > 0);
 }
 
 // ── Per-week income overrides (Nov 2026) ──
@@ -1917,17 +1992,11 @@ export function getIncomePaymentsForPeriod<T extends IncomeSourceLike, O extends
 ): IncomePayment<T, O>[] {
   const payments: IncomePayment<T, O>[] = [];
   for (const income of sources) {
-    const payDay = Number(income.payDay ?? defaults.payDay);
-    const isBiWeekly = (income.paymentCycle ?? defaults.paymentCycle) === "BI_WEEKLY";
-    const offset = Number(income.payWeekOffset ?? 0);
-    const paydays = getIncomePaydays(year, month, payDay, isBiWeekly, offset).filter(
-      (d) => d >= period.startDay && d <= period.endDay,
-    );
+    const paydays = incomePaydaysInPeriod(income, period, year, month, defaults);
     if (paydays.length === 0) continue;
     let override: O | null = null;
-    let payDate = payDateKey(year, month, paydays[0]);
-    for (const d of paydays) {
-      const key = payDateKey(year, month, d);
+    let payDate = paydays[0];
+    for (const key of paydays) {
       const found = findIncomeOverride(overrides, income.id, key);
       if (found) {
         override = found;

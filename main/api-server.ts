@@ -489,8 +489,20 @@ app.post("/api/bank/connections/remove", async (req: Request, res: Response) => 
 // is written before its answer goes out).
 app.use("/api/:resource", async (req: Request, res: Response, next: NextFunction) => {
   const isWrite = req.method !== "GET" && req.method !== "OPTIONS";
-  const leave = await enterDataRoute(isWrite);
-  res.once("close", leave);
+  // Listened for BEFORE the wait: a request given up while it stood at the
+  // door has its "close" behind it by the time the door opens, and would count
+  // as a save in progress for ever (every later replay then waits for it).
+  let leave: (() => void) | null = null;
+  let gone = false;
+  res.once("close", () => {
+    gone = true;
+    leave?.();
+  });
+  leave = await enterDataRoute(isWrite);
+  if (gone) {
+    leave();
+    return;
+  }
   if (!isWrite) {
     next();
     return;
@@ -676,14 +688,21 @@ app.delete("/api/:resource/:id", async (req: Request, res: Response) => {
   }
 });
 
-export function startServer(port = API_PORT, host = API_HOST) {
+/** `onFailure`: the port could not be opened (another program, or a second copy of the app, has it). */
+export function startServer(port = API_PORT, host = API_HOST, onFailure?: (error: Error) => void) {
   // Port 0 = "any free port" (the route tests). Those callers keep sending
   // Host 127.0.0.1:5858, so the check stays on API_PORT for them.
   if (port > 0) listeningPort = port;
   // Loopback only by default — see "Network exposure" at the top of this
   // file. Only server/index.ts (hosted mode, behind its own login) passes
   // another bind address; the Electron app never does.
-  return app.listen(port, host, () => {
+  return app.listen(port, host, (error?: Error) => {
+    // Express 5 hands a failed listen to this callback too.
+    if (error) {
+      console.error(`API Server could not start on http://${host}:${port}: ${error.message}`);
+      onFailure?.(error);
+      return;
+    }
     console.log(`API Server running on http://${host}:${port}`);
   });
 }

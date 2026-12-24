@@ -112,7 +112,7 @@ export const JOB_NAME = "finances-os-bank";
  * nothing could be checked for a day, and each import notes the bank's
  * balances in the connection's account list (the balance check).
  */
-export const JOB_VERSION = "4";
+export const JOB_VERSION = "5";
 
 // ── What is passed in ───────────────────────────────────────────────────────
 
@@ -625,6 +625,20 @@ export async function syncConnection(deps: JobDeps, connectionId: string, entry:
       if (!bank) return;
     }
     if (bank.removedAt) return;
+    if (readAccountList(bank.accounts).length === 0) {
+      // Its accounts could not be read when the login finished: ask again.
+      const described = await connector.describe(connection.accessToken).catch(() => null);
+      if (described && described.accounts.length > 0) {
+        const latest = await loadConnections(deps);
+        const bankName = described.bankName ?? connection.bankName;
+        if (latest[connectionId]) {
+          Object.assign(latest[connectionId], { accounts: described.accounts, bankName });
+          await saveConnections(deps, latest);
+        }
+        await patchConnection(db, connectionId, { accounts: accountListJson(described.accounts), bankName });
+      }
+      return; // every account still needs its answer from the Bank page
+    }
 
     // Nothing is imported until EVERY bank account has its answer (an app
     // account, or "don't import"): the connector's cursor only moves forward,
@@ -755,6 +769,7 @@ export async function syncConnection(deps: JobDeps, connectionId: string, entry:
 async function finishNewBank(deps: JobDeps, link: StoredLink, results: readonly (Pick<LoginResult, "publicToken"> & Partial<LoginResult>)[]): Promise<number> {
   const connector = await connectorFor(deps);
   let added = 0;
+  let failure: ConnectorError | null = null;
   for (const result of results) {
     let exchanged;
     try {
@@ -762,15 +777,22 @@ async function finishNewBank(deps: JobDeps, link: StoredLink, results: readonly 
     } catch (error) {
       // The other messenger was faster (the report and the app's check can
       // both bring the same login): this token has been traded already.
-      if (error instanceof ConnectorError) continue;
-      throw error;
+      if (!(error instanceof ConnectorError)) throw error;
+      // Any other refusal (the connector is down, too many requests) says
+      // nothing about the token: it is tried again below, or the bank the
+      // user just logged in to would be lost without a word — and with it one
+      // of the few connections the connector's free plan ever gives.
+      if (error.code !== "INVALID_PUBLIC_TOKEN") failure = error;
+      continue;
     }
     let bankName = result.bankName ?? null;
     let accounts = result.accounts ?? [];
     if (!bankName || accounts.length === 0) {
-      const described = await connector.describe(exchanged.accessToken);
-      bankName = bankName ?? described.bankName;
-      if (accounts.length === 0) accounts = described.accounts;
+      // The token just traded exists nowhere else: a question that fails here
+      // must not cost it. The next run asks again (syncConnection).
+      const described = await connector.describe(exchanged.accessToken).catch(() => null);
+      bankName = bankName ?? described?.bankName ?? null;
+      if (accounts.length === 0) accounts = described?.accounts ?? [];
     }
     const nowIso = new Date(deps.now()).toISOString();
     const connection: StoredConnection = { accessToken: exchanged.accessToken, bankName: bankName || "Your bank", importFromDay: link.importFromDay, accounts, createdAt: nowIso, started: false };
@@ -785,6 +807,8 @@ async function finishNewBank(deps: JobDeps, link: StoredLink, results: readonly 
     }
     added += 1;
   }
+  // The login page is kept by whoever called, and looked at again while it lives.
+  if (failure) throw failure;
   return added;
 }
 
@@ -840,8 +864,10 @@ export async function checkLinks(deps: JobDeps): Promise<number> {
         await finishNewBank(deps, link, state.results);
       } else {
         const connection = link.connectionId ? (await loadConnections(deps))[link.connectionId] : undefined;
-        // Done = the page ended AND the connector says the connection is fine.
-        if (!connection || !state.finished || (await connector.connectionError(connection.accessToken))) {
+        // Done = the page was gone through (closing it is not a login: an
+        // early "will want a new login soon" must stand) AND the connector
+        // says the connection is fine.
+        if (!connection || !state.completed || (await connector.connectionError(connection.accessToken))) {
           if (connection) open += 1;
           else await deps.kv.delete(key.name);
           continue;

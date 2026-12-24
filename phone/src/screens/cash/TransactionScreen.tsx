@@ -45,6 +45,7 @@ import {
 import ReceiptLongIcon from "@mui/icons-material/ReceiptLongOutlined";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { UI } from "../../../../renderer/lib/ui";
+import { cuid } from "../../../../shared/data";
 import { ConnectionGate, ScreenMessage, SkeletonRows } from "../../components/ConnectionGate";
 import { PickerField } from "../../components/PickerField";
 import { useAccounts, useCategoryNames, usePayees, useTransactions } from "../../data/cash";
@@ -62,6 +63,7 @@ import {
   saveTransaction,
   suggestPayees,
   type PhoneTransactionForm,
+  type TransactionRow,
 } from "../../data/transaction-form";
 import { bigButtonSx, pinnedBarSx, subSx } from "../../ui";
 import { useBackHandler } from "../../use-android-back";
@@ -85,6 +87,10 @@ export function TransactionScreen() {
   const categories = useCategoryNames();
 
   const [form, setForm] = useState<PhoneTransactionForm | null>(null);
+  /** The row as it was when the form was filled: a save of a bank row writes only what was changed since. */
+  const openedRow = useRef<TransactionRow | null>(null);
+  /** The id a new transaction gets, one per opened form: a second Save after a lost answer finds the first one's row. */
+  const [newId] = useState(cuid);
   const [pickingCategory, setPickingCategory] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [busy, setBusy] = useState<"save" | "delete" | null>(null);
@@ -112,7 +118,10 @@ export function TransactionScreen() {
   useEffect(() => {
     if (form || !loaded) return;
     if (editingId) {
-      if (editingRow && rowKind(editingRow) === "normal") setForm(formFromRow(editingRow, payees.data!));
+      if (editingRow && rowKind(editingRow) === "normal") {
+        openedRow.current = editingRow;
+        setForm(formFromRow(editingRow, payees.data!));
+      }
       return;
     }
     const wanted = search.get("account");
@@ -167,7 +176,7 @@ export function TransactionScreen() {
     setBusy("save");
     setError(null);
     try {
-      await saveTransaction(writer, form, payees.data!, editingId, editingRow);
+      await saveTransaction(writer, form, payees.data!, editingId, openedRow.current, newId);
       leave();
     } catch (e) {
       setError(`Not saved. ${failureText(e)}`);

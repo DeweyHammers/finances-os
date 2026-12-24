@@ -47,7 +47,8 @@ import {
   getBillAllocationCentsForPeriod,
   getBillAllocationsForBill,
   getBillOccurrencesInView,
-  getBillPeriodKey,
+  fixedPersonalFiresInPeriod,
+  getPreSaveOccurrence,
   getPayPeriodsForMonth,
   monthKeyOf,
   withLegacyIncomeFallback,
@@ -479,11 +480,7 @@ export function computeAutoAssignInputs({
       .filter((pb) => {
         if (pb.splitAcrossWeeks) return false;
         if (pb.repeatWeekly) return true;
-        const key =
-          pb.weekOfMonth != null
-            ? `P${pb.weekOfMonth}`
-            : getBillPeriodKey(Number(pb.dueDate ?? 1), periods);
-        return key === p.key;
+        return fixedPersonalFiresInPeriod(pb, p.key, periods);
       })
       .reduce(
         (acc, pb) => acc + Math.round((Number(pb.amount) || 0) * 100),
@@ -604,7 +601,15 @@ export function isPaydayPending({
  * and `dueDateKey`, the same date as a YYYYMMDD number, the key a "not
  * charged" mark (BillNoCharge) is saved under.
  */
-export type BillPaymentWindow = { start: string; end: string; dueDate: string; coord: number; dueDateKey: number };
+export type BillPaymentWindow = {
+  start: string;
+  end: string;
+  dueDate: string;
+  coord: number;
+  dueDateKey: number;
+  /** The NEXT month's first-pay-week payment, which this month only saves ahead for. */
+  isPreSave?: true;
+};
 
 /**
  * Bill payment grace windows. For each bill, enumerate its occurrences in
@@ -627,6 +632,11 @@ export type BillPaymentWindow = { start: string; end: string; dueDate: string; c
  * was Sep 3 late night in PDT — comparison against local-midnight Sep 4
  * start excluded it and the underfunded badge would fire even though the
  * envelope was fully funded and paid).
+ *
+ * A bill due in the next month's first pay week gets one window more: this
+ * month saves ahead for that payment, and the vendor may charge it a few days
+ * early, which is still this month (Nov 30 for a bill due Dec 4). Without its
+ * window the saved money was asked for a second time (Dec 2026 audit).
  */
 export function billPaymentWindowsPerBill({
   bills,
@@ -651,18 +661,21 @@ export function billPaymentWindowsPerBill({
     const ownDueDay = Number(
       bills.find((b: any) => b.id === bill.id)?.dueDate ?? bill.dueDate,
     );
-    result[bill.id] = occurrences.map((o) => ({
+    const windowOf = (coord: number) => ({
       // start = a week before the real due date, end = the day before the
       // next occurrence's window opens, dueDate = the real due date and
       // dueDateKey = that date as a number ("2026-11-20" → 20261120).
       ...getBillPaymentWindow({
         billDueDay: ownDueDay,
-        occurrenceCoord: o.coord,
+        occurrenceCoord: coord,
         viewYear,
         viewMonth,
       }),
-      coord: o.coord,
-    }));
+      coord,
+    });
+    result[bill.id] = occurrences.map((o) => windowOf(o.coord));
+    const pre = getPreSaveOccurrence(ownDueDay, periods);
+    if (pre) result[bill.id].push({ ...windowOf(pre.coord), isPreSave: true });
   }
   return result;
 }
@@ -764,8 +777,8 @@ export function enrichPlanGroups({
           // A first-week occurrence's plan includes what the previous
           // month pre-saved for it (same envelope), so a paid firing is
           // credited with the whole bill, not just this month's slice.
-          // Pre-save rows for NEXT month's firing have coords past this
-          // view's last period and never match a grace window here.
+          // Pre-save rows for NEXT month's firing add up under that
+          // firing's own coord, which only its isPreSave window has.
           plannedCentsByCoord.set(
             a.occurrenceCoord,
             (plannedCentsByCoord.get(a.occurrenceCoord) ?? 0) + a.amountCents + a.priorViewSavedCents,
@@ -782,6 +795,8 @@ export function enrichPlanGroups({
           ? t.date.slice(0, 10)
           : new Date(t.date).toISOString().slice(0, 10);
       activityInBillGraceWindowCents = windows.reduce((sum, w) => {
+        // Nothing was saved ahead here: next month's payment is next month's.
+        if (w.isPreSave && !plannedCentsByCoord.has(w.coord)) return sum;
         const rawWindowActivity = itemTxns
           .filter((t: any) => {
             const dateStr = toDateStr(t);
@@ -803,7 +818,7 @@ export function enrichPlanGroups({
           })
         );
       }, 0);
-      billPayments = windows.map((w) => {
+      billPayments = windows.filter((w) => !w.isPreSave).map((w) => {
         // The DUE date, not the window's start (which is a week earlier).
         const [y, m, d] = w.dueDate.split("-").map(Number);
         const noChargeId = noChargeIdByKey.get(`${it.sourceBillId}:${w.dueDateKey}`);
@@ -1124,7 +1139,7 @@ export function buildPlan(rows: PlanRows, today: Date): PlanModel {
     paydayPending,
     noChargeIdByKey: noChargeIdsByKey(rows.noCharges),
   });
-  const readyToAssignCents = computeReadyToAssign({ transactions: rows.transactions, assignments: rows.months });
+  const readyToAssignCents = computeReadyToAssign({ transactions: rows.transactions, assignments: rows.months, month });
 
   return {
     month,

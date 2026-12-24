@@ -74,6 +74,12 @@ describe("OverviewBoard", () => {
     expect(summary()).toHaveTextContent("Paycheck6 hrs$60.00Bills$90.00Personal$0.00Target $250.00$280.00 short");
   });
 
+  it("an item the month has no room for is named with the amount left out", () => {
+    const party = { id: "party", name: "Party", amount: 5000, dueDate: 1, splitAcrossWeeks: true };
+    render(<OverviewBoard model={buildOverview({ ...rows, personals: [party] }, { year: 2026, month: 10 }, TODAY)!} targetCents={25000} monthName="November" yearly={null} />);
+    expect(screen.getByTestId("overview-unplaced")).toHaveTextContent(/^\$[\d,.]+ of Party does not fit this month\.$/);
+  });
+
   it("a bar leads from the other views back to its week", () => {
     draw();
     fireEvent.click(screen.getByRole("button", { name: "Yearly costs" }));

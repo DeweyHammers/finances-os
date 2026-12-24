@@ -10,7 +10,7 @@
  * the source's full available balance when positive.
  */
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import {
   Popover,
   Box,
@@ -93,6 +93,12 @@ export const MoveMoneyPopover = ({
   );
   const [destOption, setDestOption] = useState<DestOption | null>(null);
   const [amount, setAmount] = useState<string>("");
+  // One move per opening: a double click must not move the money twice while
+  // the popover fades out (the same rule as AssignMoneyPopover's).
+  const spent = useRef(false);
+  useEffect(() => {
+    if (open) spent.current = false;
+  }, [open]);
 
   const autocompleteOptions = useMemo<DestOption[]>(() => {
     const out: DestOption[] = [READY_OPTION];
@@ -126,6 +132,8 @@ export const MoveMoneyPopover = ({
     const destItemId =
       destOption.value === READY_TO_ASSIGN_VALUE ? null : destOption.value;
     if (destItemId === sourceItemId) return;
+    if (spent.current) return;
+    spent.current = true;
     onMove({ sourceItemId, destItemId, amountCents: cents });
   };
 

@@ -74,6 +74,9 @@ function describe(status: Status): { color: string; label: string; detail?: stri
           last,
       };
     case "offline":
+      if (status.status?.problem) {
+        return { color: RED, label: "Sync problem", detail: "Read-only. See Settings", help: status.status.problem };
+      }
       if (status.status?.readOnly) {
         return {
           color: RED,

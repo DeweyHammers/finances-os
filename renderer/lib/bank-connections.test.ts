@@ -8,6 +8,7 @@
  * accounts "Everyday" and "Rainy Day".
  */
 import { describe, it, expect } from "vitest";
+import { planBankSync } from "./bank-matching";
 import {
   CONNECTION_STATE_LABEL,
   bankAccountLabel,
@@ -254,6 +255,43 @@ describe("mappingOperations — one batch per choice", () => {
     expect(unmapConnectionOperations(bank(), fed)).toEqual([
       { op: "update", resource: "Account", id: "a-every", values: { bankAccountId: null } },
       { op: "update", resource: "Account", id: "a-rainy", values: { bankAccountId: null } },
+    ]);
+  });
+});
+
+describe("removing a bank whose purchases are still pending, then adding it again", () => {
+  const fed: AppAccountRow[] = [{ id: "a-every", name: "Everyday", bankAccountId: "ba-check" }];
+  const row = (over: object) => ({
+    id: "t", accountId: "a-every", date: "2026-12-18T15:00:00.000Z", inflowCents: 0, outflowCents: 450, memo: "CORNER MARKET", bankDescription: "CORNER MARKET",
+    bankMerchant: "Corner Market", bankTransactionId: "old-id", importedAt: "2026-12-18T15:00:00.000Z", cleared: false, needsReview: false,
+    payeeId: null, categoryItemId: "c-groceries", isAdjustment: false, ...over,
+  });
+
+  it("lets the pending rows of its accounts go, and no others", () => {
+    const rows = [
+      row({ id: "pending" }),
+      row({ id: "waiting", categoryItemId: null, needsReview: true }),
+      row({ id: "posted", cleared: true }),
+      row({ id: "elsewhere", accountId: "a-other" }),
+    ] as any[];
+    expect(unmapConnectionOperations(bank(), fed, rows).slice(1)).toEqual([
+      { op: "update", resource: "AccountTransaction", id: "pending", values: { bankTransactionId: null, cleared: true } },
+      { op: "update", resource: "AccountTransaction", id: "waiting", values: { bankTransactionId: null, cleared: true, importedAt: null } },
+    ]);
+  });
+
+  it("the same purchase under its new id is then linked to that row, not added a second time", () => {
+    const [, freed] = unmapConnectionOperations(bank(), fed, [row({ id: "pending" })] as any[]) as any[];
+    const plan = planBankSync(
+      { added: [{ transaction_id: "new-id", account_id: "ba-new", amount: 4.5, date: "2026-12-18", pending: true, name: "CORNER MARKET", merchant_name: "Corner Market" }] },
+      {
+        accounts: [{ id: "a-every", name: "Everyday", bankAccountId: "ba-new" }],
+        transactions: [row({ id: "pending", ...freed.values })] as any[],
+        rules: [], importFromDay: 20261219, now: "2026-12-19T15:00:00.000Z",
+      },
+    );
+    expect(plan.operations).toEqual([
+      { op: "update", resource: "AccountTransaction", id: "pending", values: expect.objectContaining({ bankTransactionId: "new-id", cleared: false }) },
     ]);
   });
 });

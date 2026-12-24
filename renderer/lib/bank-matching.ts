@@ -109,6 +109,14 @@ export const TRANSFER_MATCH_DAYS = 3;
 export const INCOME_MEMO = "Income";
 /** The bank's line is copied into the memo; anything longer than this is cut. */
 const MEMO_MAX_LENGTH = 140;
+/**
+ * Is the memo still the bank's own line, as the import copied it (cut at
+ * MEMO_MAX_LENGTH), and not something the user wrote? `bankDescription` keeps
+ * the whole line, so a long one never equals its memo by itself.
+ */
+export const memoIsBankLine = (row: { memo?: string | null; bankDescription?: string | null }): boolean =>
+  (row.memo ?? null) === (row.bankDescription ? row.bankDescription.slice(0, MEMO_MAX_LENGTH) : null) || (row.memo ?? null) === (row.bankDescription ?? null);
+
 /** Id prefix of a row that `planBankSync` is about to create in the same batch. */
 const DRAFT_PREFIX = "draft:";
 
@@ -666,7 +674,7 @@ function isWaitingUntouched(row: LedgerRow): boolean {
     row.needsReview === true &&
     !row.categoryItemId &&
     !row.payeeId &&
-    (row.memo ?? null) === (row.bankDescription ?? null)
+    memoIsBankLine(row)
   );
 }
 
@@ -681,16 +689,16 @@ function isUntouchedImport(row: LedgerRow, rules: readonly BankRuleRow[]): boole
   if (row.importedAt == null) return false;
   const payeeId = row.payeeId ?? null;
   const categoryItemId = row.categoryItemId ?? null;
-  const memoIsBankLine = (row.memo ?? null) === (row.bankDescription ?? null);
+  const memoUntouched = memoIsBankLine(row);
 
   // Nothing chosen yet.
-  if (!payeeId && !categoryItemId && memoIsBankLine) return true;
+  if (!payeeId && !categoryItemId && memoUntouched) return true;
 
   // Exactly what a rule gives this merchant.
   const a = assignmentFor(rules, rowMerchantKey(row), rowDirection(row));
-  if (a.outcome === "category") return memoIsBankLine && categoryItemId === a.categoryItemId && payeeId === a.payeeId;
+  if (a.outcome === "category") return memoUntouched && categoryItemId === a.categoryItemId && payeeId === a.payeeId;
   if (a.outcome === "income") return (row.memo ?? "").trim() === INCOME_MEMO && !categoryItemId && payeeId === a.payeeId;
-  if (a.outcome === "ask" || a.outcome === "broken") return memoIsBankLine && !categoryItemId && payeeId === a.payeeId;
+  if (a.outcome === "ask" || a.outcome === "broken") return memoUntouched && !categoryItemId && payeeId === a.payeeId;
 
   // A row with a specific name ("Megamart Fuel") that the MERCHANT's "always
   // ask" rule sent to the inbox with its payee (step 6): still exactly as the
@@ -698,7 +706,7 @@ function isUntouchedImport(row: LedgerRow, rules: readonly BankRuleRow[]): boole
   // rule is recognised by its key opening the row's.
   const key = rowMerchantKey(row);
   const direction = rowDirection(row);
-  if (key && direction && memoIsBankLine && !categoryItemId) {
+  if (key && direction && memoUntouched && !categoryItemId) {
     return rules.some((r) => r.kind === "ASK" && r.direction === direction && key.startsWith(r.merchantKey + " ") && (r.payeeId ?? null) === payeeId);
   }
   return false;
@@ -747,7 +755,7 @@ function refreshRow(t: BankTransaction, row: LedgerRow, ctx: BankMatchContext, p
   // The bank's own line; the memo goes with it only while it IS that line.
   if (t.description && (row.bankDescription ?? null) !== t.description) {
     patch.bankDescription = t.description;
-    if (row.importedAt != null && (row.memo ?? null) === (row.bankDescription ?? null)) patch.memo = memoOf(t);
+    if (row.importedAt != null && memoIsBankLine(row)) patch.memo = memoOf(t);
   }
   const shownName = shownMerchantName(t.identity);
   if (shownName && (row.bankMerchant ?? null) !== shownName) patch.bankMerchant = shownName;
@@ -914,7 +922,7 @@ export function matchBankTransaction(raw: ConnectorTransaction, ctx: BankMatchCo
       const partnerDirection: BankDirection = t.direction === "OUT" ? "IN" : "OUT";
       // A memo the user wrote on the waiting row is kept behind the transfer
       // text, the way the desktop's own transfer form appends it.
-      const userMemo = (partner.memo ?? null) !== (partner.bankDescription ?? null) ? partner.memo : null;
+      const userMemo = memoIsBankLine(partner) ? null : partner.memo;
       return decide(t, "transfer", "paired", {
         create: newRow(t, account.id, ctx, {
           payeeId: null,

@@ -138,6 +138,20 @@ const GroupHeader = ({ label }: { label: string }) => (
   <Typography sx={{ px: 1.25, pt: 1.5, pb: 0.75, fontSize: "0.75rem", color: UI.textMuted }}>{label}</Typography>
 );
 
+/** The quiet buttons under the account rows ("Add account", "Closed accounts"). */
+const quietSiderButtonSx = {
+  alignSelf: "flex-start",
+  ml: 3,
+  mb: 0.75,
+  minHeight: 34,
+  px: 1.25,
+  color: UI.textSecondary,
+  fontWeight: 600,
+  fontSize: "0.8125rem",
+  borderRadius: "8px",
+  "&:hover": { bgcolor: UI.hover, color: UI.text },
+} as const;
+
 interface SiderContentProps {
   onAddAccount: () => void;
   onEditAccount: (id: string) => void;
@@ -175,18 +189,19 @@ const SiderContent = ({ onAddAccount, onEditAccount }: SiderContentProps) => {
   const allTxns = (txnsQuery.data?.data as any[]) || [];
 
   // ── Derived: per-account balances ──
-  // Closed accounts are excluded from the balance map (and rendered list) —
-  // they still exist in the DB for history but shouldn't clutter navigation.
+  // Closed accounts keep their history but do not clutter the list: they stand
+  // under "Closed accounts" below it and are not part of the Cash total.
   const balances = useMemo(() => {
     const map = new Map<string, number>();
-    accounts
-      .filter((a) => !a.closed)
-      .forEach((a) => {
-        const txns = allTxns.filter((t) => t.accountId === a.id);
-        map.set(a.id, computeAccountBalance(txns));
-      });
+    accounts.forEach((a) => {
+      const txns = allTxns.filter((t) => t.accountId === a.id);
+      map.set(a.id, computeAccountBalance(txns));
+    });
     return map;
   }, [accounts, allTxns]);
+  const openAccounts = accounts.filter((a) => !a.closed);
+  const closedAccounts = accounts.filter((a) => a.closed);
+  const [closedShown, setClosedShown] = useState(false);
 
   // ── Derived: the bank inbox's count per account ──
   // Imported transactions that still wait for a category (plans/bank-import.md
@@ -195,10 +210,17 @@ const SiderContent = ({ onAddAccount, onEditAccount }: SiderContentProps) => {
   const waitingCounts = useMemo(() => inboxCounts(allTxns), [allTxns]);
 
   // Sum of all open-account balances shown next to the "Cash" section header.
-  const cashTotal = useMemo(
-    () =>
-      Array.from(balances.values()).reduce((acc, v) => acc + v, 0),
-    [balances],
+  const cashTotal = openAccounts.reduce((acc, a) => acc + (balances.get(a.id) || 0), 0);
+
+  const accountRow = (a: any) => (
+    <SiderAccountRow
+      key={a.id}
+      id={a.id}
+      name={a.name}
+      balanceCents={balances.get(a.id) || 0}
+      waitingCount={waitingCounts.get(a.id) || 0}
+      onEdit={onEditAccount}
+    />
   );
 
   const pathname = usePathname();
@@ -253,37 +275,32 @@ const SiderContent = ({ onAddAccount, onEditAccount }: SiderContentProps) => {
           nothing should ever shrink). */}
       <Collapse in={cashOpen} timeout="auto" sx={{ flexShrink: 0 }}>
         <Box sx={{ display: "flex", flexDirection: "column", gap: "2px" }}>
-          {accounts
-            .filter((a) => !a.closed)
-            .map((a) => (
-              <SiderAccountRow
-                key={a.id}
-                id={a.id}
-                name={a.name}
-                balanceCents={balances.get(a.id) || 0}
-                waitingCount={waitingCounts.get(a.id) || 0}
-                onEdit={onEditAccount}
-              />
-            ))}
+          {openAccounts.map(accountRow)}
           <Button
             size="small"
             startIcon={<AddIcon sx={{ fontSize: 14 }} />}
             onClick={onAddAccount}
-            sx={{
-              alignSelf: "flex-start",
-              ml: 3,
-              mb: 0.75,
-              minHeight: 34,
-              px: 1.25,
-              color: UI.textSecondary,
-              fontWeight: 600,
-              fontSize: "0.8125rem",
-              borderRadius: "8px",
-              "&:hover": { bgcolor: UI.hover, color: UI.text },
-            }}
+            sx={quietSiderButtonSx}
           >
             Add account
           </Button>
+          {/* Only while there is one: a quiet line that shows the closed
+              accounts. A row opens the ledger as ever; its pencil opens the
+              dialog that can reopen it. */}
+          {closedAccounts.length > 0 && (
+            <>
+              <Button
+                size="small"
+                onClick={() => setClosedShown((v) => !v)}
+                aria-expanded={closedShown}
+                endIcon={closedShown ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+                sx={{ ...quietSiderButtonSx, color: UI.textMuted, "& .MuiButton-endIcon": { ml: 0.5 }, "& .MuiButton-endIcon > *": { fontSize: 14 } }}
+              >
+                Closed accounts ({closedAccounts.length})
+              </Button>
+              {closedShown && closedAccounts.map(accountRow)}
+            </>
+          )}
         </Box>
       </Collapse>
 

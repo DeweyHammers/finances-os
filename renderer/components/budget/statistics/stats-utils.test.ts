@@ -5,7 +5,7 @@
  * (MonthlyPie → revealRow).
  */
 import { describe, it, expect } from "vitest";
-import { scrollTopToReveal } from "./stats-utils";
+import { computeYearlySpending, scrollTopToReveal } from "./stats-utils";
 
 describe("scrollTopToReveal — bring one row of a scrolling list into view", () => {
   // A list 300px tall whose rows are 36px high.
@@ -38,5 +38,34 @@ describe("scrollTopToReveal — bring one row of a scrolling list into view", ()
 
   it("the margin can be set", () => {
     expect(scrollTopToReveal({ ...list(0, 700), margin: 0 })).toBe(436);
+  });
+});
+
+describe("computeYearlySpending — refunds", () => {
+  const spendingOf = (rows: { day: string; out?: number; in?: number }[]) =>
+    computeYearlySpending({
+      year: 2026,
+      items: [{ id: "x", name: "Clothes", groupId: "g", sortOrder: 0 }],
+      groups: [{ id: "g", name: "Everyday", sortOrder: 0 }],
+      transactions: rows.map((r) => ({
+        date: `${r.day}T12:00:00Z`,
+        categoryItemId: "x",
+        categoryName: null,
+        payeeId: null,
+        memo: null,
+        inflowCents: r.in ?? 0,
+        outflowCents: r.out ?? 0,
+      })),
+    });
+
+  it("a refund lowers what the item cost that month", () => {
+    const november = spendingOf([{ day: "2026-11-03", out: 12000 }, { day: "2026-11-09", in: 4500 }])[10];
+    expect(november.totalCents).toBe(7500);
+    expect(november.items[0].cents).toBe(7500);
+  });
+
+  it("an item refunded in full, or by more, leaves the month", () => {
+    expect(spendingOf([{ day: "2026-11-09", in: 12000 }, { day: "2026-11-03", out: 12000 }])[10]).toMatchObject({ totalCents: 0, items: [] });
+    expect(spendingOf([{ day: "2026-11-09", in: 12000 }])[10]).toMatchObject({ totalCents: 0, items: [] });
   });
 });

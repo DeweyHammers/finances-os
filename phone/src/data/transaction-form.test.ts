@@ -21,7 +21,7 @@ import { DataStore, createDatabase, resolveModel } from "../../../shared/data";
 import type { Record_, Row, SqlConnection, SqlValue } from "../../../shared/data";
 import { computeAvailableByItemId, groupCategoryItems } from "../../../renderer/lib/category-picker";
 import { emptyTransactionState, stateToValues, valuesToState } from "../../../renderer/lib/transaction-form";
-import { asApiRows } from "./queries";
+import { asApiRows, runCreateOnce } from "./queries";
 import {
   defaultAccountId,
   emptyForm,
@@ -55,6 +55,7 @@ async function freshStore() {
   /** What `useWriter` gives the form, without React. */
   const writer: TransactionWriter & { remove(resource: string, id: string): Promise<void> } = {
     create: (resource, values) => store.create(model(resource), values),
+    createOnce: (resource, id, values) => runCreateOnce(store, resource, id, values),
     update: (resource, id, values) => store.update(model(resource), id, values),
     remove: (resource, id) => store.remove(model(resource), id),
   };
@@ -203,12 +204,60 @@ describe("a transaction saved on the phone is the row the desktop's dialog write
     expect(ctx.stored("AccountTransaction", String(imported.id))).toMatchObject({ cleared: 0, needsReview: 0, categoryItemId: groceries.id, bankTransactionId: "made-up-bank-id" });
   });
 
+  it("a purchase the bank posts while the form is open keeps its final amount and stays posted", async () => {
+    const pending = await ctx.store.create(model("AccountTransaction"), {
+      accountId: checking.id,
+      outflowCents: 4000,
+      memo: "CITY DINER 12",
+      cleared: false,
+      bankTransactionId: "made-up-pending",
+      bankDescription: "CITY DINER 12",
+      importedAt: new Date(2026, 11, 5).toISOString(),
+      needsReview: true,
+    });
+    const [opened] = await ctx.list<TransactionRow>("AccountTransaction");
+    const typing = { ...formFromRow(opened, []), categoryItemId: String(groceries.id) };
+    // The posting arrives with the tip, under its own id.
+    await ctx.store.update(model("AccountTransaction"), String(pending.id), { outflowCents: 4800, cleared: true, bankTransactionId: "made-up-posted" });
+
+    await saveTransaction(ctx.writer, typing, [], String(pending.id), opened);
+    expect(ctx.stored("AccountTransaction", String(pending.id))).toMatchObject({ outflowCents: 4800, cleared: 1, categoryItemId: groceries.id, needsReview: 0 });
+  });
+
   it("a typed row is saved exactly as before when the row is passed along", async () => {
     const typed = await ctx.store.create(model("AccountTransaction"), { accountId: checking.id, categoryItemId: groceries.id, outflowCents: 500 });
     const [row] = (await ctx.list<TransactionRow>("AccountTransaction")).filter((t) => t.id === typed.id);
     const form = { ...formFromRow(row, []), amount: "6" };
     await saveTransaction(ctx.writer, form, [], String(typed.id), row);
     expect(ctx.stored("AccountTransaction", String(typed.id))).toMatchObject({ outflowCents: 600, cleared: 1 });
+  });
+});
+
+// ── A save whose answer got lost ────────────────────────────────────────────
+
+describe("saving again after the answer got lost", () => {
+  it("lands on the row the first save already stored, with what the form says now", async () => {
+    const id = "form-1";
+    // The first save is stored, but the phone never hears back.
+    const lossy: TransactionWriter = {
+      ...ctx.writer,
+      createOnce: async (resource, rowId, values) => {
+        await ctx.writer.createOnce(resource, rowId, values);
+        throw new Error("Failed to fetch");
+      },
+    };
+    await expect(saveTransaction(lossy, form(), [], null, null, id)).rejects.toThrow("Failed to fetch");
+    expect(ctx.count("AccountTransaction")).toBe(1);
+
+    await saveTransaction(ctx.writer, form({ amount: "24.40" }), [], null, null, id);
+    expect(ctx.count("AccountTransaction")).toBe(1);
+    expect(ctx.stored("AccountTransaction", id)).toMatchObject({ outflowCents: 2440 });
+  });
+
+  it("two forms are two purchases", async () => {
+    await saveTransaction(ctx.writer, form(), [], null);
+    await saveTransaction(ctx.writer, form(), [], null);
+    expect(ctx.count("AccountTransaction")).toBe(2);
   });
 });
 

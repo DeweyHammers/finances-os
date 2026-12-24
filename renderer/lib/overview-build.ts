@@ -22,6 +22,7 @@ import {
   personalMonthlyTotal,
   resolveOverviewView,
   resolvePeriodBills,
+  unplacedPersonalNote,
   viewPayWeekCount,
   yearlyCostsTotal,
   type AllocatedBill,
@@ -81,6 +82,8 @@ export interface OverviewModel {
   currentWeek: OverviewWeek | null;
   /** The month's surplus: the sum of the weeks' (dollars). */
   monthSurplus: number;
+  /** The amber line for split-monthly personal items the month has no room for; null when all fit. */
+  unplacedNote: string | null;
   /** The three summary numbers (dollars): bills and personal per MONTH, yearly costs per YEAR. */
   totals: { billsMonthly: number; personalMonthly: number; yearly: number };
 }
@@ -167,6 +170,7 @@ export function buildOverview(rows: OverviewRows, viewed: MonthRef, today: Date)
     weeks,
     currentWeek: weeks.find((week) => week.period.isCurrent) ?? null,
     monthSurplus: cashFlow.totalAllowance,
+    unplacedNote: unplacedPersonalNote(personal.unplaced),
     totals: {
       billsMonthly: billsMonthlyTotal(rows.bills, rows.billOverrides, year, month),
       personalMonthly: personalMonthlyTotal(rows.personals, viewPayWeekCount(primaryIncome, year, month, today)),
