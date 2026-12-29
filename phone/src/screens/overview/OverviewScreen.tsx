@@ -8,9 +8,9 @@
  *     Yearly costs per year) with the month's surplus under them;
  *   - the month picture: one bar per pay week, in calendar order, the same
  *     component as on the desktop (renderer/components/shared/PayWeekBars.tsx:
- *     bills, personal items and what is left of each paycheck). The bar that
- *     covers today reads "Now" and is the one picked when the tab opens; a tap
- *     picks another;
+ *     what is left of each paycheck, personal items and bills, with the three
+ *     amounts under every bar). The week that covers today reads "Now" and is
+ *     the one picked when the tab opens; a tap picks another;
  *   - the picked pay week: what is left over, its bills, its personal items
  *     (WeekCard.tsx).
  *
@@ -34,7 +34,7 @@ import NavigateBeforeIcon from "@mui/icons-material/NavigateBefore";
 import NavigateNextIcon from "@mui/icons-material/NavigateNext";
 import AccountBalanceWalletIcon from "@mui/icons-material/AccountBalanceWalletOutlined";
 import CloudOffIcon from "@mui/icons-material/CloudOffOutlined";
-import { PayWeekBars, PayWeekLegend } from "../../../../renderer/components/shared/PayWeekBars";
+import { PayWeekBars } from "../../../../renderer/components/shared/PayWeekBars";
 import { HAIRLINE_BORDER, UI, moneySx } from "../../../../renderer/lib/ui";
 import { ScreenMessage, SkeletonRows } from "../../components/ConnectionGate";
 import { shiftMonth, useOverview, useToday, type MonthRef, type OverviewModel } from "../../data/overview";
@@ -178,9 +178,6 @@ export function OverviewScreen() {
             <>
               <Box data-testid="month-picture" sx={{ ...phoneCardSx, p: 0.75 }}>
                 <PayWeekBars compact weeks={model.weeks} pickedKey={week.period.key} onPick={(periodKey) => setPickedWeek({ monthKey: model.view.monthKey, periodKey })} />
-                <Box sx={{ display: "flex", justifyContent: "center", pt: 1, pb: 0.75 }}>
-                  <PayWeekLegend />
-                </Box>
               </Box>
               {/* The key: a split bill's opened sentence belongs to the week it was opened in. */}
               <WeekCard key={`${model.view.monthKey}-${week.period.key}`} week={week} />

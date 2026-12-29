@@ -108,6 +108,27 @@ const offline = () => new TypeError("Failed to fetch");
 // ── Tests ───────────────────────────────────────────────────────────────────
 
 describe("phone connection — start", () => {
+  it("is 'connecting' until the phone's storage was read: never 'not set up' on the way to a saved database", async () => {
+    const cloud = await cloudAtVersion();
+    const { connection } = connectionTo(cloud, new MemoryStorage({ url: URL_OK, token: TOKEN }));
+    const seen = [connection.getStatus().state];
+    connection.subscribe(() => seen.push(connection.getStatus().state));
+    await connection.start();
+    expect(seen[0]).toBe("connecting");
+    expect(seen).not.toContain("notSetUp");
+    expect(seen[seen.length - 1]).toBe("connected");
+  });
+
+  it("storage that cannot be read ends as 'not set up', not in an endless 'connecting'", async () => {
+    const storage = new MemoryStorage();
+    storage.load = async () => {
+      throw new Error("no storage");
+    };
+    const { connection } = connectionTo(await cloudAtVersion(), storage);
+    await connection.start();
+    expect(connection.getStatus().state).toBe("notSetUp");
+  });
+
   it("with nothing saved it is 'not set up' and opens no connection", async () => {
     const cloud = await cloudAtVersion();
     const { connection } = connectionTo(cloud);
@@ -168,6 +189,7 @@ describe("phone connection — the Connect button", () => {
   it("refuses a malformed URL or a missing token without opening anything", async () => {
     const cloud = await cloudAtVersion();
     const { connection, storage } = connectionTo(cloud);
+    await connection.start(); // as the app does before anything can be pressed
     await expect(connection.connect("my-budget.turso.io", TOKEN)).rejects.toThrow("Enter the database URL as Turso shows it");
     await expect(connection.connect(URL_OK, "   ")).rejects.toThrow("Enter the database token.");
     expect(cloud.opened).toBe(0);
@@ -179,6 +201,7 @@ describe("phone connection — the Connect button", () => {
     const cloud = await cloudAtVersion();
     cloud.failWith = offline();
     const { connection, storage } = connectionTo(cloud);
+    await connection.start(); // as the app does before anything can be pressed
     await expect(connection.connect(URL_OK, TOKEN)).rejects.toThrow("Can't reach the database. Check the URL and your connection.");
     expect(storage.saved).toBeNull();
     expect(connection.getStatus()).toMatchObject({ state: "notSetUp", configured: false, checking: false });
@@ -199,6 +222,7 @@ describe("phone connection — the Connect button", () => {
   it("an EMPTY database is refused and stays empty — the phone never creates the schema", async () => {
     const cloud = new FakeCloud(); // no tables at all: a mistyped or brand-new database
     const { connection, storage } = connectionTo(cloud);
+    await connection.start(); // as the app does before anything can be pressed
     await expect(connection.connect(URL_OK, TOKEN)).rejects.toThrow("This database has no Finances OS data yet.");
     expect(storage.saved).toBeNull();
     expect(connection.getStatus().state).toBe("notSetUp");

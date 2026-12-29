@@ -74,8 +74,8 @@ it("says in amber what a split-monthly item has no room for, and nothing when al
 const NOVEMBER: MonthRef = { year: 2026, month: 10 };
 /** The month picture's bars, one per pay week, in the order they are drawn. */
 const bars = () => screen.getAllByTestId("pay-week-bar");
-/** A bar as [pay week, picked?, the amount above it, the name under it]. */
-const barFacts = () => bars().map((bar) => [bar.dataset.period, bar.getAttribute("aria-pressed"), within(bar).getByTestId("pay-week-left").textContent, bar.lastElementChild?.textContent]);
+/** A bar as [pay week, picked?, what it leaves over, its name]. */
+const barFacts = () => bars().map((bar) => [bar.dataset.period, bar.getAttribute("aria-pressed"), within(bar).getByTestId("pay-week-left").textContent, within(bar).getByTestId("pay-week-name").textContent]);
 const barOf = (periodKey: string) => bars().find((bar) => bar.dataset.period === periodKey)!;
 /** Tap a week's bar and hand back that week's card. */
 const pickWeek = (periodKey: string) => {
@@ -95,7 +95,7 @@ describe("the Overview tab", () => {
     expect(screen.getByTestId("month-label")).toHaveTextContent("Current month");
 
     // Pay week 3 covers Nov 18: it is the picked bar, called "Now"; the bars are in calendar order.
-    // Above each stands what the week leaves over, in whole dollars.
+    // Under each stands what the week leaves over, in whole dollars.
     const left = modelOf(NOVEMBER).weeks.map((week) => formatWholeDollars(week.cash.allowance));
     expect(barFacts()).toEqual([
       ["P1", "false", left[0], "Wk 1"],
@@ -110,6 +110,17 @@ describe("the Overview tab", () => {
     expect(shownCard().dataset.period).toBe("P3");
     expect(shownCard()).toHaveTextContent("Pay Week 3");
     expect(shownCard()).toHaveTextContent("Nov 18 – Nov 24");
+  });
+
+  it("every colour of every bar has its amount, also a zero: left over, personal, bills", () => {
+    render(<OverviewScreen />);
+    const whole = (amount: number) => (amount < 0 ? `-${formatWholeDollars(-amount)}` : formatWholeDollars(amount));
+    for (const { period, cash } of modelOf(NOVEMBER).weeks) {
+      const amounts = ["left", "personal", "bills"].map((part) => within(barOf(period.key)).getByTestId(`pay-week-${part}`).textContent);
+      expect(amounts).toEqual([whole(cash.allowance), whole(cash.expensesBreakdown.personal), whole(cash.expensesBreakdown.bills)]);
+    }
+    // What the three colours are stands once, beside the rows of amounts.
+    expect(screen.getByTestId("month-picture")).toHaveTextContent(/^Left overPersonalBills/);
   });
 
   it("the shown week lists its paychecks, its bills with the desktop's lines and its personal items", () => {
@@ -278,7 +289,7 @@ describe("the month picker", () => {
     const weeks = modelOf({ year: 2026, month: 9 }).weeks;
     expect(weeks[3].cash.allowance).toBeLessThan(0);
 
-    // The picture says it before the week is picked: a minus above the bar, and the line where the paycheck ended.
+    // The picture says it before the week is picked: a minus under the bar, and the line where the paycheck ended.
     expect(bars().map((bar) => within(bar).getByTestId("pay-week-left").textContent!.startsWith("-$"))).toEqual(weeks.map((week) => week.cash.allowance < 0));
     expect(bars().map((bar) => within(bar).queryByTestId("pay-week-paycheck-line") !== null)).toEqual(weeks.map((week) => week.cash.allowance < 0));
     expect(barOf("P4")).toHaveAccessibleName(/: short by \$/);

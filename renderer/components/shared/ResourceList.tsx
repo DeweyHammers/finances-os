@@ -47,7 +47,7 @@ import AddIcon from "@mui/icons-material/Add";
 import SearchOutlinedIcon from "@mui/icons-material/SearchOutlined";
 import { FieldValues } from "react-hook-form";
 import { SIDER_BREAKPOINT } from "../../lib/constants";
-import { UI, cardSx, moneySx } from "../../lib/ui";
+import { UI, cardSx, moneySx, rowActionSx, rowDeleteSx } from "../../lib/ui";
 
 // ── What a cell of these tables looks like (the callers' renderers use them,
 //    so the four pages cannot drift apart) ──
@@ -292,13 +292,11 @@ export const ResourceList: FC<ResourceListProps> = ({
         width: 100,
         renderCell: (params) => {
           const name = String(params.row?.name ?? "").trim() || itemName;
-          // 36px buttons, grey at rest (the theme's IconButton); the bin
-          // turns rose under the pointer. The `data-testid`s are the filled
-          // icons' names on purpose: scripts/demo finds a row's pencil by it.
-          const buttonSx = { width: 36, height: 36, color: UI.textSecondary };
+          // The `data-testid`s are the filled icons' names on purpose:
+          // scripts/demo finds a row's pencil by it.
           return (
             <Box sx={{ display: "flex", justifyContent: "flex-end", alignItems: "center", height: "100%" }}>
-              <IconButton aria-label={`Edit ${name}`} onClick={() => showEdit(params.row.id)} sx={buttonSx}>
+              <IconButton aria-label={`Edit ${name}`} onClick={() => showEdit(params.row.id)} sx={rowActionSx}>
                 <EditOutlinedIcon data-testid="EditIcon" sx={{ fontSize: 18 }} />
               </IconButton>
               <IconButton
@@ -307,7 +305,7 @@ export const ResourceList: FC<ResourceListProps> = ({
                   setDeleteName(name);
                   setDeleteId(params.row.id);
                 }}
-                sx={{ ...buttonSx, "&:hover": { color: UI.negative, bgcolor: UI.negativeSoft } }}
+                sx={rowDeleteSx}
               >
                 <DeleteOutlineIcon data-testid="DeleteIcon" sx={{ fontSize: 18 }} />
               </IconButton>
@@ -361,7 +359,6 @@ export const ResourceList: FC<ResourceListProps> = ({
       title={title}
       note={note}
       fill
-      maxWidth={1280}
       actions={
         <>
           {/* 260px, or the whole row on a phone where the title row has wrapped. */}

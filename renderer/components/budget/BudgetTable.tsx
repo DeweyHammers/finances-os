@@ -9,7 +9,7 @@
  *     an item coming from a subsection or another group: it lands first in
  *     that group (rules in plan-drag.ts).
  *   - Group/subsection expand/collapse state (persisted only in-memory).
- *   - Row action affordances (edit/delete on hover) and confirm-delete dialogs.
+ *   - Row action affordances (edit/delete at the right end) and confirm-delete dialogs.
  *
  * Data flows in via `propGroups` from BudgetPage; user gestures fire mutations
  * through Refine's useUpdate/useDelete, and the parent's data queries drive
@@ -32,11 +32,11 @@ import { ConfirmDeleteDialog } from "../shared/ConfirmDeleteDialog";
 import { EditSubsectionModal } from "./EditSubsectionModal";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import KeyboardArrowRightIcon from "@mui/icons-material/KeyboardArrowRight";
-import { UI, cardSx, ghostButtonSx, pillSx, thinScrollSx } from "../../lib/ui";
+import { UI, cardSx, ghostButtonSx, pillSx, rowActionSx, rowDeleteSx, thinScrollSx } from "../../lib/ui";
 import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
 import AddIcon from "@mui/icons-material/Add";
-import DeleteIcon from "@mui/icons-material/Delete";
-import EditIcon from "@mui/icons-material/Edit";
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutlineOutlined";
+import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import MoneyOffIcon from "@mui/icons-material/MoneyOff";
 import CheckBoxIcon from "@mui/icons-material/CheckBox";
@@ -114,14 +114,21 @@ export type { BillPaymentRef, BudgetItem, BudgetSubsection, BudgetGroup };
 
 /**
  * The three columns every line of the Plan shares (group header, subsection
- * header, envelope): the name, the line's buttons, the amount. The buttons
- * come BEFORE the amount so the amounts end at the card's right edge, in one
- * column down the page.
+ * header, envelope): the name, the amount, and the line's edit and delete
+ * buttons at the right end, as in the Bills and Personal lists. The last two
+ * have fixed widths, also where a line has no button, so the amounts stand in
+ * one column down the page and the pencils and bins in two of their own.
+ * (Until Dec 29 2026 the buttons stood between the name and the amount, which
+ * left them floating in the middle of the row; user report.)
  */
-const PLAN_COLUMNS = { xs: "minmax(0, 1fr) auto 88px", sm: "minmax(0, 1fr) auto 112px" };
-// A group's header on a phone-wide window: name and total on the first line,
-// the Item / Subsection buttons on a line of their own under them.
-const PLAN_HEADER_COLUMNS = { xs: "minmax(0, 1fr) auto", sm: PLAN_COLUMNS.sm };
+const PLAN_COLUMNS = { xs: "minmax(0, 1fr) 88px 72px", sm: "minmax(0, 1fr) 112px 72px" };
+// A group's header has its Item / Subsection buttons between the name and the
+// total; on a phone-wide window they get a line of their own under them.
+const PLAN_HEADER_COLUMNS = { xs: PLAN_COLUMNS.xs, sm: "minmax(0, 1fr) auto 112px 72px" };
+/** A line's right padding: a little less than its left, because the buttons bring their own. */
+const PLAN_PADDING_RIGHT = { xs: 1, sm: 1.5 };
+/** The box of a line's buttons: the pencil first, so a line without a bin keeps its pencil in the column. */
+const planActionsSx = { display: "flex", justifyContent: "flex-start", alignItems: "center" } as const;
 
 export interface BillRef {
   id: string;
@@ -624,20 +631,6 @@ export const BudgetTable = ({
                         Subsection
                       </Button>
                     )}
-                    {/* A group can be deleted only once it is empty. */}
-                    {!groupHasContent && (
-                      <IconButton
-                        size="small"
-                        aria-label={`Delete group ${group.name}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setPendingDeleteGroup(group);
-                        }}
-                        sx={{ color: UI.negative }}
-                      >
-                        <DeleteIcon sx={{ fontSize: 16 }} />
-                      </IconButton>
-                    )}
                   </Box>
                   <Typography
                     sx={{
@@ -651,6 +644,22 @@ export const BudgetTable = ({
                   >
                     {formatMoney(totals.available)}
                   </Typography>
+                  {/* A group can be deleted only once it is empty. Its bin
+                      stands under the other lines' bins, hence flex-end. */}
+                  <Box sx={{ ...planActionsSx, justifyContent: "flex-end", gridColumn: { xs: 3, sm: "auto" }, gridRow: { xs: 1, sm: "auto" } }}>
+                    {!groupHasContent && (
+                      <IconButton
+                        aria-label={`Delete group ${group.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPendingDeleteGroup(group);
+                        }}
+                        sx={rowDeleteSx}
+                      >
+                        <DeleteOutlineIcon data-testid="DeleteIcon" sx={{ fontSize: 18 }} />
+                      </IconButton>
+                    )}
+                  </Box>
                 </GroupHeaderRow>
 
                 <Collapse in={open}>
@@ -675,7 +684,7 @@ export const BudgetTable = ({
                               onAvailableClick={onAvailableClick}
                               onDelete={() => setPendingDeleteItem(item)}
                               onEdit={onEditItem}
-                onToggleNotCharged={onToggleNotCharged}
+                              onToggleNotCharged={onToggleNotCharged}
                             />
                           );
                         }
@@ -800,9 +809,10 @@ const GroupHeaderRow = ({
         display: "grid",
         gridTemplateColumns: PLAN_HEADER_COLUMNS,
         alignItems: "center",
-        columnGap: 2,
+        columnGap: { xs: 1, sm: 2 },
         rowGap: 1,
-        px: { xs: 1.5, sm: 2.5 },
+        pl: { xs: 1.5, sm: 2.5 },
+        pr: PLAN_PADDING_RIGHT,
         py: 1.5,
         minHeight: 60,
         bgcolor: highlighted ? UI.neutral : "transparent",
@@ -937,16 +947,14 @@ const SubsectionBlock = ({
           // Like an envelope's row: the drag handle sits in the left padding,
           // so the arrow stands exactly above the names of the items inside.
           pl: 0.25,
-          pr: { xs: 1.5, sm: 2.5 },
+          pr: PLAN_PADDING_RIGHT,
           minHeight: 48,
           borderTop: `1px solid ${UI.hairline}`,
           bgcolor: dropTarget ? UI.neutral : SUBSECTION_HEADER_TINT,
           boxShadow: dropTarget ? `inset 0 0 0 1px ${UI.hairlineStrong}` : "none",
           transition: "background-color 120ms, box-shadow 120ms",
           cursor: empty ? "default" : "pointer",
-          "&:hover .subsection-actions, &:hover .subsection-handle": {
-            opacity: 1,
-          },
+          "&:hover .subsection-handle": { opacity: 1 },
         }}
       >
         <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
@@ -987,46 +995,34 @@ const SubsectionBlock = ({
             {subsection.items.length} {subsection.items.length === 1 ? "item" : "items"}
           </Box>
         </Box>
-        <Box
-          className="subsection-actions"
-          sx={{
-            display: "flex",
-            justifyContent: "flex-end",
-            gap: 0.25,
-            opacity: 0,
-            transition: "opacity 120ms",
-            // Touch screens have no hover to reveal it: always visible there.
-            "@media (hover: none)": { opacity: 1 },
-          }}
-        >
+        <Typography sx={{ fontWeight: 600, fontSize: "0.875rem", color: UI.textSecondary, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
+          {formatMoney(subTotal)}
+        </Typography>
+        <Box sx={planActionsSx}>
           <IconButton
-            size="small"
             onClick={(e) => {
               e.stopPropagation();
               onEditSubsection();
             }}
             aria-label={`Edit subsection ${subsection.name}`}
-            sx={{ color: UI.textSecondary }}
+            sx={rowActionSx}
           >
-            <EditIcon sx={{ fontSize: 16 }} />
+            <EditOutlinedIcon data-testid="EditIcon" sx={{ fontSize: 18 }} />
           </IconButton>
+          {/* A subsection can be deleted only once it is empty. */}
           {subsection.items.length === 0 && (
             <IconButton
-              size="small"
               onClick={(e) => {
                 e.stopPropagation();
                 onDeleteSubsection();
               }}
               aria-label={`Delete subsection ${subsection.name}`}
-              sx={{ color: UI.negative }}
+              sx={rowDeleteSx}
             >
-              <DeleteIcon sx={{ fontSize: 16 }} />
+              <DeleteOutlineIcon data-testid="DeleteIcon" sx={{ fontSize: 18 }} />
             </IconButton>
           )}
         </Box>
-        <Typography sx={{ fontWeight: 600, fontSize: "0.875rem", color: UI.textSecondary, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
-          {formatMoney(subTotal)}
-        </Typography>
       </Box>
       <SortableContext
         items={open ? itemIds : []}
@@ -1102,8 +1098,9 @@ const formatItemDisplay = (
 
 // ── BudgetItemRow ──
 // Sortable row rendering one BudgetCategoryItem. The Available cell is the
-// primary interactive element — clicking opens MoveMoneyPopover. Drag handle
-// and hover actions (edit/delete) fade in on row hover.
+// primary interactive element — clicking opens MoveMoneyPopover. The edit and
+// delete buttons stand after it at the row's right end, always visible; the
+// drag handle and the "not charged" button fade in on row hover.
 const BudgetItemRow = ({
   item,
   bills,
@@ -1118,7 +1115,7 @@ const BudgetItemRow = ({
   // A bill's payment the vendor is not charging this time (a free month) can
   // be marked here; the Plan then treats it as settled — see
   // creditBillOccurrenceCents and BudgetPage.handleToggleNotCharged. The
-  // MoneyOff button is hover-revealed like the row actions, and stays visible
+  // MoneyOff button is hover-revealed like the drag handle, and stays visible
   // (teal) while a payment in this view is marked, so the mark is never
   // invisible.
   const [noChargeAnchor, setNoChargeAnchor] = useState<HTMLElement | null>(null);
@@ -1211,7 +1208,7 @@ const BudgetItemRow = ({
         // The drag handle sits in the row's left padding, so the names line
         // up with the group's name above them.
         pl: 0.25,
-        pr: { xs: 1.5, sm: 2.5 },
+        pr: PLAN_PADDING_RIGHT,
         minHeight: 52,
         borderTop: `1px solid ${UI.hairline}`,
         "&:hover": { bgcolor: "rgba(255,255,255,0.015)" },
@@ -1319,7 +1316,7 @@ const BudgetItemRow = ({
               <IconButton
                 size="small"
                 aria-label={`Payments of ${displayName} that are not charged`}
-                // Hover-revealed with the row actions unless something is marked.
+                // Hover-revealed unless something is marked.
                 className={markedPayments.length > 0 ? undefined : "item-actions"}
                 onClick={(e) => setNoChargeAnchor(e.currentTarget)}
                 sx={{
@@ -1371,42 +1368,21 @@ const BudgetItemRow = ({
           </>
         )}
       </Box>
-      <Box
-        className="item-actions"
-        sx={{
-          display: "flex",
-          justifyContent: "flex-end",
-          gap: 0.25,
-          opacity: 0,
-          transition: "opacity 120ms",
-          // Touch screens have no hover to reveal it: always visible there.
-          "@media (hover: none)": { opacity: 1 },
-        }}
-      >
-        {onEdit && (
-          <IconButton
-            size="small"
-            aria-label={`Edit ${displayName}`}
-            sx={{ color: UI.textSecondary }}
-            onClick={() => onEdit(item)}
-          >
-            <EditIcon sx={{ fontSize: 16 }} />
-          </IconButton>
-        )}
-        <IconButton
-          size="small"
-          aria-label={`Remove ${displayName}`}
-          sx={{ color: UI.negative }}
-          onClick={onDelete}
-        >
-          <DeleteIcon sx={{ fontSize: 16 }} />
-        </IconButton>
-      </Box>
       <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
         <AvailableCell
           cents={item.availableCents}
           onClick={(anchor) => onAvailableClick(item, anchor)}
         />
+      </Box>
+      <Box sx={planActionsSx}>
+        {onEdit && (
+          <IconButton aria-label={`Edit ${displayName}`} sx={rowActionSx} onClick={() => onEdit(item)}>
+            <EditOutlinedIcon data-testid="EditIcon" sx={{ fontSize: 18 }} />
+          </IconButton>
+        )}
+        <IconButton aria-label={`Remove ${displayName}`} sx={rowDeleteSx} onClick={onDelete}>
+          <DeleteOutlineIcon data-testid="DeleteIcon" sx={{ fontSize: 18 }} />
+        </IconButton>
       </Box>
     </Box>
   );

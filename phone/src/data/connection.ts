@@ -10,8 +10,9 @@
  * read and write is a request to the cloud. So its status is about the
  * connection, not about a sync:
  *
- *   notSetUp      no URL saved yet → the hint to open Settings
- *   connecting    a first check is running (cold start, or the Connect button)
+ *   notSetUp      no URL saved → the hint to open Settings
+ *   connecting    the app just started (the saved URL is still being read) or
+ *                 a first check is running (cold start, or the Connect button)
  *   connected     the last request succeeded
  *   offline       the last request failed → nothing can be written
  *   updateNeeded  the database's schema version is not this app's
@@ -172,12 +173,20 @@ const EMPTY_DATABASE =
 
 const NOT_SET_UP: ConnectionStatus = { state: "notSetUp", configured: false, host: null, lastOkAt: null, lastError: null, gate: null, checking: false };
 
+/**
+ * What the app shows until start() has read the phone's storage. That read
+ * takes a moment on a cold start, and nobody knows yet whether a database is
+ * set up: starting on NOT_SET_UP flashed "Connect to your database" at a user
+ * who had connected long ago (user report, Dec 29 2026).
+ */
+const STARTING: ConnectionStatus = { ...NOT_SET_UP, state: "connecting" };
+
 export class Connection {
   private readonly storage: SettingsStorage;
   private readonly open: ConnectionDeps["open"];
   private readonly now: () => number;
 
-  private status: ConnectionStatus = NOT_SET_UP;
+  private status: ConnectionStatus = STARTING;
   private readonly listeners = new Set<() => void>();
 
   private settings: SavedSettings | null = null;
@@ -219,7 +228,9 @@ export class Connection {
   /** App start: read the saved settings and, when there are any, check the database. */
   start(): Promise<void> {
     return this.serial(async () => {
-      const saved = await this.storage.load();
+      // Storage that cannot be read counts as "nothing saved": the hint to open
+      // Settings is something the user can act on, an endless "Connecting…" is not.
+      const saved = await this.storage.load().catch(() => null);
       if (!saved) {
         this.set(NOT_SET_UP);
         return;

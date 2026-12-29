@@ -474,17 +474,20 @@ export const AccountLedger = ({ accountId }: AccountLedgerProps) => {
 
   if (accountQuery.isLoading) {
     return (
-      <Box sx={{ display: "flex", justifyContent: "center", p: 8 }}>
-        <CircularProgress />
-      </Box>
+      // The name is what is being loaded: a blank title keeps its line.
+      <Page title={"\u00a0"} fill>
+        <Box sx={{ display: "flex", justifyContent: "center", p: 8 }}>
+          <CircularProgress />
+        </Box>
+      </Page>
     );
   }
 
   if (!account) {
     return (
-      <Box sx={{ p: 4 }}>
+      <Page title="Account">
         <Typography sx={{ color: UI.textSecondary }}>Account not found.</Typography>
-      </Box>
+      </Page>
     );
   }
 
