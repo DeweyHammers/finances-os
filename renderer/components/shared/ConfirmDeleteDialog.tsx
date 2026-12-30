@@ -14,6 +14,11 @@
  * vertical paddings with "&&"). The confirm button is the theme's rose
  * (`color="error"`): rose is delete.
  *
+ * Its words stay put while it closes: most callers make them from the thing
+ * that is to be deleted ("Remove "Rent" from the budget?") and forget that
+ * thing to close the dialog, which would read "Remove "undefined"" for the
+ * length of the fade (lib/use-last-shown.ts).
+ *
  * The dialog's outer box has NO padding of its own (it had `p: 1` until Nov 25
  * 2026): a padded box left a frame of the form colour around the button band.
  */
@@ -29,6 +34,7 @@ import {
 } from "@mui/material";
 import { CancelButton } from "./CancelButton";
 import { UI } from "../../lib/ui";
+import { useLastShown } from "../../lib/use-last-shown";
 
 interface ConfirmDeleteDialogProps {
   open: boolean;
@@ -46,31 +52,35 @@ export const ConfirmDeleteDialog: FC<ConfirmDeleteDialogProps> = ({
   confirmLabel = "Delete",
   onConfirm,
   onClose,
-}) => (
-  <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
-    <DialogTitle
-      sx={{
-        bgcolor: "transparent",
-        borderBottom: "none",
-        fontSize: "1rem",
-        fontWeight: 600,
-        px: 3,
-        "&&&": { pt: 3, pb: 0 },
-      }}
-    >
-      {title}
-    </DialogTitle>
-    <DialogContent sx={{ px: 3, "&&&": { pt: 1, pb: 3 } }}>
-      <DialogContentText sx={{ color: UI.textSecondary, fontSize: "0.875rem", lineHeight: 1.5 }}>
-        {description}
-      </DialogContentText>
-    </DialogContent>
-    {/* px 3: the buttons end where the title and the text start (24px). */}
-    <DialogActions sx={{ px: 3, gap: 0.25 }}>
-      <CancelButton onClick={onClose} />
-      <Button onClick={onConfirm} variant="contained" color="error">
-        {confirmLabel}
-      </Button>
-    </DialogActions>
-  </Dialog>
-);
+}) => {
+  const words = { title, description, confirmLabel };
+  const shown = useLastShown(open ? words : null) ?? words;
+  return (
+    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
+      <DialogTitle
+        sx={{
+          bgcolor: "transparent",
+          borderBottom: "none",
+          fontSize: "1rem",
+          fontWeight: 600,
+          px: 3,
+          "&&&": { pt: 3, pb: 0 },
+        }}
+      >
+        {shown.title}
+      </DialogTitle>
+      <DialogContent sx={{ px: 3, "&&&": { pt: 1, pb: 3 } }}>
+        <DialogContentText sx={{ color: UI.textSecondary, fontSize: "0.875rem", lineHeight: 1.5 }}>
+          {shown.description}
+        </DialogContentText>
+      </DialogContent>
+      {/* px 3: the buttons end where the title and the text start (24px). */}
+      <DialogActions sx={{ px: 3, gap: 0.25 }}>
+        <CancelButton onClick={onClose} />
+        <Button onClick={onConfirm} variant="contained" color="error">
+          {shown.confirmLabel}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+};

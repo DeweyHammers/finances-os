@@ -19,6 +19,7 @@ import {
   Typography,
 } from "@mui/material";
 import { useCreate } from "@refinedev/core";
+import { useLastShown } from "../../lib/use-last-shown";
 import { CancelButton } from "../shared/CancelButton";
 import { DialogHeader } from "../shared/DialogHeader";
 import { FORM_DIALOG_ACTIONS_SX, FORM_DIALOG_WIDTH, savingButtonSx } from "../shared/form-dialog";
@@ -41,6 +42,10 @@ export const AddSubsectionModal = ({
   const [name, setName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const { mutate: createSubsection } = useCreate();
+  // The Plan page forgets the group the moment this closes. The line that
+  // names it has to stay until the dialog has faded out: without it the dialog
+  // got shorter while it was still on screen (user report, Dec 29 2026).
+  const shownGroupName = useLastShown(groupName);
 
   useEffect(() => {
     if (open) {
@@ -91,9 +96,9 @@ export const AddSubsectionModal = ({
           variant="outlined"
           slotProps={{ inputLabel: { shrink: true } }}
         />
-        {groupName && (
+        {shownGroupName && (
           <Typography sx={{ mt: 2, fontSize: "0.8125rem", color: "text.secondary" }}>
-            In the group {groupName}. Drag items into it once it is there.
+            In the group {shownGroupName}. Drag items into it once it is there.
           </Typography>
         )}
       </DialogContent>

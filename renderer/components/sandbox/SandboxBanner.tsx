@@ -73,9 +73,9 @@ export const SandboxBanner = () => {
           alignItems: "center",
           flexWrap: "wrap",
           gap: 1.5,
-          // The page's own side padding from `md` up, so the words start
-          // where the page's title does.
-          px: { xs: 2, sm: 3, md: 5 },
+          // The desk's frame + the panel's edge and padding (lib/ui.ts →
+          // pageSx, pagePanelSx), so the words start where the page's title does.
+          px: { xs: "21px", sm: "33px", md: "45px" },
           py: 1.25,
           bgcolor: UI.warningGround,
           borderBottom: `1px solid ${UI.warningBorder}`,

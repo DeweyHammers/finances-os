@@ -47,7 +47,7 @@ import { useAccounts, useCategoryNames, usePayees, useTransactions } from "../..
 import { rowKind, type RowKind, type TransactionRow } from "../../data/transaction-form";
 import { SCREEN_GAP, amountSx, nameSx, oneLineSx, phoneCardSx, subSx } from "../../ui";
 import { useBackHandler } from "../../use-android-back";
-import { useLastShown } from "../../use-last-shown";
+import { useLastShown } from "../../../../renderer/lib/use-last-shown";
 import { balanceColor } from "./AccountsScreen";
 import { InboxBlock } from "./InboxBlock";
 

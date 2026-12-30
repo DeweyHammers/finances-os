@@ -390,9 +390,12 @@ export function OverviewPage() {
     splitsQuery.isLoading
   ) {
     return (
-      <Box sx={{ display: "flex", justifyContent: "center", p: 8 }}>
-        <CircularProgress size={36} thickness={4} />
-      </Box>
+      // `fill` as below: the panel has the same height before and after.
+      <Page title="Overview" fill={OVERVIEW_FILL}>
+        <Box sx={{ display: "flex", justifyContent: "center", p: 8 }}>
+          <CircularProgress size={36} thickness={4} />
+        </Box>
+      </Page>
     );
   }
 
@@ -421,7 +424,7 @@ export function OverviewPage() {
   // broken dashboard. The yearly costs still render — they don't depend on income.
   if (!primaryIncome) {
     return (
-      <Page title="Overview" maxWidth={1280}>
+      <Page title="Overview">
         <Box
           sx={{
             ...cardSx,
@@ -485,7 +488,6 @@ export function OverviewPage() {
       // The page stands still (and its lists scroll inside their cards) only
       // in a window with room for that; see OVERVIEW_FILL.
       fill={OVERVIEW_FILL}
-      maxWidth={1480}
       actions={
         <>
           {/* The month: one bordered control, arrows either side of the name. */}

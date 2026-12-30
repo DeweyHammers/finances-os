@@ -237,8 +237,10 @@ const SiderContent = ({ onAddAccount, onEditAccount }: SiderContentProps) => {
         Finances OS
       </Box>
 
-      <NavLeaf href="/Overview" label="Overview" icon={<SpaceDashboardIcon />} />
+      {/* The Plan first: it is the page the app opens on (app/page.tsx), as on
+          the phone's tabs (user request, Dec 29 2026). */}
       <NavLeaf href="/Plan" label="Plan" icon={<PieChartIcon />} />
+      <NavLeaf href="/Overview" label="Overview" icon={<SpaceDashboardIcon />} />
       <NavLeaf href="/Statistics" label="Statistics" icon={<InsightsIcon />} />
 
       {/* Cash: the total of every open account, then each account with its
@@ -354,9 +356,10 @@ const siderSurfaceSx = {
   px: 1.5,
   py: 2.5,
   gap: "2px",
-  bgcolor: UI.sider,
+  // The desk itself: the page's panel stands out from it, so there is no line
+  // between the sidebar and the main area.
+  bgcolor: UI.desk,
   backgroundImage: "none",
-  borderRight: `1px solid ${UI.hairline}`,
   display: "flex",
   flexDirection: "column",
   overflowY: "auto",

@@ -10,10 +10,10 @@
  * Dec 2026). Now:
  *
  *   - the MONTH PICTURE, always there: what the month leaves over, large, and
- *     one tall bar per pay week (shared/PayWeekBars.tsx: bills, personal, what
- *     is left). It took the place of a row of small tiles plus a "Spent of
- *     each paycheck" list, which said the same thing twice and neither of
- *     them at a glance;
+ *     one tall bar per pay week with its three amounts under it
+ *     (shared/PayWeekBars.tsx: what is left, personal, bills). It took the
+ *     place of a row of small tiles plus a "Spent of each paycheck" list,
+ *     which said the same thing twice and neither of them at a glance;
  *   - under it a switch for the details: "One week" (the default): the picked
  *     week as a small statement, and its bills and personal items as two
  *     lists; "Whole month": every week as a column of the same lists;
@@ -37,10 +37,13 @@ import { personalCardSubtitle, splitPersonalSubtitle } from "../../lib/overview-
 import { formatDollars, formatMoney, fromCents } from "../../lib/cents";
 import { UI, HAIRLINE_BORDER, cardSx, cardHeadSx, rowSx, subLineSx, thinScrollSx } from "../../lib/ui";
 import { tooltipStyleProps, TooltipBody, TooltipTitle } from "../../lib/tooltip-styles";
-import { PayWeekBars, PayWeekLegend, customLabelOf } from "../shared/PayWeekBars";
+import { PayWeekBars, customLabelOf } from "../shared/PayWeekBars";
 
 /** Wide enough for the week view's three columns, and for the month's number beside its bars. */
 const WIDE = "@media (min-width: 1200px)";
+
+/** At WIDE the month's number stands above the names of the bars' colours, in one column this wide. */
+const MONTH_COLUMN = 210;
 
 /**
  * The window is big enough for the page to stand still while its lists scroll:
@@ -204,8 +207,8 @@ const StatementRow = ({ label, note, amount, color }: { label: ReactNode; note?:
 
 /**
  * The picked week as a small statement: what is left over, then where it
- * comes from, line by line and to the cent. (The bars above it round to whole
- * dollars; the exact amounts are here.)
+ * comes from, line by line: the paychecks by name, bills, personal items and
+ * the weekly target.
  */
 const WeekSummary = ({ week, targetCents }: { week: OverviewWeek; targetCents: number }) => {
   const { cash, period } = week;
@@ -318,38 +321,37 @@ export const OverviewBoard = ({ model, targetCents, monthName, yearly }: Overvie
           ...cardSx,
           flexShrink: 0,
           display: "grid",
-          // The month's own number beside the bars; above them in a window
-          // where that would push the last pay week out of sight.
           gridTemplateColumns: "minmax(0, 1fr)",
-          [WIDE]: { gridTemplateColumns: "210px minmax(0, 1fr)" },
-          columnGap: 2,
-          rowGap: 1.5,
+          rowGap: 1,
           p: 1.5,
         }}
       >
-        <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", justifyContent: "space-between", gap: 1.5, px: 1, py: 1.25, minWidth: 0, [WIDE]: { flexDirection: "column", alignItems: "flex-start" } }}>
-          <Box>
-            <Box sx={{ color: UI.textSecondary }}>{monthName} leaves</Box>
-            <Box
-              data-testid="overview-month-surplus"
-              sx={{ fontSize: "2rem", fontWeight: 700, letterSpacing: "-0.03em", lineHeight: 1.25, color: model.monthSurplus < 0 ? UI.negative : UI.positive }}
-            >
-              {formatDollars(model.monthSurplus)}
-            </Box>
-            <Box sx={{ color: UI.textSecondary, fontSize: "0.8125rem" }}>after bills and personal items</Box>
+        {/* The month's own number. In a small window it stands above the bars.
+            In a wide one both lie in the same grid cell: the picture leaves
+            the top of its first column empty, and the number fills it. */}
+        <Box sx={{ px: 1, pt: 1.25, minWidth: 0, [WIDE]: { gridArea: "1 / 1", zIndex: 2, justifySelf: "start", alignSelf: "start", width: MONTH_COLUMN } }}>
+          <Box sx={{ color: UI.textSecondary }}>{monthName} leaves</Box>
+          <Box
+            data-testid="overview-month-surplus"
+            sx={{ fontSize: "2rem", fontWeight: 700, letterSpacing: "-0.03em", lineHeight: 1.25, color: model.monthSurplus < 0 ? UI.negative : UI.positive }}
+          >
+            {formatDollars(model.monthSurplus)}
           </Box>
-          <PayWeekLegend stackedAt={WIDE} />
+          <Box sx={{ color: UI.textSecondary, fontSize: "0.8125rem" }}>after bills and personal items</Box>
         </Box>
-        <PayWeekBars
-          weeks={model.weeks}
-          // Only the "One week" view is about one of them.
-          pickedKey={mode === "week" && week ? week.period.key : null}
-          onPick={(periodKey) => {
-            setPicked(model.weeks.findIndex((candidate) => candidate.period.key === periodKey));
-            setMode("week");
-          }}
-          target={fromCents(targetCents)}
-        />
+        <Box sx={{ minWidth: 0, [WIDE]: { gridArea: "1 / 1" } }}>
+          <PayWeekBars
+            weeks={model.weeks}
+            // Only the "One week" view is about one of them.
+            pickedKey={mode === "week" && week ? week.period.key : null}
+            onPick={(periodKey) => {
+              setPicked(model.weeks.findIndex((candidate) => candidate.period.key === periodKey));
+              setMode("week");
+            }}
+            target={fromCents(targetCents)}
+            wideLabels={{ media: WIDE, width: MONTH_COLUMN }}
+          />
+        </Box>
       </Box>
 
       {/* A split-monthly item the month has no room for shrinks in the weeks above: say by how much. */}
@@ -448,7 +450,7 @@ export const OverviewBoard = ({ model, targetCents, monthName, yearly }: Overvie
                   [OVERVIEW_FILL]: { alignSelf: "start", maxHeight: "100%" },
                 }}
               >
-                <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", columnGap: 1, px: 2, py: 1.375, flexShrink: 0 }}>
+                <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", columnGap: 0.5, px: 2, py: 1.375, flexShrink: 0 }}>
                   <Box component="span" sx={{ fontWeight: 600 }}>
                     Week {w.period.index + 1}
                   </Box>

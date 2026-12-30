@@ -130,6 +130,7 @@ describe("phone data path against the sync mock (Hrana over HTTP)", () => {
   it("an empty cloud database is refused and stays empty", async () => {
     const storage = memoryStorage();
     const connection = new Connection({ storage, open: openTurso });
+    await connection.start(); // as the app does before anything can be pressed
     await expect(connection.connect(cloud.url, TOKEN)).rejects.toThrow("This database has no Finances OS data yet.");
     expect(storage.saved).toBeNull();
     expect(connection.getStatus().state).toBe("notSetUp");

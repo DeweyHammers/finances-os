@@ -45,6 +45,7 @@ import PieChartIcon from "@mui/icons-material/PieChart";
 import InsightsIcon from "@mui/icons-material/Insights";
 import StorefrontIcon from "@mui/icons-material/Storefront";
 import { API_URL } from "../lib/api-url";
+import { UI } from "../lib/ui";
 // The MUI theme lives in ./theme so the phone app (phone/src) imports the same one.
 import { theme } from "./theme";
 import { SandboxProvider } from "../components/sandbox/SandboxContext";
@@ -277,9 +278,10 @@ function App({ children }: { children: ReactNode }) {
           childrenBoxProps={{
             // No padding of the layout's own (Refine's default is up to 24px):
             // every page brings its gutters with the shared <Page> frame
-            // (components/shared/Page.tsx), and a page that fills the window
-            // needs this box's full height.
-            sx: { overflowY: "auto", overflowX: "hidden", p: 0 },
+            // (components/shared/Page.tsx), whose panel takes this box's full
+            // height (less the sandbox strip's: hence the column). The ground
+            // is the sidebar's: the desk that the page's panel lies on.
+            sx: { overflowY: "auto", overflowX: "hidden", p: 0, bgcolor: UI.desk, display: "flex", flexDirection: "column" },
           }}
         >
           {/* Amber "you're on a copy" strip; renders nothing unless a
@@ -346,6 +348,10 @@ export function Providers({ children }: { children: ReactNode }) {
                     height: "8px",
                   },
                   "*::-webkit-scrollbar-track": {
+                    background: "transparent",
+                  },
+                  // Where two bars meet: a white square without this.
+                  "*::-webkit-scrollbar-corner": {
                     background: "transparent",
                   },
                   "*::-webkit-scrollbar-thumb": {

@@ -6,8 +6,11 @@
  * Dec 23 2026, after he asked for "a modern financial app with dark colours
  * and really clean UI styles"):
  *
- *   - A neutral GRAPHITE ground, no blue in it: the window, a shade darker for
- *     the sidebar, a lighter CARD for anything that groups content, and a
+ *   - A neutral GRAPHITE ground, no blue in it. On the desktop there are four
+ *     steps: the DESK (the sidebar and the frame around a page), the page's
+ *     own PANEL on it (the canvas colour, behind the title and everything
+ *     under it; user request, Dec 29 2026), a lighter CARD for anything that
+ *     groups content, and a
  *     slightly darker INSET for a block that lies inside a card (a form
  *     section, a dialog's title and button bands, a table's head).
  *   - Mint means MONEY THAT IS THERE and nothing else: an envelope with money
@@ -34,9 +37,15 @@
 
 export const UI = {
   // ── Grounds ──
-  /** The window. Also the phone's splash and icon background: phone/assets/README.md. */
+  /** A page's panel (pagePanelSx) and the phone's whole ground. Also the phone's splash and icon background: phone/assets/README.md. */
   canvas: "#15161a",
-  /** The sidebar (and the phone's tab bar): a shade under the canvas. */
+  /**
+   * The desktop's desk: the sidebar and the frame around a page's panel, one
+   * dark ground without a line between them. Dark enough for the panel on it
+   * to be SEEN as one (with the tab bar's shade it was not).
+   */
+  desk: "#0c0d0f",
+  /** The phone's tab bar: a shade under the canvas. */
   sider: "#111215",
   /** A card: a page's panel, a section, a list, a bank's card. */
   surface: "#1c1d22",
@@ -277,13 +286,31 @@ export const pageTitleNoteSx = {
   color: UI.textSecondary,
 } as const;
 
-/** The padding of a page inside the main area, and the gap between its blocks. */
+/** The frame of the desk that stays visible around a page's panel. */
 export const pageSx = {
   display: "flex",
   flexDirection: "column",
-  gap: 2.5,
-  px: { xs: 2, sm: 3, md: 5 },
-  py: { xs: 2, md: 4 },
+  p: { xs: 1, sm: 1.5, md: 2 },
+  minWidth: 0,
+} as const;
+
+/**
+ * The panel every page of the desktop app lies on: one large ground behind the
+ * title and everything under it (user request, Dec 29 2026: "a larger
+ * background around the Title and Table … for all pages"). Its colour is the
+ * canvas, a step under the cards, so the cards on it look as they always did;
+ * what makes it a panel is the darker desk around it.
+ */
+export const pagePanelSx = {
+  display: "flex",
+  flexDirection: "column",
+  px: { xs: 1.5, sm: 2.5, md: 3.5 },
+  // No bottom padding here: <Page> ends its content with that space instead,
+  // or a page that is taller than the panel would scroll to a flush end.
+  pt: { xs: 2, md: 3.5 },
+  bgcolor: UI.canvas,
+  border: HAIRLINE_BORDER,
+  borderRadius: "16px",
   minWidth: 0,
 } as const;
 
@@ -307,6 +334,15 @@ export const ghostButtonSx = {
   whiteSpace: "nowrap",
   "&:hover": { color: UI.text, borderColor: UI.textMuted, bgcolor: UI.hover },
 } as const;
+
+/**
+ * The edit and delete buttons at the RIGHT END of a row, after its amount: the
+ * four lists and the Plan. 36px, outlined icons (18px), always there and grey
+ * at rest; the bin turns rose under the pointer. One look and one place on
+ * every page (user request, Dec 29 2026: the Plan had them left of the amounts).
+ */
+export const rowActionSx = { width: 36, height: 36, color: UI.textSecondary } as const;
+export const rowDeleteSx = { ...rowActionSx, "&:hover": { color: UI.negative, bgcolor: UI.negativeSoft } } as const;
 
 /**
  * A scrolling list inside a card. Its thin, dark bar is the app's own (the

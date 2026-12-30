@@ -63,7 +63,7 @@ import { useWriter } from "../../data/queries";
 import { useInbox } from "../../data/use-inbox";
 import { amountSx, chevronSx, countPillSx, nameSx, oneLineSx, phoneCardSx, subSx } from "../../ui";
 import { useBackHandler } from "../../use-android-back";
-import { useLastShown } from "../../use-last-shown";
+import { useLastShown } from "../../../../renderer/lib/use-last-shown";
 
 /** How many rows show before "Show all". */
 const FIRST_ROWS = 4;
