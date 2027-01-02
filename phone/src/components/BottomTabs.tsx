@@ -5,7 +5,7 @@
  * the first complete APK: the Plan is what gets looked at most on the phone).
  * They are the phone's only navigation: there is no sidebar.
  *
- * The open tab is white, the others grey. A tab can carry a small amber count
+ * The open tab is bright, the others grey. A tab can carry a small amber count
  * on its icon (`counts`): the Cash tab shows how many bank transactions wait
  * for a Plan item, so it is seen from whichever tab is open — the start page
  * included.

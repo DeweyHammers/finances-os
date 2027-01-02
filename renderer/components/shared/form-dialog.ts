@@ -42,7 +42,7 @@ export const formNoun = (title: string): string => title.toLowerCase();
 /**
  * A toggle group that fills its row with equal segments ("Weekly | Bi-Weekly",
  * the seven weekdays). The look of a segment — edge, grey words, the picked
- * one on the neutral ground in white — is the theme's MuiToggleButton; this
+ * one on the neutral ground in the text colour — is the theme's MuiToggleButton; this
  * only lays them out: 40px high like a button, and free to shrink so seven
  * of them fit a phone-width dialog.
  */

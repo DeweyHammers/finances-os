@@ -815,9 +815,11 @@ const GroupHeaderRow = ({
         pr: PLAN_PADDING_RIGHT,
         py: 1.5,
         minHeight: 60,
-        bgcolor: highlighted ? UI.neutral : "transparent",
+        // A lighter band, so where one group ends and the next begins is seen at
+        // a glance (user report, Jan 2 2027: the Plan's colours ran together).
+        bgcolor: highlighted ? UI.pickedGround : UI.band,
         // An inset ring instead of a border, so the row does not change size.
-        boxShadow: highlighted ? `inset 0 0 0 1px ${UI.hairlineStrong}` : "none",
+        boxShadow: highlighted ? `inset 0 0 0 1px ${UI.pickedBorder}` : "none",
         // Follows the card's corners (the card itself does not clip).
         borderRadius: open ? "13px 13px 0 0" : "13px",
         cursor: "pointer",
@@ -950,8 +952,8 @@ const SubsectionBlock = ({
           pr: PLAN_PADDING_RIGHT,
           minHeight: 48,
           borderTop: `1px solid ${UI.hairline}`,
-          bgcolor: dropTarget ? UI.neutral : SUBSECTION_HEADER_TINT,
-          boxShadow: dropTarget ? `inset 0 0 0 1px ${UI.hairlineStrong}` : "none",
+          bgcolor: dropTarget ? UI.pickedGround : SUBSECTION_HEADER_TINT,
+          boxShadow: dropTarget ? `inset 0 0 0 1px ${UI.pickedBorder}` : "none",
           transition: "background-color 120ms, box-shadow 120ms",
           cursor: empty ? "default" : "pointer",
           "&:hover .subsection-handle": { opacity: 1 },
@@ -1211,7 +1213,7 @@ const BudgetItemRow = ({
         pr: PLAN_PADDING_RIGHT,
         minHeight: 52,
         borderTop: `1px solid ${UI.hairline}`,
-        "&:hover": { bgcolor: "rgba(255,255,255,0.015)" },
+        "&:hover": { bgcolor: UI.hover },
         "&:hover .item-handle, &:hover .item-actions": { opacity: 1 },
       }}
     >

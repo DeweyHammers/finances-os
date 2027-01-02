@@ -6,16 +6,20 @@
  * Dec 23 2026, after he asked for "a modern financial app with dark colours
  * and really clean UI styles"):
  *
- *   - A neutral GRAPHITE ground, no blue in it. On the desktop there are four
- *     steps: the DESK (the sidebar and the frame around a page), the page's
- *     own PANEL on it (the canvas colour, behind the title and everything
- *     under it; user request, Dec 29 2026), a lighter CARD for anything that
- *     groups content, and a
- *     slightly darker INSET for a block that lies inside a card (a form
- *     section, a dialog's title and button bands, a table's head).
+ *   - A GRAPHITE ground. On the desktop there are five steps: the DESK (the
+ *     sidebar and the frame around a page), the page's own PANEL on it (the
+ *     canvas colour, behind the title and everything under it; user request,
+ *     Dec 29 2026), a lighter CARD for anything that groups content, a darker
+ *     INSET for a block that lies inside a card (a form section, a dialog's
+ *     title and button bands, a table's head), and a lighter BAND for the head
+ *     of a card whose rows follow right under it (a Plan group).
+ *     The steps are wide on purpose, and cards and lines lean a little blue
+ *     (Jan 2 2027, user report: "a lot of the colors run into each other"): on
+ *     the first build a card, an inset and a hovered row were three to five
+ *     shades apart and read as one. Keep at least that distance.
  *   - Mint means MONEY THAT IS THERE and nothing else: an envelope with money
  *     in it, what a pay week leaves over, "in step" with the bank. What you
- *     can CLICK or have PICKED is the light `action` colour: the main button,
+ *     can CLICK or have PICKED is the ice-blue `action` colour: the main button,
  *     a switch that is on, the chosen chip, a focused field. (On the first
  *     build mint did both jobs, and a Plan page had so much of it that
  *     nothing stood out; the user had it split the same day.) Everything else
@@ -48,39 +52,43 @@ export const UI = {
   /** The phone's tab bar: a shade under the canvas. */
   sider: "#111215",
   /** A card: a page's panel, a section, a list, a bank's card. */
-  surface: "#1c1d22",
+  surface: "#20232c",
   /** A block INSIDE a card: a form section, a tile, a table's head, a dialog's bands. */
-  raised: "#18191d",
+  raised: "#181a21",
+  /** The head of a card whose rows follow right under it: a Plan group. Lighter than the card. */
+  band: "#2d3342",
   /** A row or a card under the pointer; the sidebar's current page. */
-  hover: "#1f2026",
+  hover: "#292d38",
   /** Dialogs, menus and popovers (the theme's `background.paper`). */
-  overlay: "#1c1d22",
+  overlay: "#232731",
   /** A neutral pill or chip; the track of a meter. */
-  neutral: "#24252b",
+  neutral: "#303644",
   /** The dimmed page behind a dialog. */
   scrim: "rgba(8, 9, 11, 0.72)",
 
   // ── Lines ──
   /** The edge of a card and the line between two rows. */
-  hairline: "#2a2b31",
+  hairline: "#353b4a",
   /** The edge of a control: a button, a field, a menu. */
-  hairlineStrong: "#33343b",
+  hairlineStrong: "#485066",
 
   // ── Text ──
-  text: "#ededef",
-  textSecondary: "#a3a4ad",
+  // A soft silver-blue, not white: plain white on graphite looked "a little
+  // plain and basic" (user feedback, Jan 2 2027). The two greys lean the same way.
+  text: "#dbe2f0",
+  textSecondary: "#a6afc2",
   /** Icons at rest, a $0.00, a placeholder. */
-  textMuted: "#8a8b94",
+  textMuted: "#8b94a8",
 
-  // ── What you can click or have picked: near-white ──
+  // ── What you can click or have picked: ice blue (near-white until Jan 2 2027) ──
   /** The main button's ground; the chosen chip, a switch that is on, a focus ring. */
-  action: "#e6e7ea",
-  actionHover: "#ffffff",
+  action: "#b5cdf5",
+  actionHover: "#cfe0fb",
   /** Text and icons ON the action colour. */
-  onAction: "#15161a",
+  onAction: "#131a28",
   /** The ground of a picked card or column, and its edge. */
-  pickedGround: "#24252b",
-  pickedBorder: "#4a4b54",
+  pickedGround: "#2e3445",
+  pickedBorder: "#6a7897",
 
   // ── The accent: mint, money that is there ──
   accent: "#3ddc97",
@@ -89,10 +97,10 @@ export const UI = {
   /** Text and icons ON a mint ground. */
   onAccent: "#06281a",
   /** The ground of a mint pill ("$159.40", "Synced"). */
-  accentSoft: "#12301f",
+  accentSoft: "#143d2a",
   /** A whole card in mint: Ready to assign while there is money to hand out. */
-  accentGround: "#10251b",
-  accentBorder: "#1f5a40",
+  accentGround: "#11301f",
+  accentBorder: "#25704e",
   /** Secondary text on a mint ground. */
   accentTextSoft: "#8fd9b6",
 
@@ -101,32 +109,32 @@ export const UI = {
   positive: "#3ddc97",
   /** Money going out, a shortfall, Delete. Also the colour of BILLS. */
   negative: "#f0768b",
-  negativeSoft: "#2a151a",
-  negativeBorder: "#5a2430",
+  negativeSoft: "#41202a",
+  negativeBorder: "#7a3243",
   negativeTextSoft: "#f7b0bc",
   /** Text on a rose button. */
   onNegative: "#2b0a11",
   /** Needs your attention. */
   warning: "#f5c451",
   /** The ground of an amber pill. */
-  warningSoft: "#3a2f10",
+  warningSoft: "#453713",
   /** A whole card in amber: the bank inbox, a temporary amount. */
   warningGround: "#241f10",
   warningBorder: "#5a4718",
   /** What came from the bank; an informing notice. */
   info: "#7fb0ff",
-  infoSoft: "#16233a",
-  infoBorder: "#27406b",
+  infoSoft: "#1b2f52",
+  infoBorder: "#34558c",
 
   // ── What a thing is ──
   bills: "#f0768b",
   personal: "#8b8bf5",
   /** The ground of a violet pill ("Subsection · 3 items"). */
-  personalSoft: "#23233a",
+  personalSoft: "#37376a",
   personalTextSoft: "#b4b4ff",
   yearly: "#5fd0d8",
   /** A chart series that is not the point (the other weeks, "everything else"). */
-  seriesMuted: "#5d5e68",
+  seriesMuted: "#667089",
 
   // ── Corners (strings, so `sx` takes them as they are and not × the theme's unit) ──
   radius: {
@@ -192,7 +200,7 @@ export const SERIES_COLORS = [
   "#f59a6b",
   "#e59ad0",
   UI.seriesMuted,
-  "#8a8b94",
+  UI.textMuted,
 ] as const;
 
 /** A money figure: tabular digits, tight tracking. Set the size where it is used. */

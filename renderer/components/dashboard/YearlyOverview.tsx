@@ -66,7 +66,8 @@ export const YearlyOverview: React.FC<YearlyOverviewProps> = ({
   // each month that has a cost as a grey band with its rows under it.
   return (
     <Box>
-      <Box sx={cardHeadSx}>
+      {/* Heading, months and amounts in the yearly teal, like the tile above (Jan 2 2027). */}
+      <Box sx={{ ...cardHeadSx, color: UI.yearly }}>
         <span>Yearly costs</span>
         <span>{formatDollars(yearTotal)}</span>
       </Box>
@@ -82,7 +83,7 @@ export const YearlyOverview: React.FC<YearlyOverviewProps> = ({
                 py: 1.375,
                 fontWeight: 600,
                 fontSize: "0.8125rem",
-                color: UI.textSecondary,
+                color: UI.yearly,
                 bgcolor: UI.raised,
                 borderTop: `1px solid ${UI.hairline}`,
               }}
@@ -100,7 +101,7 @@ export const YearlyOverview: React.FC<YearlyOverviewProps> = ({
                     {monthName} {cost.day}
                   </Box>
                 </Box>
-                <Box component="b" sx={{ fontWeight: 600, fontSize: "0.9375rem", flexShrink: 0 }}>
+                <Box component="b" sx={{ fontWeight: 600, fontSize: "0.9375rem", flexShrink: 0, color: UI.yearly }}>
                   {formatDollars(cost.amount)}
                 </Box>
               </Box>

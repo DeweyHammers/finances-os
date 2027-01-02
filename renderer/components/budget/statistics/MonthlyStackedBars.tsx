@@ -10,7 +10,7 @@
  *
  * The look (graphite redesign, Dec 23 2026): each month is ONE bar with
  * rounded corners whose segments are parted by a thin gap, on hairline grid
- * lines; the current month's label is white. The hover tooltip is a small
+ * lines; the current month's label is bright. The hover tooltip is a small
  * floating card like the app's menus.
  */
 
@@ -79,7 +79,7 @@ export const MonthlyStackedBars = ({
   // Each bar is clipped to a rounded rectangle; the clip paths need ids that
   // are this chart's own (two charts on one page must not share them).
   const clipId = useId();
-  // The month being lived in gets a white label, when this is its year.
+  // The month being lived in gets a bright label, when this is its year.
   const today = useMemo(() => new Date(), []);
   const currentMonthIndex = today.getFullYear() === year ? today.getMonth() : -1;
 

@@ -24,11 +24,16 @@
  * does not have to scroll down to see everything"). In a small or short window
  * the same blocks stack and the page scrolls as one column.
  *
+ * Bills are written in rose and personal items in violet wherever the board
+ * shows an amount of theirs: the same two colours as in the bars (user
+ * request, Jan 2 2027). Names stay in the text colour, so a list still reads
+ * as a list.
+ *
  * This file only draws. Every number and every sentence comes from the model
  * (lib/overview-build.ts → lib/overview-model.ts), which the phone's Overview
  * tab uses too.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Box, Tooltip } from "@mui/material";
 import CallSplitIcon from "@mui/icons-material/CallSplit";
@@ -38,6 +43,7 @@ import { formatDollars, formatMoney, fromCents } from "../../lib/cents";
 import { UI, HAIRLINE_BORDER, cardSx, cardHeadSx, rowSx, subLineSx, thinScrollSx } from "../../lib/ui";
 import { tooltipStyleProps, TooltipBody, TooltipTitle } from "../../lib/tooltip-styles";
 import { PayWeekBars, customLabelOf } from "../shared/PayWeekBars";
+import { useOverviewPlace, type OverviewMode } from "../../lib/overview-place";
 
 /** Wide enough for the week view's three columns, and for the month's number beside its bars. */
 const WIDE = "@media (min-width: 1200px)";
@@ -54,8 +60,6 @@ const MONTH_COLUMN = 210;
  * and this board's layout switch together.
  */
 export const OVERVIEW_FILL = "@media (min-width: 1200px) and (min-height: 860px)";
-
-export type OverviewMode = "week" | "month" | "year";
 
 const MODES: { id: OverviewMode; label: string }[] = [
   { id: "week", label: "One week" },
@@ -118,7 +122,7 @@ const BillRow = ({ card, dense }: { card: OverviewBillCard; dense?: boolean }) =
           </Box>
         ))}
       </Box>
-      <Box component="b" sx={{ fontWeight: 600, fontSize: dense ? "0.875rem" : "0.9375rem", flexShrink: 0 }}>
+      <Box component="b" sx={{ fontWeight: 600, fontSize: dense ? "0.875rem" : "0.9375rem", flexShrink: 0, color: UI.bills }}>
         {formatMoney(row.amountCents)}
       </Box>
     </Box>
@@ -138,7 +142,7 @@ const PersonalRow = ({ name, note, amount, dense }: { name: string; note?: strin
         </Box>
       )}
     </Box>
-    <Box component="b" sx={{ fontWeight: 600, fontSize: dense ? "0.875rem" : "0.9375rem", flexShrink: 0 }}>
+    <Box component="b" sx={{ fontWeight: 600, fontSize: dense ? "0.875rem" : "0.9375rem", flexShrink: 0, color: UI.personal }}>
       {amount}
     </Box>
   </Box>
@@ -166,7 +170,7 @@ const NothingRow = ({ children }: { children: ReactNode }) => (
  * rows (a small window). It hugs its rows: a week with two bills is a short
  * card, not a tall empty one.
  */
-const ListCard = ({ title, total, children, testId }: { title: string; total: string; children: ReactNode; testId?: string }) => (
+const ListCard = ({ title, total, color, children, testId }: { title: string; total: string; color: string; children: ReactNode; testId?: string }) => (
   <Box
     component="section"
     aria-label={title}
@@ -180,7 +184,7 @@ const ListCard = ({ title, total, children, testId }: { title: string; total: st
       [OVERVIEW_FILL]: { alignSelf: "start", maxHeight: "100%" },
     }}
   >
-    <Box sx={{ ...cardHeadSx, flexShrink: 0 }}>
+    <Box sx={{ ...cardHeadSx, flexShrink: 0, color }}>
       <span>{title}</span>
       <span>{total}</span>
     </Box>
@@ -191,10 +195,10 @@ const ListCard = ({ title, total, children, testId }: { title: string; total: st
 // ── One week ────────────────────────────────────────────────────────────────
 
 /** One line of the week's statement: what it is on the left, its amount on the right. */
-const StatementRow = ({ label, note, amount, color }: { label: ReactNode; note?: ReactNode; amount: string; color?: string }) => (
+const StatementRow = ({ label, note, amount, color, labelColor }: { label: ReactNode; note?: ReactNode; amount: string; color?: string; labelColor?: string }) => (
   <Box sx={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 2, py: 1, borderTop: HAIRLINE_BORDER }}>
     <Box sx={{ minWidth: 0 }}>
-      <Box component="span" sx={{ color: UI.textSecondary }}>
+      <Box component="span" sx={{ color: labelColor ?? UI.textSecondary }}>
         {label}
       </Box>
       {note}
@@ -271,8 +275,8 @@ const WeekSummary = ({ week, targetCents }: { week: OverviewWeek; targetCents: n
         }
         amount={formatDollars(cash.income)}
       />
-      <StatementRow label={<>{dot(UI.bills)}Bills</>} amount={formatDollars(cash.expensesBreakdown.bills)} />
-      <StatementRow label={<>{dot(UI.personal)}Personal</>} amount={formatDollars(cash.expensesBreakdown.personal)} />
+      <StatementRow label={<>{dot(UI.bills)}Bills</>} amount={formatDollars(cash.expensesBreakdown.bills)} color={UI.bills} labelColor={UI.bills} />
+      <StatementRow label={<>{dot(UI.personal)}Personal</>} amount={formatDollars(cash.expensesBreakdown.personal)} color={UI.personal} labelColor={UI.personal} />
       <StatementRow label={`Target ${formatDollars(target)}`} amount={met ? "Met" : `${formatDollars(short)} short`} color={met ? UI.positive : UI.warning} />
     </Box>
   );
@@ -291,17 +295,26 @@ export interface OverviewBoardProps {
 }
 
 export const OverviewBoard = ({ model, targetCents, monthName, yearly }: OverviewBoardProps) => {
-  const [mode, setMode] = useState<OverviewMode>("week");
-  // The picked pay week: the one that covers today when the month has it,
-  // else the first. Picked again whenever another month is shown.
+  // The view and the picked week are kept while the user is on another page
+  // (lib/overview-place.tsx), so a trip to Bills or Income ends where it began.
+  const place = useOverviewPlace();
+  const [mode, setMode] = useState<OverviewMode>(() => place.recall()?.mode ?? "week");
+  // The pay week the user picked, by index; null = none yet. Then it is the
+  // one that covers today when the month has it, else the first. The pick is
+  // dropped whenever another month is shown.
   const homeIndex = model.currentWeek ? model.currentWeek.period.index : 0;
-  const [picked, setPicked] = useState(homeIndex);
+  const [picked, setPicked] = useState<number | null>(() => place.recall()?.week ?? null);
+  const shownMonth = useRef(model.view.monthKey);
   useEffect(() => {
-    setPicked(homeIndex);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (shownMonth.current === model.view.monthKey) return;
+    shownMonth.current = model.view.monthKey;
+    setPicked(null);
   }, [model.view.monthKey]);
+  useEffect(() => {
+    place.remember({ mode, week: picked });
+  }, [place, mode, picked]);
 
-  const week = model.weeks[Math.min(picked, model.weeks.length - 1)];
+  const week = model.weeks[Math.min(picked ?? homeIndex, model.weeks.length - 1)];
   const count = model.weeks.length;
 
   // In FILL the area under the switch has a fixed height and its content is
@@ -414,10 +427,10 @@ export const OverviewBoard = ({ model, targetCents, monthName, yearly }: Overvie
             <Box sx={{ display: "grid", minHeight: 0, minWidth: 0, gridColumn: { xs: "auto", sm: "1 / -1" }, [WIDE]: { gridColumn: "auto" }, [OVERVIEW_FILL]: { gridTemplateRows: "minmax(0, 1fr)" } }}>
               <WeekSummary week={week} targetCents={targetCents} />
             </Box>
-            <ListCard title="Bills this week" total={formatMoney(week.billsSubtotalCents)} testId="overview-week-bills">
+            <ListCard title="Bills this week" total={formatMoney(week.billsSubtotalCents)} color={UI.bills} testId="overview-week-bills">
               {week.bills.length > 0 ? billRowsOf(week) : <NothingRow>No bills come out of this pay week.</NothingRow>}
             </ListCard>
-            <ListCard title="Personal this week" total={formatDollars(week.personal.subtotal)} testId="overview-week-personal">
+            <ListCard title="Personal this week" total={formatDollars(week.personal.subtotal)} color={UI.personal} testId="overview-week-personal">
               {week.personal.fixed.length + week.personal.splits.length > 0 ? personalRowsOf(week) : <NothingRow>No personal items in this pay week.</NothingRow>}
             </ListCard>
           </Box>
@@ -459,9 +472,9 @@ export const OverviewBoard = ({ model, targetCents, monthName, yearly }: Overvie
                   </Box>
                 </Box>
                 <Box sx={{ [OVERVIEW_FILL]: { flex: "1 1 auto", minHeight: 0, ...thinScrollSx } }}>
-                  <SubHead label="Bills" total={formatMoney(w.billsSubtotalCents)} />
+                  <SubHead label="Bills" total={formatMoney(w.billsSubtotalCents)} color={UI.bills} />
                   {w.bills.length > 0 ? billRowsOf(w, true) : <NothingRow>No bills.</NothingRow>}
-                  <SubHead label="Personal" total={formatDollars(w.personal.subtotal)} />
+                  <SubHead label="Personal" total={formatDollars(w.personal.subtotal)} color={UI.personal} />
                   {w.personal.fixed.length + w.personal.splits.length > 0 ? personalRowsOf(w, true) : <NothingRow>No personal items.</NothingRow>}
                 </Box>
               </Box>
@@ -481,8 +494,8 @@ export const OverviewBoard = ({ model, targetCents, monthName, yearly }: Overvie
   );
 };
 
-/** The grey band that names a part of a month column ("Bills $446.80"). */
-const SubHead = ({ label, total }: { label: string; total: string }) => (
+/** The band that names a part of a month column ("Bills $446.80"), in that part's colour. */
+const SubHead = ({ label, total, color }: { label: string; total: string; color: string }) => (
   <Box
     sx={{
       display: "flex",
@@ -492,7 +505,7 @@ const SubHead = ({ label, total }: { label: string; total: string }) => (
       py: 1.375,
       fontWeight: 600,
       fontSize: "0.8125rem",
-      color: UI.textSecondary,
+      color,
       bgcolor: UI.raised,
       borderTop: HAIRLINE_BORDER,
     }}

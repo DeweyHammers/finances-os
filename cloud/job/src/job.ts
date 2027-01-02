@@ -110,9 +110,11 @@ export const JOB_NAME = "finances-os-bank";
  * with "Tap to assign" when something waits (bank-notify.ts). "4" (0.25.0):
  * no new door either — the phone is told when a bank wants a new login or
  * nothing could be checked for a day, and each import notes the bank's
- * balances in the connection's account list (the balance check).
+ * balances in the connection's account list (the balance check). "5" (0.26.1):
+ * the audit fixes. "6" (0.28.0): no new door — a move between the user's own
+ * accounts is told, with a reminder that the Plan does not follow it.
  */
-export const JOB_VERSION = "5";
+export const JOB_VERSION = "6";
 
 // ── What is passed in ───────────────────────────────────────────────────────
 

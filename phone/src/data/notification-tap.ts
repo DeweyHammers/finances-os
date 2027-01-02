@@ -11,6 +11,8 @@
  *
  *   { open: "cash" }                  → /cash            the inbox of every account, then the accounts
  *   { open: "cash", account: "…" }    → /cash/<account>  that account's inbox, then its ledger
+ *   { open: "plan" }                  → /                the Plan (the start page): it was about a transfer,
+ *                                                        which changes no envelope by itself
  *   anything else                     → null             not ours (a test message, an older job): the
  *                                                        app simply opens where it was
  *
@@ -22,11 +24,14 @@
 import { readNotificationTap } from "../../../renderer/lib/bank-notify";
 
 export const CASH_PATH = "/cash";
+/** The Plan is the start page (components/BottomTabs.tsx → TABS). */
+export const PLAN_PATH = "/";
 
 /** The route a tapped notification asks for, or null when it asks for nothing. */
 export function tapPath(data: unknown): string | null {
   const tap = readNotificationTap(data);
   if (!tap) return null;
+  if (tap.open === "plan") return PLAN_PATH;
   return tap.account ? `${CASH_PATH}/${tap.account}` : CASH_PATH;
 }
 
@@ -51,5 +56,5 @@ export function isFormPath(pathname: string): boolean {
 export function tapNavigation(data: unknown, currentPath: string): { path: string; replace: boolean } | null {
   const path = tapPath(data);
   if (!path || isFormPath(currentPath) || path === currentPath) return null;
-  return { path, replace: path === CASH_PATH };
+  return { path, replace: path === CASH_PATH || path === PLAN_PATH };
 }

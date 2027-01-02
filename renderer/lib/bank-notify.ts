@@ -14,8 +14,12 @@
  *   - A transaction ONCE, when it is first seen — which at the user's bank is
  *     while it is still pending, the same day it shows on the bank's site.
  *     The matching module already says which ones (`BankDecision.announce`):
- *     never a row the user typed in themselves, never a move between their
- *     own accounts.
+ *     never a row the user typed in themselves.
+ *   - A move between the user's own accounts, as ONE line for its two halves
+ *     ("Transfer: Checking → Savings $200.00"), with a reminder that the Plan
+ *     does not follow it: an account's balance changed, no envelope did. It
+ *     was silent until Jan 2 2027 (user report: "when I transferred I didn't
+ *     get a notification and nothing telling me to move money in the plan").
  *   - Its posting is SILENT, unless the amount changed (a tip, a fuel hold):
  *     then one more line, "Diner $24.00 (was $20.00)".
  *   - What a transaction IS, in front of its name, when it is more than a
@@ -32,7 +36,7 @@
  * notification that brings something to assign ends with "Tap to assign", and
  * every notification carries, beside its text, where a tap should land: the
  * phone's Cash tab — or, when all of its lines are about ONE of the user's
- * accounts, that account (`NotificationTap`). The inbox sits at the top of
+ * accounts, that account; the Plan when it is only about transfers (`NotificationTap`). The inbox sits at the top of
  * both. That is an opaque id of the user's own account and nothing else: no
  * name, no amount, no transaction.
  *
@@ -60,6 +64,8 @@ export interface PushSettings {
   fees: boolean;
   /** A deposited item the bank sent back. */
   returned: boolean;
+  /** A move between two of the user's own accounts. */
+  transfers: boolean;
   /** A checking account at or under `lowBalanceCents`, at nothing, or below it. */
   balance: boolean;
   /** The import itself: the bank wants a new login, or nothing was checked for a day. */
@@ -74,6 +80,7 @@ export const DEFAULT_PUSH_SETTINGS: PushSettings = {
   deposits: true,
   fees: true,
   returned: true,
+  transfers: true,
   balance: true,
   connection: true,
   lowBalanceCents: 100_00,
@@ -88,6 +95,7 @@ export const PUSH_SWITCHES: readonly { key: Exclude<keyof PushSettings, "lowBala
   { key: "deposits", label: "Deposits", hint: "A paycheck or other money coming in." },
   { key: "fees", label: "Bank fees", hint: "A fee your bank charged, overdraft fees among them." },
   { key: "returned", label: "Returned items", hint: "A deposit your bank sent back." },
+  { key: "transfers", label: "Transfers", hint: "Money you moved between your own accounts. Your Plan does not change by itself." },
   { key: "balance", label: "Low balance", hint: "Your checking account at or under the limit, at zero, or overdrawn." },
   { key: "connection", label: "Bank connection", hint: "Your bank wants a new login, or nothing could be checked for a day." },
 ];
@@ -112,6 +120,7 @@ export function parsePushSettings(value: unknown): PushSettings {
     deposits: flag("deposits"),
     fees: flag("fees"),
     returned: flag("returned"),
+    transfers: flag("transfers"),
     balance: flag("balance"),
     connection: flag("connection"),
     lowBalanceCents: Number.isInteger(limit) && limit >= 0 && limit <= MAX_LOW_BALANCE_CENTS ? limit : DEFAULT_PUSH_SETTINGS.lowBalanceCents,
@@ -166,8 +175,9 @@ export function tagOf(raw: ConnectorTransaction | null | undefined): NoteTag | u
   return undefined;
 }
 
-/** Which switch a transaction's line answers to. */
-function switchOf(tag: NoteTag | undefined): "purchases" | "deposits" | "fees" | "returned" {
+/** Which switch a line answers to. */
+function switchOf({ kind, tag }: Pick<TransactionNote, "kind" | "tag">): "purchases" | "deposits" | "fees" | "returned" | "transfers" {
+  if (kind === "transfer") return "transfers";
   if (tag === "deposit") return "deposits";
   if (tag === "fee" || tag === "overdraft") return "fees";
   if (tag === "returned") return "returned";
@@ -178,11 +188,14 @@ function switchOf(tag: NoteTag | undefined): "purchases" | "deposits" | "fees" |
 
 /** A transaction to tell the phone about. */
 export interface TransactionNote {
-  /** "new" = first seen. "changed" = it posted at another amount than was announced. */
-  kind: "new" | "changed";
-  /** Who it was with: the import's own name for the other party, else the bank's line. */
+  /**
+   * "new" = first seen. "changed" = it posted at another amount than was announced.
+   * "transfer" = a move between two of the user's accounts, both halves in one note.
+   */
+  kind: "new" | "changed" | "transfer";
+  /** Who it was with: the import's own name for the other party, else the bank's line. transfer: "Checking → Savings". */
   name: string;
-  /** Signed cents: money IN is positive. */
+  /** Signed cents: money IN is positive. transfer: the amount that moved, positive. */
   amountCents: number;
   /** changed: the amount that was announced, signed the same way. */
   beforeCents?: number;
@@ -221,7 +234,7 @@ function nameOf(decision: BankDecision, raw: ConnectorTransaction | undefined): 
 
 /**
  * The notes of one import: a line for every decision the matching module
- * marked to be announced. `transactions` is the connector's answer (added and
+ * marked to be announced, and one for every transfer it completed. `transactions` is the connector's answer (added and
  * modified together) — only read for what kind of transaction it is and for
  * a name when the import found none. `itemNames` maps a Plan item's id to its
  * name, for "→ Groceries". `accounts` are the app's accounts with the bank
@@ -244,6 +257,12 @@ export function transactionNotes(
 
   const notes: TransactionNote[] = [];
   for (const decision of decisions) {
+    if (decision.transfer) {
+      const { from, to } = decision.transfer;
+      // No account: the note is about two of them.
+      notes.push({ kind: "transfer", name: `${tidy(from).slice(0, NAME_MAX)} → ${tidy(to).slice(0, NAME_MAX)}`, amountCents: decision.amountCents });
+      continue;
+    }
     if (decision.announce === "none") continue;
     const raw = rawById.get(decision.transactionId);
     const tag = tagOf(raw);
@@ -326,16 +345,24 @@ export interface NotificationText {
  * Where a tap on a notification lands: the phone's Cash tab, whose first
  * thing is the inbox of every account — or, when everything the notification
  * says is about one of the user's accounts, that account's ledger (its own
- * inbox on top, the new rows right under it).
+ * inbox on top, the new rows right under it). A notification about transfers
+ * and nothing else lands on the Plan: that is what it asks to look at.
  */
 export interface NotificationTap {
-  open: "cash";
+  open: "cash" | "plan";
   /** The app's Account id, when all lines are about one account. */
   account?: string;
 }
 
 /** The last line of a notification that brings something to assign. */
 export const TAP_TO_ASSIGN = "Tap to assign";
+
+/**
+ * Said under a transfer. The app cannot know whether the money has a new job,
+ * and the phone only shows the Plan, so it says both: what did not happen and
+ * where it is done.
+ */
+export const PLAN_UNCHANGED = "Your Plan did not change. Move money there on your PC if you need to.";
 
 /**
  * A tap as the push message's `data`: the push service only carries text, so
@@ -353,6 +380,7 @@ export function notificationTapData(tap: NotificationTap): Record<string, string
  */
 export function readNotificationTap(data: unknown): NotificationTap | null {
   const raw = (data ?? {}) as Record<string, unknown>;
+  if (raw.open === "plan") return { open: "plan" };
   if (raw.open !== "cash") return null;
   const account = typeof raw.account === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(raw.account) ? raw.account : undefined;
   return account ? { open: "cash", account } : { open: "cash" };
@@ -363,7 +391,8 @@ export function readNotificationTap(data: unknown): NotificationTap | null {
  * it (nothing happened, or its switches are off for all of it).
  *
  * One line per thing, the most urgent first — balance alerts, then what is
- * more than a purchase, then the rest — at most three, then "and N more":
+ * more than a purchase, then transfers, then the rest — at most three, then
+ * "and N more":
  *
  *   Low balance: Checking $42.10
  *   Deposit: Acme Payroll +$700.00 → Income
@@ -372,17 +401,23 @@ export function readNotificationTap(data: unknown): NotificationTap | null {
  *   Tap to assign
  *
  * The last line is there only when one of the transactions (shown or among
- * the "more") waits in the inbox for a Plan item.
+ * the "more") waits in the inbox for a Plan item. A transfer brings its own
+ * last line (`PLAN_UNCHANGED`), before that one.
  */
 export function notificationText(transactions: readonly TransactionNote[], balances: readonly BalanceNote[], settings: PushSettings): NotificationText | null {
   const lines: string[] = [];
   if (settings.balance) {
     for (const note of balances) lines.push(`${BALANCE_HEADS[note.kind]}: ${note.name} ${note.cents < 0 ? "-" : ""}${dollars(note.cents)}`);
   }
-  const wanted = transactions.filter((note) => settings[switchOf(note.tag)]);
+  const wanted = transactions.filter((note) => settings[switchOf(note)]);
   // Stable: within a group the import's own order stays.
-  const ordered = [...wanted.filter((note) => note.tag), ...wanted.filter((note) => !note.tag)];
+  const transfers = wanted.filter((note) => note.kind === "transfer");
+  const ordered = [...wanted.filter((note) => note.tag), ...transfers, ...wanted.filter((note) => !note.tag && note.kind !== "transfer")];
   for (const note of ordered) {
+    if (note.kind === "transfer") {
+      lines.push(`Transfer: ${note.name} ${dollars(note.amountCents)}`);
+      continue;
+    }
     const what = `${note.tag ? TAG_LABELS[note.tag] : ""}${note.name} ${signedMoney(note.amountCents)}`;
     if (note.kind === "changed") lines.push(`${what} (was ${signedMoney(note.beforeCents ?? 0)})`);
     else lines.push(note.assignedTo ? `${what} → ${note.assignedTo}` : what);
@@ -391,9 +426,11 @@ export function notificationText(transactions: readonly TransactionNote[], balan
   const shown = lines.slice(0, NOTIFICATION_MAX_LINES);
   if (lines.length > shown.length) shown.push(`and ${lines.length - shown.length} more`);
   const quiet = (!settings.balance || balances.length === 0) && wanted.length > 0 && wanted.every((note) => note.kind === "changed");
+  if (transfers.length > 0) shown.push(PLAN_UNCHANGED);
   if (wanted.some((note) => note.kind === "new" && note.waits)) shown.push(TAP_TO_ASSIGN);
 
-  // Where a tap lands: the one account every line is about, else the Cash tab.
+  // Where a tap lands: the Plan for transfers alone, the one account every line is about, else the Cash tab.
+  if (transfers.length === lines.length) return { title: "Finances OS", body: shown.join("\n"), quiet, tap: { open: "plan" } };
   const about = [...(settings.balance ? balances : []), ...wanted].map((note) => note.accountId);
   const account = about.length > 0 && about.every((id) => !!id && id === about[0]) ? about[0] : undefined;
   return { title: "Finances OS", body: shown.join("\n"), quiet, tap: account ? { open: "cash", account } : { open: "cash" } };

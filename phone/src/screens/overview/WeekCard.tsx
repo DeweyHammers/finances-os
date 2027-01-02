@@ -78,7 +78,7 @@ function BillRow({ card }: { card: OverviewBillCard }) {
         <DottedLine texts={text.subtitleLines} />
         {row.isSplit && noteOpen && <Typography sx={{ fontSize: "0.8125rem", lineHeight: 1.45, mt: 0.75, color: UI.text }}>{text.splitNote}</Typography>}
       </Box>
-      <Typography sx={amountSx}>{formatMoney(row.amountCents)}</Typography>
+      <Typography sx={{ ...amountSx, color: UI.bills }}>{formatMoney(row.amountCents)}</Typography>
     </Box>
   );
   if (!row.isSplit) {
@@ -108,17 +108,17 @@ function PersonalRow({ name, cadence, amountCents }: { name: string; cadence: st
           </Box>
         )}
       </Typography>
-      <Typography sx={amountSx}>{formatMoney(amountCents)}</Typography>
+      <Typography sx={{ ...amountSx, color: UI.personal }}>{formatMoney(amountCents)}</Typography>
     </Box>
   );
 }
 
-/** One of the week card's three numbers. */
-function Figure({ label, value }: { label: string; value: string }) {
+/** One of the week card's three numbers. Bills and Personal wear the colour they have in the bars (as on the desktop). */
+function Figure({ label, value, color }: { label: string; value: string; color?: string }) {
   return (
     <Box sx={{ minWidth: 0 }}>
-      <Typography sx={{ ...subSx, mt: 0 }}>{label}</Typography>
-      <Typography sx={{ ...moneySx, fontSize: "1.0625rem" }}>{value}</Typography>
+      <Typography sx={{ ...subSx, mt: 0, color: color ?? UI.textSecondary }}>{label}</Typography>
+      <Typography sx={{ ...moneySx, fontSize: "1.0625rem", color: color ?? UI.text }}>{value}</Typography>
     </Box>
   );
 }
@@ -133,10 +133,10 @@ function DetailLine({ children, amount }: { children: ReactNode; amount?: string
   );
 }
 
-/** A card's heading row: its name and its total. */
-function Head({ title, total }: { title: string; total: string }) {
+/** A card's heading row: its name and its total, in the colour of what it lists. */
+function Head({ title, total, color }: { title: string; total: string; color: string }) {
   return (
-    <Box sx={phoneHeadSx}>
+    <Box sx={{ ...phoneHeadSx, color }}>
       <span>{title}</span>
       <Box component="span" sx={{ fontVariantNumeric: "tabular-nums" }}>
         {total}
@@ -183,8 +183,8 @@ export function WeekCard({ week }: { week: OverviewWeek }) {
 
         <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 1, mt: 1.75 }}>
           <Figure label="Income" value={wholeDollars(cash.income)} />
-          <Figure label="Bills" value={wholeDollars(cash.expensesBreakdown.bills)} />
-          <Figure label="Personal" value={wholeDollars(cash.expensesBreakdown.personal)} />
+          <Figure label="Bills" value={wholeDollars(cash.expensesBreakdown.bills)} color={UI.bills} />
+          <Figure label="Personal" value={wholeDollars(cash.expensesBreakdown.personal)} color={UI.personal} />
         </Box>
 
         {/* To the cent, and by paycheck: what the three round numbers leave out. */}
@@ -207,7 +207,7 @@ export function WeekCard({ week }: { week: OverviewWeek }) {
 
       {bills.length > 0 && (
         <Box data-testid="week-bills" sx={phoneCardSx}>
-          <Head title="Bills" total={formatMoney(week.billsSubtotalCents)} />
+          <Head title="Bills" total={formatMoney(week.billsSubtotalCents)} color={UI.bills} />
           {bills.map((card) => (
             // One bill can be in a week twice (its own payment and a slice
             // saved ahead for next month's): the coord tells them apart.
@@ -218,7 +218,7 @@ export function WeekCard({ week }: { week: OverviewWeek }) {
 
       {hasPersonal && (
         <Box data-testid="week-personal" sx={phoneCardSx}>
-          <Head title="Personal" total={dollars(personal.subtotal)} />
+          <Head title="Personal" total={dollars(personal.subtotal)} color={UI.personal} />
           {personal.fixed.map((item) => (
             <PersonalRow key={item.id} name={item.name} cadence={personalCardSubtitle(item)} amountCents={Math.round(Number(item.amount) * 100)} />
           ))}

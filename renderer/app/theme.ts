@@ -12,7 +12,7 @@ import { UI } from "../lib/ui";
 
 // ── MUI theme ──
 // Built from the design tokens in lib/ui.ts (read its header for the look,
-// "Graphite and mint": a neutral graphite ground, light buttons, mint for money, flat cards
+// "Graphite and mint": a graphite ground, ice-blue buttons, mint for money, flat cards
 // with hairline edges, real sizes). Everything a component gets WITHOUT
 // writing a style of its own is decided here, so a new screen looks like the
 // rest of the app by default.
@@ -29,9 +29,9 @@ const FLOAT_SHADOW = "0 18px 48px rgba(0, 0, 0, 0.5)";
 export const theme = createTheme({
   palette: {
     mode: "dark",
-    // What you click: near-white, with dark text on it. NOT mint, which is
+    // What you click: ice blue, with dark text on it. NOT mint, which is
     // kept for money that is there (lib/ui.ts → header); `success` is that one.
-    primary: { main: UI.action, light: UI.actionHover, dark: "#c9cad0", contrastText: UI.onAction },
+    primary: { main: UI.action, light: UI.actionHover, dark: "#93b0e4", contrastText: UI.onAction },
     secondary: { main: UI.personal, contrastText: "#11112b" },
     success: { main: UI.positive, contrastText: UI.onAccent },
     error: { main: UI.negative, contrastText: UI.onNegative },
@@ -44,14 +44,14 @@ export const theme = createTheme({
     text: {
       primary: UI.text,
       secondary: UI.textSecondary,
-      disabled: "#6b6c75",
+      disabled: "#6f788c",
     },
     divider: UI.hairline,
     action: {
       hover: "rgba(255, 255, 255, 0.04)",
       selected: "rgba(255, 255, 255, 0.07)",
       disabledBackground: UI.neutral,
-      disabled: "#6b6c75",
+      disabled: "#6f788c",
     },
   },
   typography: {
@@ -119,7 +119,7 @@ export const theme = createTheme({
                 backgroundColor: UI.action,
                 color: UI.onAction,
                 "&:hover": { backgroundColor: UI.actionHover },
-                "&.Mui-disabled": { backgroundColor: UI.neutral, color: "#6b6c75" },
+                "&.Mui-disabled": { backgroundColor: UI.neutral, color: "#6f788c" },
               },
             },
             // An outlined button is the quiet second choice: neutral, not mint
@@ -239,7 +239,7 @@ export const theme = createTheme({
         root: { width: 42, height: 24, padding: 0, flexShrink: 0 },
         switchBase: {
           padding: 3,
-          color: "#b9bac2",
+          color: "#aeb8cc",
           "&.Mui-checked": { color: UI.onAction, transform: "translateX(18px)" },
           "&.Mui-checked + .MuiSwitch-track": { backgroundColor: UI.action, opacity: 1 },
           "&.Mui-disabled": { color: UI.textMuted },

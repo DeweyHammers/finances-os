@@ -96,17 +96,17 @@ function MonthPicker({
 }
 
 /**
- * One of the three summary numbers. The dot is the colour the thing has
- * everywhere else (the month picture, the desktop's tiles).
+ * One of the three summary numbers, in the colour the thing has everywhere
+ * else (the month picture, the desktop's tiles).
  */
 function SummaryNumber({ label, amount, per, color }: { label: string; amount: number; per: string; color: string }) {
   return (
     <Box data-testid={`summary-${label.toLowerCase()}`} sx={{ minWidth: 0 }}>
-      <Typography sx={{ ...subSx, mt: 0, display: "flex", alignItems: "center", gap: 0.75 }}>
+      <Typography sx={{ ...subSx, mt: 0, display: "flex", alignItems: "center", gap: 0.75, color }}>
         <Box component="span" sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: color, flexShrink: 0 }} />
         {label}
       </Typography>
-      <Typography sx={{ ...moneySx, fontSize: "1.0625rem", whiteSpace: "nowrap" }}>{dollars(amount)}</Typography>
+      <Typography sx={{ ...moneySx, fontSize: "1.0625rem", whiteSpace: "nowrap", color }}>{dollars(amount)}</Typography>
       <Typography sx={{ fontSize: "0.75rem", color: UI.textMuted }}>{per}</Typography>
     </Box>
   );
