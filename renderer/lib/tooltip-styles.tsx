@@ -28,6 +28,7 @@ import type { ReactNode } from "react";
 import Fade from "@mui/material/Fade";
 import Typography from "@mui/material/Typography";
 import { WARNING_AMBER } from "./constants";
+import { UI } from "./ui";
 
 /** Amber (matches the ⚠ WarningAmberIcon fill) — pass to
  *  `tooltipStyleProps` for warning-flavored tooltips. The value itself lives
@@ -64,7 +65,7 @@ export const tooltipStyleProps = (borderColor: string) => {
       transition: { timeout: 150 },
       tooltip: {
         sx: {
-          bgcolor: "#24252b",
+          bgcolor: UI.neutral,
           border: borderRule,
           borderRadius: 2,
           // Padding lives on the tooltip itself (not a nested Box) so MUI's
@@ -78,10 +79,10 @@ export const tooltipStyleProps = (borderColor: string) => {
           // exposed sides — without this the border visibly "cuts off" at
           // the arrow's base.
           "& .MuiTooltip-arrow": {
-            color: "#24252b",
+            color: UI.neutral,
             "&::before": {
               border: borderRule,
-              backgroundColor: "#24252b",
+              backgroundColor: UI.neutral,
             },
           },
           maxWidth: 280,
@@ -111,12 +112,12 @@ export const TooltipTitle: React.FC<{ color: string; children: ReactNode }> = ({
   </Typography>
 );
 
-/** Body text inside a tooltip — muted white so the accent title reads first. */
+/** Body text inside a tooltip — the app's text colour; the accent title above it reads first. */
 export const TooltipBody: React.FC<{ children: ReactNode }> = ({ children }) => (
   <Typography
     sx={{
       fontSize: "0.72rem",
-      color: "rgba(255,255,255,0.85)",
+      color: UI.text,
       lineHeight: 1.4,
     }}
   >

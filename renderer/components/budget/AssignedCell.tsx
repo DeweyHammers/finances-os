@@ -11,6 +11,7 @@
 import { useState, useEffect, useRef } from "react";
 import { TextField } from "@mui/material";
 import { fromCents, toCents, formatMoney } from "../../lib/cents";
+import { UI } from "../../lib/ui";
 
 interface AssignedCellProps {
   cents: number;
@@ -79,7 +80,7 @@ export const AssignedCell = ({ cents, onCommit }: AssignedCellProps) => {
             textAlign: "right",
             fontVariantNumeric: "tabular-nums",
             fontWeight: 600,
-            color: "white",
+            color: UI.text,
             fontSize: "0.95rem",
           },
         },

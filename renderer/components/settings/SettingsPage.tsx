@@ -9,7 +9,7 @@
  * SettingsDialogContext for the rule).
  *
  * The look (graphite redesign, Dec 23 2026): the tab column lies on the
- * darker inset ground with the open tab lifted and white, the others grey;
+ * darker inset ground with the open tab lifted and bright, the others grey;
  * the open section stands beside it on the card's ground, its rows gathered
  * into cards (SettingsRows.tsx → RowGroup). The popup and the page are the
  * same two columns: the popup IS the card, the page draws the card in the
@@ -138,7 +138,7 @@ const TabNav = ({ active, onSelect }: { active: SettingsTab; onSelect: (tab: Set
             cursor: "pointer",
             whiteSpace: "nowrap",
             userSelect: "none",
-            // The open tab: the lifted ground and white words. The others: grey.
+            // The open tab: the lifted ground and bright words. The others: grey.
             color: selected ? UI.text : UI.textSecondary,
             bgcolor: selected ? UI.neutral : "transparent",
             fontWeight: selected ? 600 : 500,

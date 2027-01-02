@@ -17,6 +17,7 @@ import { Box, IconButton, Typography, useMediaQuery, useTheme } from "@mui/mater
 import MenuIcon from "@mui/icons-material/Menu";
 import { useThemedLayoutContext } from "@refinedev/mui";
 import { SIDER_BREAKPOINT } from "./CustomSider";
+import { UI, HAIRLINE_BORDER } from "../../lib/ui";
 
 export const MobileTopBar = () => {
   const theme = useTheme();
@@ -38,7 +39,7 @@ export const MobileTopBar = () => {
         height: 52,
         flexShrink: 0,
         bgcolor: "background.paper",
-        borderBottom: "1px solid rgba(255,255,255,0.05)",
+        borderBottom: HAIRLINE_BORDER,
       }}
     >
       {/* MenuIcon, not MenuOpenIcon — the latter is hidden app-wide by the
@@ -46,7 +47,7 @@ export const MobileTopBar = () => {
       <IconButton
         aria-label="Open navigation"
         onClick={() => setMobileSiderOpen(true)}
-        sx={{ color: "#c9cad1" }}
+        sx={{ color: UI.textSecondary }}
       >
         <MenuIcon />
       </IconButton>
@@ -58,7 +59,7 @@ export const MobileTopBar = () => {
       />
       <Typography
         sx={{
-          color: "white",
+          color: UI.text,
           fontWeight: 700,
           letterSpacing: "-0.5px",
           fontSize: "1.05rem",

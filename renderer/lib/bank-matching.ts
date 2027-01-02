@@ -291,8 +291,16 @@ export interface BankDecision {
    * What the phone should hear (plan → "The notification": one per purchase,
    * when first seen; posting at the same amount is silent; a changed amount
    * gets a second, quiet one; a transfer never asks for a Plan item).
+   * About ONE transaction: a completed transfer pair is "none" on both sides
+   * and is told as one thing, from `transfer` below.
    */
   announce: "new" | "amount-changed" | "none";
+  /**
+   * Step 5: the move this decision completed, by the app's account names. Set
+   * on the side that found its partner and never on the partner, so a move is
+   * told once, whether its two sides came in one answer or in two.
+   */
+  transfer?: { from: string; to: string };
   /** For the notification's text and the inbox. */
   merchant: string | null;
   direction: BankDirection | null;
@@ -918,7 +926,7 @@ export function matchBankTransaction(raw: ConnectorTransaction, ctx: BankMatchCo
   if (t.transferHint) {
     const partner = findTransferPartner(t, account.id, ctx);
     if (partner) {
-      const partnerAccount = ctx.accounts.find((a) => a.id === partner.accountId);
+      const partnerName = ctx.accounts.find((a) => a.id === partner.accountId)?.name ?? "another account";
       const partnerDirection: BankDirection = t.direction === "OUT" ? "IN" : "OUT";
       // A memo the user wrote on the waiting row is kept behind the transfer
       // text, the way the desktop's own transfer form appends it.
@@ -927,7 +935,7 @@ export function matchBankTransaction(raw: ConnectorTransaction, ctx: BankMatchCo
         create: newRow(t, account.id, ctx, {
           payeeId: null,
           categoryItemId: null,
-          memo: transferMemo(t.direction, partnerAccount?.name ?? "another account"),
+          memo: transferMemo(t.direction, partnerName),
           needsReview: false,
         }),
         other: {
@@ -937,6 +945,7 @@ export function matchBankTransaction(raw: ConnectorTransaction, ctx: BankMatchCo
         pointerUnknown,
         // A move between the user's own accounts never asks for a Plan item.
         announce: "none",
+        transfer: t.direction === "OUT" ? { from: account.name, to: partnerName } : { from: partnerName, to: account.name },
       });
     }
   }

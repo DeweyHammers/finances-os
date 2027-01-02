@@ -20,7 +20,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { DataStore, SCHEMA_VERSION, resolveModel } from "../../../shared/data";
 import { bankRuleValues, type ConnectorTransaction } from "../../../renderer/lib/bank-matching";
-import { DEFAULT_PUSH_SETTINGS, PUSH_CHANNELS, pushSettingsJson, type PushSettings } from "../../../renderer/lib/bank-notify";
+import { DEFAULT_PUSH_SETTINGS, PLAN_UNCHANGED, PUSH_CHANNELS, pushSettingsJson, type PushSettings } from "../../../renderer/lib/bank-notify";
 import { requestSignature, whoamiProof } from "./auth";
 import { writeImport } from "./database";
 import { DEFAULT_SETTINGS, JOB_NAME, handleRequest, tick, type JobDeps } from "./job";
@@ -745,7 +745,7 @@ describe("telling the phone", () => {
     expect(h.ledger()).toHaveLength(2);
   });
 
-  it("says nothing about a purchase the user typed in themselves, nor about a move between their own accounts", async () => {
+  it("says nothing about a purchase the user typed in themselves, and one line about a move between their own accounts", async () => {
     await h.setUp();
     const item = await h.addBank();
     const [checking, savings] = item.accounts.map((a) => a.id);
@@ -764,7 +764,10 @@ describe("telling the phone", () => {
       }),
     );
     expect(h.ledger()).toHaveLength(3);
-    expect(h.push.sent).toEqual([]);
+    // One line for the transfer's two halves; the typed lunch is not in it. A tap opens the Plan.
+    expect(h.push.sent).toEqual([
+      { address: PHONE, title: "Finances OS", body: `Transfer: Checking → Savings $150.00\n${PLAN_UNCHANGED}`, channel: PUSH_CHANNELS.alerts.id, data: { open: "plan" } },
+    ]);
   });
 
   it("each phone hears what its own switches ask for; three lines, then 'and N more'", async () => {

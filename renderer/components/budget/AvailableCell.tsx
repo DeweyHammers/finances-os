@@ -24,9 +24,9 @@ export const AvailableCell = ({ cents, onClick }: AvailableCellProps) => {
   // grey "$0.00" for an empty one: a column of grey pills around zeros was
   // noise (user feedback on the design, Dec 2026).
   const colors = {
-    negative: { bg: UI.negativeSoft, hover: "#3a1c24", text: UI.negative },
+    negative: { bg: UI.negativeSoft, hover: "#552937", text: UI.negative },
     zero: { bg: "transparent", hover: UI.neutral, text: UI.textMuted },
-    positive: { bg: UI.accentSoft, hover: "#173d28", text: UI.accent },
+    positive: { bg: UI.accentSoft, hover: "#1b5138", text: UI.accent },
   } as const;
   const c = colors[state];
 

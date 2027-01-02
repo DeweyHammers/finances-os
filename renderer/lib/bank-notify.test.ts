@@ -27,6 +27,7 @@ import {
   tagOf,
   transactionNotes,
   TAP_TO_ASSIGN,
+  PLAN_UNCHANGED,
   type TransactionNote,
 } from "./bank-notify";
 
@@ -72,7 +73,7 @@ describe("a phone's choices (PushDevice.settings)", () => {
   });
 
   it("has one switch per kind of alert, each a setting that exists", () => {
-    expect(PUSH_SWITCHES.map((item) => item.key)).toEqual(["purchases", "deposits", "fees", "returned", "balance", "connection"]);
+    expect(PUSH_SWITCHES.map((item) => item.key)).toEqual(["purchases", "deposits", "fees", "returned", "transfers", "balance", "connection"]);
     for (const item of PUSH_SWITCHES) expect(typeof DEFAULT_PUSH_SETTINGS[item.key]).toBe("boolean");
   });
 
@@ -98,12 +99,12 @@ describe("which transactions are told", () => {
     expect(notesOf([txn("a", 23.4)], { rows: [typed] })).toEqual([]);
   });
 
-  it("not a move between the user's own accounts", () => {
+  it("a move between the user's own accounts once, not as a purchase plus a deposit", () => {
     const notes = notesOf([
       txn("out", 150, { merchant_name: null, original_description: "ONLINE TRANSFER TO SAVINGS", personal_finance_category: { primary: "TRANSFER_OUT" } }),
       txn("in", -150, { account_id: "bank-savings", merchant_name: null, original_description: "ONLINE TRANSFER FROM CHECKING", personal_finance_category: { primary: "TRANSFER_IN" } }),
     ]);
-    expect(notes).toEqual([]);
+    expect(notes).toEqual([{ kind: "transfer", name: "Checking → Savings", amountCents: 15000 }]);
   });
 
   it("not an account the user chose not to import, nor history from before the first day", () => {
@@ -206,6 +207,39 @@ describe("one notification per phone", () => {
     expect(body("low", 4210)).toBe("Low balance: Checking $42.10");
     expect(body("zero", 0)).toBe("Balance at zero: Checking $0.00");
     expect(body("over", -1250)).toBe("Overdrawn: Checking -$12.50");
+  });
+});
+
+describe("a transfer between the user's own accounts", () => {
+  const out = (rest: Partial<ConnectorTransaction> = {}) => txn("x-out", 200, { merchant_name: null, original_description: "ONLINE TRANSFER TO SAVINGS", personal_finance_category: { primary: "TRANSFER_OUT" }, ...rest });
+  const into = (rest: Partial<ConnectorTransaction> = {}) => txn("x-in", -200, { account_id: "bank-savings", merchant_name: null, original_description: "ONLINE TRANSFER FROM CHECKING", personal_finance_category: { primary: "TRANSFER_IN" }, ...rest });
+
+  it("is ONE line for its two halves, whichever the bank lists first, and says that the Plan did not follow", () => {
+    for (const answer of [[out(), into()], [into(), out()]]) expect(say(notesOf(answer))).toBe(`Transfer: Checking → Savings $200.00\n${PLAN_UNCHANGED}`);
+    // Money coming back names the accounts the other way round.
+    expect(say(notesOf([txn("b-out", 50, { account_id: "bank-savings", personal_finance_category: { primary: "TRANSFER_OUT" } }), txn("b-in", -50, { personal_finance_category: { primary: "TRANSFER_IN" } })]))).toContain("Transfer: Savings → Checking $50.00");
+  });
+
+  it("is told when its second half arrives later, and its posting is silent", () => {
+    const first: LedgerRow = { id: "row-1", accountId: "acc-checking", date: "2026-12-19T10:00:00.000Z", inflowCents: 0, outflowCents: 20000, cleared: false, memo: "ONLINE TRANSFER TO SAVINGS", bankTransactionId: "x-out", bankDescription: "ONLINE TRANSFER TO SAVINGS", importedAt: NOW, needsReview: true };
+    expect(say(notesOf([into()], { rows: [first] }))).toContain("Transfer: Checking → Savings $200.00");
+    const paired: LedgerRow = { ...first, memo: "Transfer to Savings", needsReview: false };
+    expect(say(notesOf([out({ transaction_id: "x-posted", pending_transaction_id: "x-out" })], { rows: [paired], removed: ["x-out"] }))).toBeNull();
+  });
+
+  it("a tap opens the Plan; with a purchase beside it, the Cash tab and both reminders", () => {
+    expect(notificationText(notesOf([out(), into()]), [], DEFAULT_PUSH_SETTINGS)!.tap).toEqual({ open: "plan" });
+    const both = notificationText(notesOf([txn("a", 5), out(), into()]), [], DEFAULT_PUSH_SETTINGS)!;
+    expect(both.body).toBe(`Transfer: Checking → Savings $200.00\nCorner Market $5.00\n${PLAN_UNCHANGED}\n${TAP_TO_ASSIGN}`);
+    expect(both.tap).toEqual({ open: "cash" });
+    expect(readNotificationTap(notificationTapData({ open: "plan" }))).toEqual({ open: "plan" });
+  });
+
+  it("has a switch of its own, on for a phone whose choices were saved before there was one", () => {
+    const notes = notesOf([txn("a", 5), out(), into()]);
+    expect(say(notes, { ...DEFAULT_PUSH_SETTINGS, transfers: false })).toBe(`Corner Market $5.00\n${TAP_TO_ASSIGN}`);
+    expect(say(notesOf([out(), into()]), { ...DEFAULT_PUSH_SETTINGS, transfers: false })).toBeNull();
+    expect(parsePushSettings('{"purchases":false}').transfers).toBe(true);
   });
 });
 
@@ -321,7 +355,7 @@ describe("a connection in trouble (connectionNoticeText)", () => {
     const off = { ...DEFAULT_PUSH_SETTINGS, connection: false };
     for (const trouble of ["login", "login-soon", "stale"] as const) expect(connectionNoticeText(trouble, "Example Bank", off)).toBeNull();
     // …and on is enough, with every other alert off.
-    const only = { purchases: false, deposits: false, fees: false, returned: false, balance: false, connection: true, lowBalanceCents: 0 };
+    const only = { purchases: false, deposits: false, fees: false, returned: false, transfers: false, balance: false, connection: true, lowBalanceCents: 0 };
     expect(connectionNoticeText("login", "Example Bank", only)).not.toBeNull();
   });
 

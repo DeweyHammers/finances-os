@@ -42,6 +42,13 @@ describe("where a tap lands", () => {
     expect(tapPath({ open: "cash", account: "cmx1abc", "google.sent_time": 1766167500000 })).toBe("/cash/cmx1abc");
   });
 
+  it("the Plan for a transfer: the start tab, which replaces the page like any tab", () => {
+    expect(tapPath({ open: "plan" })).toBe("/");
+    expect(tapNavigation({ open: "plan" }, "/cash")).toEqual({ path: "/", replace: true });
+    expect(tapNavigation({ open: "plan" }, "/")).toBeNull();
+    expect(tapNavigation({ open: "plan" }, "/transaction/new")).toBeNull();
+  });
+
   it("nowhere for a notification that carries no note of this app's (a test message, an older job)", () => {
     for (const other of [undefined, null, {}, { open: "something-else" }, "cash"]) expect(tapPath(other)).toBeNull();
   });

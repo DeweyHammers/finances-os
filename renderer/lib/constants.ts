@@ -25,8 +25,8 @@ export const COLORS = {
 // Since the graphite redesign (Dec 23 2026) they are the design tokens' inset
 // ground and hairline, written out here because lib/ui.ts is not imported by
 // this file (it would be a cycle for nobody, but constants stay dependency-free).
-export const DIALOG_BAND_BG = "#18191d";
-export const DIALOG_BAND_BORDER = "#2a2b31";
+export const DIALOG_BAND_BG = "#181a21";
+export const DIALOG_BAND_BORDER = "#353b4a";
 
 // A Plan subsection's look — what ties its heading and its items together and
 // sets them apart from the rows of the group around it (Dec 2026): one thin
@@ -35,11 +35,13 @@ export const DIALOG_BAND_BORDER = "#2a2b31";
 // (components/budget/BudgetTable.tsx) and the phone's Plan tab
 // (phone/src/screens/plan/PlanScreen.tsx), so the two cannot drift apart.
 // Graphite redesign: the rail is the violet of personal items at full
-// strength (3px wide where it is drawn) and both tints are one flat shade a
-// touch off the card's ground, so the block reads as one thing.
+// strength (3px wide where it is drawn).
+// Jan 2 2027: both tints are VIOLET grounds now, the heading's the stronger
+// one. They were one grey a shade off the card's, and the block ran into the
+// rows around it (user report on the Plan's colours).
 export const SUBSECTION_RAIL = "#8b8bf5";
-export const SUBSECTION_HEADER_TINT = "#191a20";
-export const SUBSECTION_ITEMS_TINT = "#191a20";
+export const SUBSECTION_HEADER_TINT = "#2c2c50";
+export const SUBSECTION_ITEMS_TINT = "#222338";
 
 // "Needs your attention" (Dec 2026): the PENDING badge, the bank inbox, a waiting
 // row, the warning tooltips — on the desktop and the phone. (The BANK badge

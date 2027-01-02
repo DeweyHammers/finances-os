@@ -3,9 +3,16 @@
 /**
  * CustomSider — app-wide left navigation (replaces Refine.dev's default Sider).
  *
- * Hosts the logo, grouped nav leaves (Budget: Plan/Statistics/Cash/Payees,
- * Expenses: Overview/Bills/Personal/Yearly Costs/Income), and the expandable
- * Cash section which lists every open Account with its live balance. Also owns
+ * Hosts the logo, the nav leaves in two blocks, and the expandable Cash
+ * section which lists every open Account with its live balance. The first
+ * block is the plan and everything it is made of: Plan, Overview, Bills,
+ * Personal, Yearly costs, Income. The second is the money itself: Cash with
+ * its accounts, Statistics, Bank, Payees. So the pages one goes back and forth
+ * between stand next to each other, and the accounts list, which grows and
+ * folds, never pushes them around (user report, Jan 2 2027: with Cash and its
+ * accounts between the Overview and Bills / Income, the app was "a little
+ * harder to navigate"; before the redesign the Overview stood right above
+ * them too). Also owns
  * the AddAccount / EditAccount modals so account CRUD flows can be triggered
  * from any page via the sider.
  *
@@ -66,7 +73,7 @@ export const SIDER_WIDTH = 232;
 /**
  * A nav row of the sidebar: 38px high, an 18px icon and a 14px label. At
  * rest it is grey; under the pointer it lifts a shade; the current page has
- * the lifted ground, white text and a white icon.
+ * the lifted ground, bright text and a bright icon.
  */
 const navRowSx = (active: boolean) =>
   ({
@@ -133,7 +140,7 @@ const NavLeaf = ({ href, label, icon }: NavLeafProps) => {
 };
 
 // ── GroupHeader ──
-// Small uppercase caption used to separate "Budget" and "Expenses" groups.
+// Small grey caption above the second block of the nav.
 const GroupHeader = ({ label }: { label: string }) => (
   <Typography sx={{ px: 1.25, pt: 1.5, pb: 0.75, fontSize: "0.75rem", color: UI.textMuted }}>{label}</Typography>
 );
@@ -241,8 +248,12 @@ const SiderContent = ({ onAddAccount, onEditAccount }: SiderContentProps) => {
           the phone's tabs (user request, Dec 29 2026). */}
       <NavLeaf href="/Plan" label="Plan" icon={<PieChartIcon />} />
       <NavLeaf href="/Overview" label="Overview" icon={<SpaceDashboardIcon />} />
-      <NavLeaf href="/Statistics" label="Statistics" icon={<InsightsIcon />} />
+      <NavLeaf href="/Bill" label="Bills" icon={<ReceiptLongIcon />} />
+      <NavLeaf href="/Personal" label="Personal" icon={<PersonIcon />} />
+      <NavLeaf href="/YearlyCosts" label="Yearly costs" icon={<CalendarMonthIcon />} />
+      <NavLeaf href="/Income" label="Income" icon={<SavingsIcon />} />
 
+      <GroupHeader label="Accounts and spending" />
       {/* Cash: the total of every open account, then each account with its
           balance (user request on the design, Dec 23 2026: "I like to see the
           amount in the Cash in the sidebar like it is now"). The row itself
@@ -306,13 +317,9 @@ const SiderContent = ({ onAddAccount, onEditAccount }: SiderContentProps) => {
         </Box>
       </Collapse>
 
-      <GroupHeader label="Costs and income" />
-      <NavLeaf href="/Bill" label="Bills" icon={<ReceiptLongIcon />} />
-      <NavLeaf href="/Personal" label="Personal" icon={<PersonIcon />} />
-      <NavLeaf href="/YearlyCosts" label="Yearly costs" icon={<CalendarMonthIcon />} />
-      <NavLeaf href="/Income" label="Income" icon={<SavingsIcon />} />
+      <NavLeaf href="/Statistics" label="Statistics" icon={<InsightsIcon />} />
       {/* The bank connections and the rules the import learned (Dec 2026;
-          its own page under Income by user decision, plans/bank-import.md). */}
+          its own page by user decision, plans/bank-import.md). */}
       <NavLeaf href="/Bank" label="Bank" icon={<AssuredWorkloadIcon />} />
       <NavLeaf href="/Payees" label="Payees" icon={<StorefrontIcon />} />
 

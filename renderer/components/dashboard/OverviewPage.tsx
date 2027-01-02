@@ -82,6 +82,7 @@ import {
   surplusTargetCentsOf,
 } from "../../lib/optimize-run";
 import { useAutoOptimize } from "../../lib/auto-optimize-context";
+import { useOverviewPlace } from "../../lib/overview-place";
 
 // Input signatures (bills / incomes / personals / surplus target) as of the
 // last SUCCESSFUL Optimize, stored as JSON in `AppSettings.optimizedInputsSig`.
@@ -104,8 +105,13 @@ export function OverviewPage() {
   // viewYear/viewMonth drive the month picker at the top of the cash-flow
   // section. They only affect what we RENDER; the Optimize action always
   // recomputes the full next-36-months window starting from `today`.
-  const [viewYear, setViewYear] = useState(today.getFullYear());
-  const [viewMonth, setViewMonth] = useState(today.getMonth());
+  // Coming back from another page opens the month that was left (lib/overview-place.tsx).
+  const place = useOverviewPlace();
+  const [viewYear, setViewYear] = useState(() => place.recall()?.year ?? today.getFullYear());
+  const [viewMonth, setViewMonth] = useState(() => place.recall()?.month ?? today.getMonth());
+  useEffect(() => {
+    place.remember({ year: viewYear, month: viewMonth });
+  }, [place, viewYear, viewMonth]);
   const isCurrentMonthView = viewYear === today.getFullYear() && viewMonth === today.getMonth();
   const [isOptimizing, setIsOptimizing] = useState(false);
 
@@ -475,7 +481,8 @@ export function OverviewPage() {
     today,
   );
 
-  // The three totals of the page. Each is also the way to its list.
+  // The three totals of the page, each in the colour its kind has everywhere
+  // (name and amount). Each is also the way to its list.
   const summaryTiles = [
     { key: "bills", label: "Bills", amount: summaryBillsMonthly, per: "a month", color: UI.bills, href: "/Bill" },
     { key: "personal", label: "Personal", amount: summaryPersonalMonthly, per: "a month", color: UI.personal, href: "/Personal" },
@@ -567,12 +574,12 @@ export function OverviewPage() {
               "&:focus-visible": { outline: `2px solid ${UI.textMuted}`, outlineOffset: 2 },
             }}
           >
-            <Box component="span" sx={{ display: "flex", alignItems: "center", gap: 1.25, color: UI.textSecondary }}>
+            <Box component="span" sx={{ display: "flex", alignItems: "center", gap: 1.25, fontWeight: 600, color: tile.color }}>
               <Box component="span" sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: tile.color, flexShrink: 0 }} />
               {tile.label}
             </Box>
             <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-              <Box component="b" sx={{ fontSize: "1.25rem", fontWeight: 700, letterSpacing: "-0.01em" }}>
+              <Box component="b" sx={{ fontSize: "1.25rem", fontWeight: 700, letterSpacing: "-0.01em", color: tile.color }}>
                 {formatDollars(tile.amount)}
               </Box>{" "}
               <Box component="span" sx={{ color: UI.textSecondary }}>

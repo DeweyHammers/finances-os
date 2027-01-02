@@ -56,6 +56,7 @@ import { SyncStatusProvider, withSyncWriteNotices } from "../lib/use-connection-
 import { SyncPullRefresh } from "../lib/sync-pull-refresh";
 import { AutoOptimizeProvider, withAutoOptimizeTriggers } from "../lib/auto-optimize";
 import { LOCAL_API_QUERY_CONFIG } from "../lib/query-client-config";
+import { OverviewPlaceProvider } from "../lib/overview-place";
 
 // IPC bridge address — the Electron main process spins up an in-memory REST
 // server on this port that translates HTTP calls into Prisma queries against
@@ -259,6 +260,9 @@ function App({ children }: { children: ReactNode }) {
             sandbox switch). */}
         <AutoOptimizeProvider>
         <SettingsDialogProvider>
+        {/* Lets the Overview open where it was left (month, view, pay week);
+            above the pages, so it outlives them. See lib/overview-place.tsx. */}
+        <OverviewPlaceProvider>
         <ThemedLayout
           Header={CustomHeader}
           Sider={CustomSider}
@@ -290,6 +294,7 @@ function App({ children }: { children: ReactNode }) {
           <SandboxBanner />
           {children}
         </ThemedLayout>
+        </OverviewPlaceProvider>
         {/* Settings popup (desktop widths); the sider's Settings item and the
             Overview's surplus pill open it — see components/settings. */}
         <SettingsDialog />
@@ -355,11 +360,11 @@ export function Providers({ children }: { children: ReactNode }) {
                     background: "transparent",
                   },
                   "*::-webkit-scrollbar-thumb": {
-                    background: "#33343b",
+                    background: UI.hairlineStrong,
                     borderRadius: "10px",
                   },
                   "*::-webkit-scrollbar-thumb:hover": {
-                    background: "#5d5e68",
+                    background: UI.seriesMuted,
                   },
                   // Hide number input spinners — every amount field in the app
                   // uses text-style entry with our own formatters.

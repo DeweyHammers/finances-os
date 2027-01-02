@@ -16,7 +16,9 @@
  * stood above the bar) and rose always did, which read as a mess (user report,
  * Dec 29 2026: "I'm a little lost on the Green/blue/Red colors"). So keep all
  * three amounts of every week in the table, also a zero, and keep the bars
- * clean.
+ * clean. Each name and amount is written in its part's own colour (user
+ * request, Jan 2 2027: "the text for personal and bills should match the
+ * colors"), so a number leads to its piece of the bar without the legend.
  *
  * It is the one picture the Overview is known by, on the desktop
  * (dashboard/OverviewBoard.tsx) and on the phone (phone/src/screens/overview,
@@ -113,7 +115,7 @@ export function PayWeekBars({ weeks, pickedKey, onPick, target, compact = false,
           <Box
             key={part.key}
             component="span"
-            sx={{ display: "flex", alignItems: "center", gap: compact ? 0.75 : 1, height: rowHeights[part.key], fontSize: compact ? "0.75rem" : "0.8125rem", color: UI.textSecondary, whiteSpace: "nowrap" }}
+            sx={{ display: "flex", alignItems: "center", gap: compact ? 0.75 : 1, height: rowHeights[part.key], fontSize: compact ? "0.75rem" : "0.8125rem", fontWeight: 600, color: part.color, whiteSpace: "nowrap" }}
           >
             <Box component="span" sx={{ width: compact ? 8 : 10, height: compact ? 8 : 10, borderRadius: "3px", bgcolor: part.color, flexShrink: 0 }} />
             {part.label}
@@ -230,10 +232,11 @@ export function PayWeekBars({ weeks, pickedKey, onPick, target, compact = false,
                     height: rowHeights[part.key],
                     lineHeight: `${rowHeights[part.key]}px`,
                     whiteSpace: "nowrap",
-                    fontWeight: isLeft ? 700 : 500,
+                    fontWeight: isLeft ? 700 : 600,
                     fontSize: compact ? (isLeft ? "0.875rem" : "0.8125rem") : isLeft ? "1.125rem" : "0.875rem",
                     // What is left over says how the week stands: mint, amber under the target, rose when the week is short.
-                    color: isLeft ? (short ? UI.negative : underTarget ? UI.warning : UI.positive) : part.dollars > 0 ? UI.text : UI.textMuted,
+                    // Personal and bills wear their colour in the bar; a zero stays grey.
+                    color: isLeft ? (short ? UI.negative : underTarget ? UI.warning : UI.positive) : part.dollars > 0 ? part.color : UI.textMuted,
                   }}
                 >
                   {compact ? wholeDollars(part.dollars) : formatDollars(part.dollars)}
